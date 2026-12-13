@@ -4,10 +4,56 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import hetuneMain, {
+  captureRequest,
+  captureRefreshRequest,
+  captureAuthResponse,
+  checkin,
+  buildStatusWidget,
+} from '../modules/hetune-checkin/hetune-checkin.js';
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-test('hetune-checkin module YAML has unified metadata and script URLs pointing to Yaniuan/egern-modules', () => {
+function createStorage(initial = {}) {
+  const kv = new Map(Object.entries(initial));
+  return {
+    get(key) {
+      return kv.has(key) ? kv.get(key) : null;
+    },
+    set(key, value) {
+      kv.set(key, value);
+    },
+    getJSON(key) {
+      if (!kv.has(key)) return null;
+      const v = kv.get(key);
+      return typeof v === 'string' ? JSON.parse(v) : structuredClone(v);
+    },
+    setJSON(key, value) {
+      kv.set(key, structuredClone(value));
+    },
+    dump() {
+      return kv;
+    },
+  };
+}
+
+function makeEgernHttpResponse(status, bodyObj, headers = {}) {
+  const raw = typeof bodyObj === 'string' ? bodyObj : JSON.stringify(bodyObj);
+  // 故意不提供 response.ok，模拟 Egern ctx.http 真实返回对象
+  return {
+    status,
+    headers,
+    async text() {
+      return raw;
+    },
+    async json() {
+      return JSON.parse(raw);
+    },
+  };
+}
+
+test('hetune-checkin module YAML has unified metadata and 8 script entries pointing to Yaniuan/egern-modules', () => {
   const yamlPath = path.join(REPO_ROOT, 'modules/hetune-checkin/hetune-checkin.yaml');
   const jsPath = path.join(REPO_ROOT, 'modules/hetune-checkin/hetune-checkin.js');
   const yamlText = fs.readFileSync(yamlPath, 'utf8');
@@ -21,18 +67,240 @@ test('hetune-checkin module YAML has unified metadata and script URLs pointing t
   assert.doesNotMatch(yamlText, /hetune-egern-checkin/);
 
   const scriptUrls = [...yamlText.matchAll(/script_url:\s*"?([^"\s]+)"?/g)].map((m) => m[1]);
-  assert.equal(scriptUrls.length, 6);
+  assert.equal(scriptUrls.length, 8);
   for (const url of scriptUrls) {
-    assert.equal(
+    assert.match(
       url,
-      'https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-checkin/hetune-checkin.js',
+      /^https:\/\/raw\.githubusercontent\.com\/Yaniuan\/egern-modules\/main\/modules\/hetune-checkin\/hetune-checkin\.js(\?v=[^\s]+)?$/,
     );
   }
 
-  for (const key of ['HETUNE_CAPTURE', 'HETUNE_CAPTURE_NOTIFY', 'HETUNE_CHECKIN_ENABLED', 'HETUNE_CHECKIN_NOTIFY']) {
+  for (const key of [
+    'HETUNE_CAPTURE',
+    'HETUNE_CAPTURE_NOTIFY',
+    'HETUNE_CHECKIN_ENABLED',
+    'HETUNE_CHECKIN_NOTIFY',
+    'HETUNE_REFRESH_TOKEN',
+    'HETUNE_POLICY',
+  ]) {
     assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
   }
 
+  assert.match(yamlText, /MODE:\s*"checkin-manual"/);
+  assert.match(yamlText, /MODE:\s*"status"/);
   assert.doesNotMatch(jsText, /from\s+['"]node:/);
   assert.doesNotMatch(jsText, /require\s*\(/);
+});
+
+test('MITM capture preserves raw body strings and saves tokens, expiry, and cookies', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = {
+    env: {},
+    storage,
+    notify(n) {
+      notices.push(n);
+    },
+    request: {
+      url: 'https://hetune.top/api/v1/hetu/member',
+      headers: {
+        Authorization: 'Bearer access-from-req',
+        Cookie: 'cf_clearance=abc; theme=dark',
+      },
+    },
+  };
+
+  await captureRequest(ctx);
+  assert.equal(storage.get('hetune.access_token'), 'access-from-req');
+  assert.deepEqual(storage.getJSON('hetune.cookies'), { cf_clearance: 'abc', theme: 'dark' });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取进行中/);
+
+  const rawRefreshReq = '{"refresh_token":"refresh-from-req"}';
+  const reqPassThrough = await captureRefreshRequest({
+    ...ctx,
+    request: {
+      url: 'https://hetune.top/api/v1/auth/refresh',
+      async text() {
+        return rawRefreshReq;
+      },
+    },
+  });
+  assert.equal(reqPassThrough.body, rawRefreshReq);
+  assert.equal(storage.get('hetune.refresh_token'), 'refresh-from-req');
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /抓取完成/);
+
+  const rawAuthResp = JSON.stringify({
+    code: 0,
+    data: {
+      access_token: 'access-from-auth',
+      refresh_token: 'refresh-from-auth',
+      expires_in: 3600,
+    },
+  });
+  const respPassThrough = await captureAuthResponse({
+    ...ctx,
+    request: { url: 'https://hetune.top/api/v1/auth/login' },
+    response: {
+      status: 200,
+      headers: { 'set-cookie': ['sid=xyz; Path=/; HttpOnly'] },
+      async text() {
+        return rawAuthResp;
+      },
+    },
+  });
+  assert.equal(respPassThrough.body, rawAuthResp);
+  assert.equal(storage.get('hetune.access_token'), 'access-from-auth');
+  assert.equal(storage.get('hetune.refresh_token'), 'refresh-from-auth');
+  assert.ok(Number(storage.get('hetune.token_expires_at')) > Date.now());
+  assert.equal(storage.getJSON('hetune.cookies').sid, 'xyz');
+});
+
+test('checkin succeeds on Egern HTTP 200 without response.ok and handles already-checked-in', async () => {
+  const now = 1_797_200_000_000;
+  const storage = createStorage({
+    'hetune.access_token': 'valid-access',
+    'hetune.refresh_token': 'valid-refresh',
+    'hetune.token_expires_at': String(now + 3600_000),
+    'hetune.cookies': { sid: 's1' },
+  });
+  const requests = [];
+  const notices = [];
+  let mode = 'credit';
+
+  const ctx = {
+    env: { HETUNE_POLICY: 'Direct' },
+    storage,
+    notify(n) {
+      notices.push(n);
+    },
+    http: {
+      async post(url, options) {
+        requests.push({ url, options });
+        if (mode === 'credit') {
+          return makeEgernHttpResponse(200, {
+            code: 0,
+            data: { credited: true, amount: 0.25 },
+          });
+        }
+        return makeEgernHttpResponse(200, {
+          code: 0,
+          data: { credited: false, checkin_done: true },
+        });
+      },
+    },
+  };
+
+  const r1 = await checkin(ctx, { nowMs: 1_797_200_000_000 });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.message, '今日签到成功，到账 $0.25');
+  assert.equal(requests[0].url, 'https://hetune.top/api/v1/hetu/member/checkin');
+  assert.equal(requests[0].options.body, '{}');
+  assert.equal(requests[0].options.policy, 'Direct');
+  assert.equal(requests[0].options.headers.Authorization, 'Bearer valid-access');
+  assert.equal(requests[0].options.headers.Cookie, 'sid=s1');
+  assert.equal(notices[0].body, '今日签到成功，到账 $0.25');
+
+  mode = 'done';
+  const r2 = await checkin(ctx, { nowMs: 1_797_200_060_000 });
+  assert.equal(r2.message, '今日已签到，无需重复领取');
+});
+
+test('checkin auto-refreshes expired token (proactive and 401 retry) and supports HETUNE_REFRESH_TOKEN fallback', async () => {
+  // 1) 401 触发自动刷新并旋转 refresh_token
+  const storage = createStorage({
+    'hetune.access_token': 'stale-access',
+    'hetune.refresh_token': 'old-refresh',
+    'hetune.token_expires_at': String(Date.now() + 3600_000),
+  });
+  let checkinCalls = 0;
+  const ctx401 = {
+    env: {},
+    storage,
+    notify() {},
+    http: {
+      async post(url, options) {
+        if (url.endsWith('/auth/refresh')) {
+          assert.equal(JSON.parse(options.body).refresh_token, 'old-refresh');
+          return makeEgernHttpResponse(200, {
+            code: 0,
+            data: {
+              access_token: 'new-access',
+              refresh_token: 'new-refresh',
+              expires_in: 7200,
+            },
+          }, { 'Set-Cookie': ['sid=rotated; Path=/'] });
+        }
+        checkinCalls += 1;
+        if (checkinCalls === 1) {
+          assert.equal(options.headers.Authorization, 'Bearer stale-access');
+          return makeEgernHttpResponse(401, { code: 401, message: 'unauthorized' });
+        }
+        assert.equal(options.headers.Authorization, 'Bearer new-access');
+        assert.match(options.headers.Cookie, /sid=rotated/);
+        return makeEgernHttpResponse(200, { code: 0, data: { credited: true, amount: 0.5 } });
+      },
+    },
+  };
+
+  const res401 = await checkin(ctx401);
+  assert.equal(res401.message, '今日签到成功，到账 $0.5');
+  assert.equal(storage.get('hetune.access_token'), 'new-access');
+  assert.equal(storage.get('hetune.refresh_token'), 'new-refresh');
+
+  // 2) 冷启动仅有 HETUNE_REFRESH_TOKEN 环境变量时主动先换取 access_token
+  const emptyStorage = createStorage();
+  const ctxEnv = {
+    env: { HETUNE_REFRESH_TOKEN: 'env-refresh-token', MODE: 'checkin-manual' },
+    storage: emptyStorage,
+    notify() {},
+    http: {
+      async post(url, options) {
+        if (url.endsWith('/auth/refresh')) {
+          assert.equal(JSON.parse(options.body).refresh_token, 'env-refresh-token');
+          return makeEgernHttpResponse(200, {
+            code: 0,
+            data: { access_token: 'env-access', refresh_token: 'env-refresh-2', expires_in: 3600 },
+          });
+        }
+        assert.equal(options.headers.Authorization, 'Bearer env-access');
+        return makeEgernHttpResponse(200, { code: 0, data: { credited: true, amount: 0.1 } });
+      },
+    },
+  };
+
+  const widget = await hetuneMain(ctxEnv);
+  assert.equal(widget.type, 'widget');
+  assert.equal(emptyStorage.get('hetune.access_token'), 'env-access');
+});
+
+test('status mode returns safe Widget DSL without leaking tokens', async () => {
+  const secretAccess = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.secretAccessPayload';
+  const secretRefresh = 'secret-refresh-token-value';
+  const storage = createStorage({
+    'hetune.access_token': secretAccess,
+    'hetune.refresh_token': secretRefresh,
+    'hetune.token_expires_at': String(1_797_203_600_000),
+    'hetune.cookies': { sid: 's1', cf: 'c1' },
+    'hetune.last_result': { at: '2026-12-14T00:00:00.000Z', message: '今日签到成功，到账 $0.25' },
+  });
+
+  const notices = [];
+  const widget = await hetuneMain({
+    env: { MODE: 'status' },
+    storage,
+    notify(n) {
+      notices.push(n);
+    },
+  });
+  assert.equal(widget.type, 'widget');
+  const serialized = JSON.stringify(widget) + JSON.stringify(notices);
+  assert.doesNotMatch(serialized, new RegExp(secretAccess));
+  assert.doesNotMatch(serialized, new RegExp(secretRefresh));
+  assert.match(serialized, /完整（含刷新令牌）/);
+  assert.match(serialized, /今日签到成功，到账 \$0\.25/);
+
+  const directWidget = await buildStatusWidget({ env: {}, storage: createStorage() });
+  assert.equal(directWidget.type, 'widget');
 });

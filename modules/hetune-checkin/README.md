@@ -1,14 +1,12 @@
 # 河图每日签到
 
-> 本模块已从独立仓库 `Yaniuan/hetune-egern-checkin` 迁移至 [egern-modules](https://github.com/Yaniuan/egern-modules) 作为独立模块维护，可单独通过下方链接导入 Egern 使用。
+> 本模块已从独立仓库 `Yaniuan/hetune-egern-checkin` 迁移至 [egern-modules](https://github.com/Yaniuan/egern-modules) 作为独立模块维护，并修复了 Egern 运行时 HTTP 状态校验、MITM 原始请求/响应体透传与 `refresh_token` 自动续签等关键问题。
 
-这个模块面向 `hetune.top` 会员中心的每日签到。它会在 Egern 的 HTTPS MITM 流量中保存河图的 Cookie、Bearer 访问令牌和刷新令牌，然后按 Cron 调用：
+这个模块面向 `hetune.top` 会员中心的每日自动签到。它会在 Egern 的 HTTPS MITM 流量中安全捕获河图的 Cookie、Bearer 访问令牌、刷新令牌及过期时间，并在每日定时任务触发时自动完成续签与签到请求：
 
 ```text
 POST https://hetune.top/api/v1/hetu/member/checkin
 ```
-
-当前河图网页实际使用浏览器 `localStorage` 中的 `auth_token` / `refresh_token` 生成 `Authorization: Bearer ...` 请求头，因此只抓 Cookie 不足以维持登录态。本模块保留 Cookie 抓取，同时捕获和刷新 Bearer 令牌。
 
 ## 安装
 
@@ -18,45 +16,44 @@ POST https://hetune.top/api/v1/hetu/member/checkin
 https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-checkin/hetune-checkin.yaml
 ```
 
-模块和脚本托管在公开仓库中，只有不含个人凭据的代码会公开。
-
 ## 文件
 
-- `hetune-checkin.yaml`：Egern 模块配置。
-- `hetune-checkin.js`：捕获登录态和执行签到的脚本。
+- `hetune-checkin.yaml`：Egern 模块配置（含 MITM 域名、`env_schema`、定时任务与手动诊断脚本）。
+- `hetune-checkin.js`：登录态捕获、令牌自动刷新、每日自动签到与状态诊断脚本。
 
-## 使用
+## 使用步骤
 
-1. 确认 Egern 已配置并信任 MITM 证书。模块会声明 `hetune.top` 的 MITM 主机名。
-2. 在 Egern 中启用模块。
-3. 先在 Egern 的脚本列表手动运行“河图 · 通知测试”。如果没有看到系统通知，先检查 iOS 对 Egern 的通知权限、横幅和通知中心设置。
-4. 在 Egern MITM 生效时登录一次河图，或打开会员页触发认证请求。只捕获到访问令牌时，会提示“抓取进行中”；完整令牌对捕获成功后，会提示“抓取完成”。同一状态不会因普通网页请求重复通知；成功的重新登录会重新提示。
-5. 默认每天 08:00 按设备本地时间签到。需要修改时间时，在模块参数中把 `CHECKIN_CRON` 改为标准五字段 Cron，例如 `30 9 * * *`。
+1. **开启 MITM**：确认 Egern 已开启 MITM 并已在 iOS 系统中信任证书（模块会自动声明 `hetune.top`）。
+2. **启用模块**：在 Egern 导入并启用「河图每日签到」。
+3. **测试通知**：在 Egern **工具 → 脚本** 中手动运行 **「河图 · 通知测试」**，确认系统通知权限正常。
+4. **捕获登录态**：在 Egern VPN 与 MITM 生效期间打开 `hetune.top` 并登录一次（或访问会员页触发 `/api/v1/auth/refresh`）。
+   - 如果此前已登录网页且暂时没有触发刷新接口，可在浏览器开发工具查看 `localStorage.refresh_token`，手动填入模块环境变量 `HETUNE_REFRESH_TOKEN` 作为兜底。
+5. **立即验证签到与状态**：
+   - 运行 **「河图 · 登录态与签到状态」**，可直接在脚本运行卡片和通知中查看是否已捕获完整令牌、令牌有效期与最近一次签到结果（不会泄露真实令牌）。
+   - 运行 **「河图 · 立即签到」**，可立即执行一次真实签到并验证完整链路。
+6. **每日自动执行**：默认每天 `08:00` 按设备本地时间通过 `schedule` 自动签到。需修改时间时，在模块配置中调整 `CHECKIN_CRON`（标准 5 字段 Cron，例如 `30 9 * * *`）。
 
-模块设置页提供四个实际生效的开关：
-默认均为开启，保持现有模块行为。
+> **重要前提**：Egern 的 `schedule` 定时脚本依赖 **Egern VPN 服务处于运行状态**。若设备在设定时间点关闭了 Egern，系统不会在后台触发定时签到；可以在开启 Egern 后手动运行一次 **「河图 · 立即签到」** 补签。
 
-- `自动抓取登录信息`：关闭后停止捕获 Cookie 和令牌，但不会删除已经保存的凭据。
-- `抓取状态通知`：关闭后仍捕获登录态，只静默抓取状态提示。
-- `每日自动签到`：关闭后计划任务不发起签到请求。
-- `签到结果通知`：关闭后签到仍会执行并保存结果，但不发送成功或失败通知。
+## 模块环境变量说明（`env_schema`）
 
-模块通过 GitHub Raw 加载脚本，因此需要保持仓库公开，或自行改成本地脚本路径。
-脚本更新间隔设为 300 秒。模块 YAML 更新后，需在 Egern 中刷新/更新模块，才能加载新增的“通知测试”入口。
+| 参数名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `HETUNE_CAPTURE` | `true` | 访问河图时自动捕获 Cookie 和登录令牌；关闭后保留已保存凭据但不再更新。 |
+| `HETUNE_CAPTURE_NOTIFY` | `true` | 捕获到登录态变化时弹出系统通知。 |
+| `HETUNE_CHECKIN_ENABLED` | `true` | 控制每日 `schedule` 定时任务是否执行（不影响手动运行「河图 · 立即签到」）。 |
+| `HETUNE_CHECKIN_NOTIFY` | `true` | 每日定时签到成功或失败时弹出通知。 |
+| `HETUNE_REFRESH_TOKEN` | *(留空)* | 可选备用 `refresh_token`，仅保存在本机模块 Env；本地未通过 MITM 捕获到刷新令牌时自动使用该值续签。 |
+| `HETUNE_POLICY` | *(留空)* | 可选，指定请求 `hetune.top` 所用的 Egern 策略组名称；留空则使用默认策略。 |
 
-## 说明
+## 自动续签与容错机制
 
-- 模块不会执行登录、读取账号密码或绕过验证码，只复用当前设备已经建立的登录态。
-- 令牌和 Cookie 只写入 Egern 的脚本持久化存储，不写入仓库。
-- “河图 · 通知测试”只验证通知链路，不读取账号数据，也不执行签到。
-- 抓取进行中和抓取完成状态分别去重；认证响应失败不会报告抓取成功。
-- 若刷新令牌失效，打开会员页重新登录一次即可重新捕获。
-- 站点接口或认证方式变化时，签到可能需要同步调整。
+- **令牌过期自动刷新**：每次签到前若发现 `access_token` 缺失或距离 `expires_in` 过期不足 60 秒，或者签到返回 `401` / `403` / 业务码 `401`，会自动调用 `POST /api/v1/auth/refresh` 换取新令牌并同步轮换保存 `access_token`、`refresh_token` 与 `Set-Cookie`，随后重放签到请求。
+- **响应格式与瞬时错误重试**：按河图前端协议校验 HTTP 2xx 与业务返回码 `code === 0`，网络瞬时异常或 5xx/429 时自动重试一次；若今日已签到，明确识别为「今日已签到，无需重复领取」。
+- **无损 MITM 透传**：读取请求/响应原文后原样放行，不破坏网页正常的登录与刷新响应结构。
 
 ## 排查
 
-- 通知测试也不显示：检查 iOS 设置中的 Egern 通知权限，并确认横幅或通知中心至少启用一种显示方式。
-- 通知测试显示、抓取提示不显示：确认 Egern MITM 正在运行、`hetune.top` 证书已信任，并在 Egern 请求记录中确认访问会员页时命中了河图脚本。
-- 只出现“抓取进行中”：访问令牌已捕获，但刷新令牌还没在成功的认证/刷新流程中捕获；保持登录并再次访问会员页，或重新登录一次。
-- 修改后仍像旧版本：在 Egern 中刷新模块；脚本文件的自动更新间隔为 5 分钟。
-- 截图或日志不要包含 Cookie、访问令牌或刷新令牌。
+- **之前老版本提示错误或一直没签到**：旧版脚本使用了 Egern `ctx.http` 未保证提供的 `response.ok` 字段，导致 HTTP 200 也会误判失败。请在 Egern 中更新/重新导入本模块（脚本 URL 已带 `?v=20261214-2`），然后先跑一次 **「河图 · 登录态与签到状态」** 和 **「河图 · 立即签到」**。
+- **提示「未捕获到河图登录态」**：确认 Egern VPN 与 MITM 开关均已打开且已信任证书，并在浏览器中访问 `hetune.top` 重新登录一次，或填入 `HETUNE_REFRESH_TOKEN`。
+- **日志/截图安全**：分享截图或排查日志前请勿包含 Cookie、`access_token` 或 `refresh_token`。

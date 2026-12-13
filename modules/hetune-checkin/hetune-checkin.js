@@ -1,37 +1,49 @@
-const API_BASE = "https://hetune.top/api/v1";
+const API_BASE = 'https://hetune.top/api/v1';
 const SETTINGS = {
-  captureEnabled: "HETUNE_CAPTURE",
-  captureNotify: "HETUNE_CAPTURE_NOTIFY",
-  checkinEnabled: "HETUNE_CHECKIN_ENABLED",
-  checkinNotify: "HETUNE_CHECKIN_NOTIFY",
+  captureEnabled: 'HETUNE_CAPTURE',
+  captureNotify: 'HETUNE_CAPTURE_NOTIFY',
+  checkinEnabled: 'HETUNE_CHECKIN_ENABLED',
+  checkinNotify: 'HETUNE_CHECKIN_NOTIFY',
+  refreshTokenEnv: 'HETUNE_REFRESH_TOKEN',
+  policy: 'HETUNE_POLICY',
 };
 const KEYS = {
-  accessToken: "hetune.access_token",
-  refreshToken: "hetune.refresh_token",
-  cookies: "hetune.cookies",
-  lastResult: "hetune.last_result",
-  captureNoticeState: "hetune.capture_notice_state",
-  captureCompleteness: "hetune.capture_completeness",
+  accessToken: 'hetune.access_token',
+  refreshToken: 'hetune.refresh_token',
+  tokenExpiresAt: 'hetune.token_expires_at',
+  cookies: 'hetune.cookies',
+  lastResult: 'hetune.last_result',
+  captureNoticeState: 'hetune.capture_notice_state',
+  captureCompleteness: 'hetune.capture_completeness',
 };
+const HTTP_TIMEOUT_MS = 15000;
+const PROACTIVE_REFRESH_MARGIN_MS = 60 * 1000;
 
 function settingEnabled(ctx, name, fallback = true) {
-  const value = ctx.env?.[name];
-  if (value == null || String(value).trim() === "") return fallback;
-  return !["false", "0", "no", "off"].includes(String(value).trim().toLowerCase());
+  const value = ctx?.env?.[name];
+  if (value == null || String(value).trim() === '') return fallback;
+  return !['false', '0', 'no', 'off'].includes(String(value).trim().toLowerCase());
+}
+
+function getEnvString(ctx, name) {
+  const value = ctx?.env?.[name];
+  return typeof value === 'string' ? value.trim() : String(value ?? '').trim();
 }
 
 function getHeader(headers, name) {
   if (!headers) return null;
   try {
-    if (typeof headers.getAll === "function") {
+    if (typeof headers.getAll === 'function') {
       const values = headers.getAll(name);
       if (Array.isArray(values) && values.length > 0) return values;
     }
-    if (typeof headers.get === "function") {
+    if (typeof headers.get === 'function') {
       const value = headers.get(name);
       if (value) return [value];
     }
-    const value = headers[name] ?? headers[name.toLowerCase()];
+    const lower = name.toLowerCase();
+    const matchedKey = Object.keys(headers).find((k) => k.toLowerCase() === lower);
+    const value = matchedKey ? headers[matchedKey] : undefined;
     return value == null ? null : Array.isArray(value) ? value : [String(value)];
   } catch {
     return null;
@@ -40,28 +52,62 @@ function getHeader(headers, name) {
 
 function firstHeader(headers, name) {
   const values = getHeader(headers, name);
-  return values && values.length ? String(values[0]) : "";
+  return values && values.length ? String(values[0]) : '';
 }
 
-function readJSON(ctx, key, fallback) {
+async function storageGet(ctx, key, fallback = '') {
+  if (!ctx?.storage || typeof ctx.storage.get !== 'function') return fallback;
   try {
-    return ctx.storage.getJSON(key) ?? fallback;
+    const value = await Promise.resolve(ctx.storage.get(key));
+    return value == null ? fallback : String(value);
   } catch {
     return fallback;
   }
 }
 
-function writeJSON(ctx, key, value) {
-  ctx.storage.setJSON(key, value);
+async function storageSet(ctx, key, value) {
+  if (!ctx?.storage || typeof ctx.storage.set !== 'function') return;
+  try {
+    await Promise.resolve(ctx.storage.set(key, String(value ?? '')));
+  } catch {
+    // 忽略存储写入异常，避免阻断主流程
+  }
+}
+
+async function readJSON(ctx, key, fallback) {
+  if (!ctx?.storage) return fallback;
+  try {
+    if (typeof ctx.storage.getJSON === 'function') {
+      const value = await Promise.resolve(ctx.storage.getJSON(key));
+      return value == null ? fallback : value;
+    }
+    const raw = await storageGet(ctx, key, '');
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeJSON(ctx, key, value) {
+  if (!ctx?.storage) return;
+  try {
+    if (typeof ctx.storage.setJSON === 'function') {
+      await Promise.resolve(ctx.storage.setJSON(key, value));
+      return;
+    }
+    await storageSet(ctx, key, JSON.stringify(value));
+  } catch {
+    // 忽略存储写入异常
+  }
 }
 
 function isHetuneURL(url) {
-  return /^https:\/\/hetune\.top(?:\/|$)/i.test(String(url || ""));
+  return /^https:\/\/hetune\.top(?:\/|$)/i.test(String(url || ''));
 }
 
 function parseCookiePair(value) {
-  const pair = String(value || "").split(";", 1)[0].trim();
-  const separator = pair.indexOf("=");
+  const pair = String(value || '').split(';', 1)[0].trim();
+  const separator = pair.indexOf('=');
   if (separator <= 0) return null;
   return {
     name: pair.slice(0, separator).trim(),
@@ -69,19 +115,19 @@ function parseCookiePair(value) {
   };
 }
 
-function mergeCookieHeader(ctx, cookieHeader) {
-  if (!cookieHeader) return;
-  const jar = readJSON(ctx, KEYS.cookies, {});
-  for (const item of String(cookieHeader).split(";")) {
+async function mergeCookieHeader(ctx, cookieHeaderStr) {
+  if (!cookieHeaderStr) return;
+  const jar = await readJSON(ctx, KEYS.cookies, {});
+  for (const item of String(cookieHeaderStr).split(';')) {
     const pair = parseCookiePair(item);
     if (pair) jar[pair.name] = pair.value;
   }
-  writeJSON(ctx, KEYS.cookies, jar);
+  await writeJSON(ctx, KEYS.cookies, jar);
 }
 
-function mergeSetCookies(ctx, setCookieHeaders) {
+async function mergeSetCookies(ctx, setCookieHeaders) {
   if (!Array.isArray(setCookieHeaders) || setCookieHeaders.length === 0) return;
-  const jar = readJSON(ctx, KEYS.cookies, {});
+  const jar = await readJSON(ctx, KEYS.cookies, {});
   for (const raw of setCookieHeaders) {
     const pair = parseCookiePair(raw);
     if (!pair) continue;
@@ -96,280 +142,573 @@ function mergeSetCookies(ctx, setCookieHeaders) {
       jar[pair.name] = pair.value;
     }
   }
-  writeJSON(ctx, KEYS.cookies, jar);
+  await writeJSON(ctx, KEYS.cookies, jar);
 }
 
-function cookieHeader(ctx) {
-  const jar = readJSON(ctx, KEYS.cookies, {});
+async function buildCookieHeader(ctx) {
+  const jar = await readJSON(ctx, KEYS.cookies, {});
   return Object.entries(jar)
     .filter(([name, value]) => name && value != null)
     .map(([name, value]) => `${name}=${value}`)
-    .join("; ");
+    .join('; ');
 }
 
-function tokenPayload(data) {
-  return data && data.data && typeof data.data === "object" ? data.data : data;
+function unwrapPayload(data) {
+  return data && data.data && typeof data.data === 'object' ? data.data : data;
 }
 
-function saveTokens(ctx, data) {
-  const payload = tokenPayload(data);
-  if (!payload || typeof payload !== "object") return;
-  if (typeof payload.access_token === "string" && payload.access_token.trim()) {
-    ctx.storage.set(KEYS.accessToken, payload.access_token.trim());
+async function saveTokens(ctx, data, nowMs = Date.now()) {
+  const payload = unwrapPayload(data);
+  if (!payload || typeof payload !== 'object') return;
+  if (typeof payload.access_token === 'string' && payload.access_token.trim()) {
+    await storageSet(ctx, KEYS.accessToken, payload.access_token.trim());
   }
-  if (typeof payload.refresh_token === "string" && payload.refresh_token.trim()) {
-    ctx.storage.set(KEYS.refreshToken, payload.refresh_token.trim());
+  if (typeof payload.refresh_token === 'string' && payload.refresh_token.trim()) {
+    await storageSet(ctx, KEYS.refreshToken, payload.refresh_token.trim());
+  }
+  const expiresIn = Number(payload.expires_in);
+  if (Number.isFinite(expiresIn) && expiresIn > 0) {
+    await storageSet(ctx, KEYS.tokenExpiresAt, String(nowMs + expiresIn * 1000));
   }
 }
 
-function notifyCaptureState(ctx, completeOverride) {
+function safeNotify(ctx, options) {
+  if (!ctx || typeof ctx.notify !== 'function') return;
+  try {
+    ctx.notify(options);
+  } catch {
+    // 忽略通知接口异常
+  }
+}
+
+async function notifyCaptureState(ctx, completeOverride) {
   if (!settingEnabled(ctx, SETTINGS.captureNotify)) return;
-  if (!ctx.storage.get(KEYS.accessToken)) return;
-  const complete =
-    typeof completeOverride === "boolean"
-      ? completeOverride
-      : ctx.storage.get(KEYS.captureCompleteness) === "partial"
-        ? false
-        : Boolean(ctx.storage.get(KEYS.refreshToken));
+  const accessToken = await storageGet(ctx, KEYS.accessToken, '');
+  if (!accessToken) return;
 
-  const state = complete ? "complete" : "partial";
-  if (ctx.storage.get(KEYS.captureNoticeState) === state) return;
-  ctx.storage.set(KEYS.captureNoticeState, state);
-  ctx.notify({
-    title: complete ? "河图登录态抓取完成" : "河图登录态抓取进行中",
+  const refreshToken = await storageGet(ctx, KEYS.refreshToken, '');
+  const completeness = await storageGet(ctx, KEYS.captureCompleteness, '');
+  const complete =
+    typeof completeOverride === 'boolean'
+      ? completeOverride
+      : completeness === 'partial'
+        ? Boolean(refreshToken)
+        : Boolean(refreshToken);
+
+  const state = complete ? 'complete' : 'partial';
+  const prevState = await storageGet(ctx, KEYS.captureNoticeState, '');
+  if (prevState === state) return;
+  await storageSet(ctx, KEYS.captureNoticeState, state);
+
+  safeNotify(ctx, {
+    title: complete ? '河图登录态抓取完成' : '河图登录态抓取进行中',
     body: complete
-      ? "访问令牌和刷新令牌已成功捕获并保存。"
-      : "已捕获访问令牌；刷新令牌尚未捕获。请等待网站刷新登录态，或在 Egern MITM 生效时重新登录。",
+      ? '访问令牌和刷新令牌已成功捕获并保存。'
+      : '已捕获访问令牌；刷新令牌尚未捕获。请等待网站自动刷新登录态，或在 Egern MITM 生效时重新登录。',
     sound: false,
     duration: complete ? 8 : 10,
   });
 }
 
 function parseAccessToken(value) {
-  const match = String(value || "").match(/^Bearer\s+(.+)$/i);
-  return match ? match[1].trim() : "";
+  const match = String(value || '').match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : '';
 }
 
-async function captureRequest(ctx) {
-  if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
-  const request = ctx.request;
-  if (!request || !isHetuneURL(request.url)) return;
-
-  const accessToken = parseAccessToken(firstHeader(request.headers, "authorization"));
-  if (accessToken) {
-    ctx.storage.set(KEYS.accessToken, accessToken);
-    if (!ctx.storage.get(KEYS.refreshToken)) {
-      ctx.storage.set(KEYS.captureCompleteness, "partial");
-    }
-  }
-
-  mergeCookieHeader(ctx, firstHeader(request.headers, "cookie"));
-  notifyCaptureState(ctx);
-}
-
-async function captureRefreshRequest(ctx) {
-  if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
-  const request = ctx.request;
-  if (!request || !isHetuneURL(request.url)) return;
-  const body = await request.json();
-  if (body && typeof body.refresh_token === "string" && body.refresh_token.trim()) {
-    ctx.storage.set(KEYS.refreshToken, body.refresh_token.trim());
-  }
-  return { body };
-}
-
-async function captureResponseCookie(ctx) {
-  if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
-  const response = ctx.response;
-  if (!response) return;
-  mergeSetCookies(ctx, getHeader(response.headers, "set-cookie"));
-}
-
-async function captureAuthResponse(ctx) {
-  if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
-  const response = ctx.response;
-  if (!response) return;
+function parseJsonSafe(rawText) {
+  if (typeof rawText !== 'string' || !rawText.trim()) return null;
   try {
-    const body = await response.json();
-    const payload = tokenPayload(body);
-    const requestURL = String(ctx.request?.url || "");
-    const isRefresh = /\/api\/v1\/auth\/refresh(?:[?#]|$)/i.test(requestURL);
-    const status = Number(response.status);
-    const succeeded = status >= 200 && status < 300;
-    if (!succeeded) {
-      mergeSetCookies(ctx, getHeader(response.headers, "set-cookie"));
-      return { body };
-    }
-
-    const accessToken =
-      typeof payload?.access_token === "string" ? payload.access_token.trim() : "";
-    const refreshToken =
-      typeof payload?.refresh_token === "string" ? payload.refresh_token.trim() : "";
-
-    saveTokens(ctx, body);
-    if (!isRefresh && accessToken) {
-      if (refreshToken) {
-        ctx.storage.set(KEYS.captureCompleteness, "complete");
-        ctx.storage.set(KEYS.captureNoticeState, "");
-        notifyCaptureState(ctx, true);
-      } else {
-        ctx.storage.set(KEYS.captureCompleteness, "partial");
-        notifyCaptureState(ctx, false);
-      }
-    } else if (
-      isRefresh &&
-      ctx.storage.get(KEYS.accessToken) &&
-      ctx.storage.get(KEYS.refreshToken)
-    ) {
-      ctx.storage.set(KEYS.captureCompleteness, "complete");
-      notifyCaptureState(ctx, true);
-    }
-
-    mergeSetCookies(ctx, getHeader(response.headers, "set-cookie"));
-    return { body };
+    return JSON.parse(rawText);
   } catch {
-    return;
+    return null;
   }
 }
 
-function requestHeaders(ctx, accessToken) {
+async function readBodyTextSafe(msg) {
+  if (!msg) return '';
+  if (typeof msg.text === 'function') {
+    try {
+      return await msg.text();
+    } catch {
+      // fall through
+    }
+  }
+  if (typeof msg.json === 'function') {
+    try {
+      const parsed = await msg.json();
+      return parsed == null ? '' : JSON.stringify(parsed);
+    } catch {
+      return '';
+    }
+  }
+  if (typeof msg.body === 'string') return msg.body;
+  return '';
+}
+
+export async function captureRequest(ctx) {
+  if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
+  const request = ctx?.request;
+  if (!request || !isHetuneURL(request.url)) return;
+
+  const accessToken = parseAccessToken(firstHeader(request.headers, 'authorization'));
+  if (accessToken) {
+    await storageSet(ctx, KEYS.accessToken, accessToken);
+    const refreshToken = await storageGet(ctx, KEYS.refreshToken, '');
+    await storageSet(ctx, KEYS.captureCompleteness, refreshToken ? 'complete' : 'partial');
+  }
+
+  await mergeCookieHeader(ctx, firstHeader(request.headers, 'cookie'));
+  await notifyCaptureState(ctx);
+}
+
+export async function captureRefreshRequest(ctx) {
+  if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
+  const request = ctx?.request;
+  if (!request || !isHetuneURL(request.url)) return;
+
+  const rawText = await readBodyTextSafe(request);
+  const parsed = parseJsonSafe(rawText);
+  if (parsed && typeof parsed.refresh_token === 'string' && parsed.refresh_token.trim()) {
+    await storageSet(ctx, KEYS.refreshToken, parsed.refresh_token.trim());
+    const accessToken = await storageGet(ctx, KEYS.accessToken, '');
+    if (accessToken) {
+      await storageSet(ctx, KEYS.captureCompleteness, 'complete');
+      await notifyCaptureState(ctx, true);
+    }
+  }
+  return rawText ? { body: rawText } : undefined;
+}
+
+export async function captureResponseCookie(ctx) {
+  if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
+  const response = ctx?.response;
+  if (!response) return;
+  await mergeSetCookies(ctx, getHeader(response.headers, 'set-cookie'));
+}
+
+export async function captureAuthResponse(ctx) {
+  if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
+  const response = ctx?.response;
+  if (!response) return;
+
+  const rawText = await readBodyTextSafe(response);
+  const body = parseJsonSafe(rawText);
+  const requestURL = String(ctx?.request?.url || '');
+  const isRefresh = /\/api\/v1\/auth\/refresh(?:[?#]|$)/i.test(requestURL);
+  const status = Number(response.status);
+  const succeeded = status >= 200 && status < 300;
+
+  await mergeSetCookies(ctx, getHeader(response.headers, 'set-cookie'));
+  if (!succeeded || !body) {
+    return rawText ? { body: rawText } : undefined;
+  }
+
+  const businessCode = body.code;
+  if (typeof businessCode === 'number' && businessCode !== 0) {
+    return { body: rawText };
+  }
+
+  const payload = unwrapPayload(body);
+  const accessToken = typeof payload?.access_token === 'string' ? payload.access_token.trim() : '';
+  const refreshToken = typeof payload?.refresh_token === 'string' ? payload.refresh_token.trim() : '';
+
+  await saveTokens(ctx, body);
+
+  if (!isRefresh && accessToken) {
+    if (refreshToken) {
+      await storageSet(ctx, KEYS.captureCompleteness, 'complete');
+      await storageSet(ctx, KEYS.captureNoticeState, '');
+      await notifyCaptureState(ctx, true);
+    } else {
+      await storageSet(ctx, KEYS.captureCompleteness, 'partial');
+      await notifyCaptureState(ctx, false);
+    }
+  } else if (isRefresh && accessToken) {
+    const savedRefresh = refreshToken || (await storageGet(ctx, KEYS.refreshToken, ''));
+    if (savedRefresh) {
+      await storageSet(ctx, KEYS.captureCompleteness, 'complete');
+      await notifyCaptureState(ctx, true);
+    }
+  }
+
+  return { body: rawText };
+}
+
+function isHttpSuccess(response) {
+  const status = Number(response?.status);
+  return Number.isFinite(status) && status >= 200 && status < 300;
+}
+
+/**
+ * 统一解析河图后端接口响应（兼容 { code: 0, data, message } 封装）。
+ */
+export async function parseApiResponse(response) {
+  const status = Number(response?.status);
+  const rawText = await readBodyTextSafe(response);
+  const parsed = parseJsonSafe(rawText);
+
+  if (!isHttpSuccess(response)) {
+    const msg = parsed?.message || parsed?.error || rawText || `HTTP ${status || '未知错误'}`;
+    const err = new Error(String(msg).trim());
+    err.status = status;
+    err.code = parsed?.code ?? status;
+    throw err;
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    const err = new Error('河图接口返回非 JSON 数据');
+    err.status = status;
+    throw err;
+  }
+
+  if (typeof parsed.code === 'number' && parsed.code !== 0) {
+    const err = new Error(String(parsed.message || parsed.error || `业务错误 (${parsed.code})`));
+    err.status = parsed.code === 401 || parsed.code === 403 ? parsed.code : status;
+    err.code = parsed.code;
+    throw err;
+  }
+
+  return parsed;
+}
+
+async function buildRequestHeaders(ctx, accessToken = '') {
   const headers = {
-    Accept: "application/json",
-    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-    "Content-Type": "application/json",
-    Origin: "https://hetune.top",
-    Referer: "https://hetune.top/member",
-    "X-User-UI-Request": "1",
+    Accept: 'application/json',
+    'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+    'Content-Type': 'application/json',
+    Origin: 'https://hetune.top',
+    Referer: 'https://hetune.top/member',
+    'X-User-UI-Request': '1',
   };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-  const cookies = cookieHeader(ctx);
+  const cookies = await buildCookieHeader(ctx);
   if (cookies) headers.Cookie = cookies;
   return headers;
 }
 
+function buildHttpOptions(ctx, headers, bodyObj) {
+  const options = {
+    headers,
+    timeout: HTTP_TIMEOUT_MS,
+  };
+  if (bodyObj !== undefined) {
+    options.body = typeof bodyObj === 'string' ? bodyObj : JSON.stringify(bodyObj);
+  }
+  const policy = getEnvString(ctx, SETTINGS.policy);
+  if (policy) options.policy = policy;
+  return options;
+}
+
+function formatAmount(amount) {
+  const num = Number(amount);
+  if (!Number.isFinite(num)) return String(amount);
+  return num.toFixed(6).replace(/\.?0+$/, '');
+}
+
 function responseMessage(data) {
-  const payload = data && data.data && typeof data.data === "object" ? data.data : data;
-  if (!payload || typeof payload !== "object") return "";
+  const payload = unwrapPayload(data);
+  if (!payload || typeof payload !== 'object') return '';
   if (payload.credited) {
-    const amount = payload.amount == null ? "" : `，到账 ${payload.amount}`;
-    return `签到成功${amount}`;
+    const amount = payload.amount == null ? '' : `，到账 $${formatAmount(payload.amount)}`;
+    return `今日签到成功${amount}`;
   }
-  if (payload.checkin_done || payload.already_checked_in) return "今日已经签到";
-  return String(data?.message || payload.message || "");
+  if (payload.checkin_done || payload.already_checked_in || payload.credited === false) {
+    return '今日已签到，无需重复领取';
+  }
+  return String(data?.message || payload.message || '');
 }
 
-async function refreshAccessToken(ctx) {
-  const refreshToken = ctx.storage.get(KEYS.refreshToken);
-  if (!refreshToken) return "";
-
-  const response = await ctx.http.post(`${API_BASE}/auth/refresh`, {
-    headers: requestHeaders(ctx),
-    body: { refresh_token: refreshToken },
-    timeout: 15000,
-    credentials: "include",
-  });
-  const data = await response.json();
-  saveTokens(ctx, data);
-  return ctx.storage.get(KEYS.accessToken) || "";
+function formatUtc8(ms) {
+  if (!Number.isFinite(ms)) return '--';
+  const d = new Date(ms + 8 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 
-async function checkin(ctx) {
-  if (!settingEnabled(ctx, SETTINGS.checkinEnabled)) return;
+export async function refreshAccessToken(ctx, nowMs = Date.now()) {
+  if (!ctx?.http || typeof ctx.http.post !== 'function') {
+    throw new Error('缺少 ctx.http.post 运行环境');
+  }
+  const storedRefresh = await storageGet(ctx, KEYS.refreshToken, '');
+  const envRefresh = getEnvString(ctx, SETTINGS.refreshTokenEnv);
+  const refreshToken = storedRefresh || envRefresh;
+  if (!refreshToken) return '';
 
-  let accessToken = ctx.storage.get(KEYS.accessToken) || "";
-  let response = await ctx.http.post(`${API_BASE}/hetu/member/checkin`, {
-    headers: requestHeaders(ctx, accessToken),
-    timeout: 15000,
-    credentials: "include",
-  });
+  const headers = await buildRequestHeaders(ctx);
+  const response = await ctx.http.post(
+    `${API_BASE}/auth/refresh`,
+    buildHttpOptions(ctx, headers, { refresh_token: refreshToken }),
+  );
+  await mergeSetCookies(ctx, getHeader(response?.headers, 'set-cookie'));
 
-  if (response.status === 401 || response.status === 403) {
-    accessToken = await refreshAccessToken(ctx);
-    if (!accessToken) throw new Error("没有可用的刷新令牌，请先打开河图会员页完成一次登录态捕获");
-    response = await ctx.http.post(`${API_BASE}/hetu/member/checkin`, {
-      headers: requestHeaders(ctx, accessToken),
-      body: {},
-      timeout: 15000,
-      credentials: "include",
+  const parsed = await parseApiResponse(response);
+  await saveTokens(ctx, parsed, nowMs);
+  await storageSet(ctx, KEYS.captureCompleteness, 'complete');
+  return storageGet(ctx, KEYS.accessToken, '');
+}
+
+async function postCheckinWithRetry(ctx, accessToken) {
+  const attempt = async () => {
+    const headers = await buildRequestHeaders(ctx, accessToken);
+    const response = await ctx.http.post(
+      `${API_BASE}/hetu/member/checkin`,
+      buildHttpOptions(ctx, headers, {}),
+    );
+    await mergeSetCookies(ctx, getHeader(response?.headers, 'set-cookie'));
+    return parseApiResponse(response);
+  };
+
+  try {
+    return await attempt();
+  } catch (error) {
+    const status = Number(error?.status);
+    const isAuthError = status === 401 || status === 403 || Number(error?.code) === 401;
+    if (isAuthError) throw error;
+    const isTransient = !Number.isFinite(status) || status >= 500 || status === 429;
+    if (!isTransient) throw error;
+    return attempt();
+  }
+}
+
+export async function checkin(ctx, options = {}) {
+  const { manual = false, nowMs = Date.now() } = options;
+  if (!manual && !settingEnabled(ctx, SETTINGS.checkinEnabled)) {
+    return { skipped: true, reason: 'disabled' };
+  }
+  if (!ctx?.http || typeof ctx.http.post !== 'function') {
+    throw new Error('缺少 ctx.http.post 运行环境');
+  }
+
+  let accessToken = await storageGet(ctx, KEYS.accessToken, '');
+  const expiresAtRaw = await storageGet(ctx, KEYS.tokenExpiresAt, '');
+  const expiresAt = Number(expiresAtRaw);
+  const needsProactiveRefresh =
+    !accessToken ||
+    (Number.isFinite(expiresAt) && expiresAt > 0 && nowMs >= expiresAt - PROACTIVE_REFRESH_MARGIN_MS);
+
+  if (needsProactiveRefresh) {
+    const refreshed = await refreshAccessToken(ctx, nowMs).catch((err) => {
+      if (!accessToken) throw err;
+      return '';
     });
+    if (refreshed) accessToken = refreshed;
   }
 
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(String(data?.message || data?.error || `HTTP ${response.status}`));
+  if (!accessToken) {
+    throw new Error('未捕获到河图登录态，请开启 MITM 后打开 hetune.top 会员页登录一次，或配置 HETUNE_REFRESH_TOKEN');
   }
 
-  const message = responseMessage(data) || "签到请求已完成";
-  writeJSON(ctx, KEYS.lastResult, {
-    at: new Date().toISOString(),
-    status: response.status,
+  let data;
+  try {
+    data = await postCheckinWithRetry(ctx, accessToken);
+  } catch (error) {
+    const status = Number(error?.status);
+    const isAuthError = status === 401 || status === 403 || Number(error?.code) === 401;
+    if (!isAuthError) throw error;
+
+    const refreshed = await refreshAccessToken(ctx, nowMs);
+    if (!refreshed) {
+      throw new Error('登录态已过期且无可用刷新令牌，请打开河图会员页重新登录捕获');
+    }
+    accessToken = refreshed;
+    data = await postCheckinWithRetry(ctx, accessToken);
+  }
+
+  const message = responseMessage(data) || '签到请求已完成';
+  const resultRecord = {
+    at: new Date(nowMs).toISOString(),
+    date: formatUtc8(nowMs).slice(0, 10),
+    ok: true,
+    status: 200,
     message,
-  });
-  if (settingEnabled(ctx, SETTINGS.checkinNotify)) {
-    ctx.notify({
-      title: "河图每日签到",
+  };
+  await writeJSON(ctx, KEYS.lastResult, resultRecord);
+
+  if (manual || settingEnabled(ctx, SETTINGS.checkinNotify)) {
+    safeNotify(ctx, {
+      title: '河图每日签到',
       body: message,
       sound: false,
       duration: 5,
     });
   }
+
+  return resultRecord;
 }
 
-export default async function (ctx) {
-  if (ctx.env?.MODE === "notification-test") {
-    ctx.notify({
-      title: "河图通知测试",
-      body: "Egern 通知脚本已成功运行。",
+export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult = null) {
+  const accessToken = await storageGet(ctx, KEYS.accessToken, '');
+  const refreshToken = (await storageGet(ctx, KEYS.refreshToken, '')) || getEnvString(ctx, SETTINGS.refreshTokenEnv);
+  const expiresAt = Number(await storageGet(ctx, KEYS.tokenExpiresAt, ''));
+  const jar = await readJSON(ctx, KEYS.cookies, {});
+  const cookieCount = Object.keys(jar || {}).length;
+  const lastResult = overrideResult || (await readJSON(ctx, KEYS.lastResult, null));
+
+  const authStatus = accessToken && refreshToken
+    ? '完整（含刷新令牌）'
+    : refreshToken
+      ? '待刷新（已有刷新令牌）'
+      : accessToken
+        ? '仅访问令牌（过期需重登）'
+        : '未捕获';
+
+  const authColor = accessToken && refreshToken
+    ? { light: '#15803D', dark: '#4ADE80' }
+    : refreshToken || accessToken
+      ? { light: '#B45309', dark: '#FBBF24' }
+      : { light: '#B91C1C', dark: '#F87171' };
+
+  const expiresText = Number.isFinite(expiresAt) && expiresAt > 0
+    ? formatUtc8(expiresAt)
+    : '未知';
+
+  const lastSummary = lastResult?.message
+    ? `${lastResult.message} (${formatUtc8(Date.parse(lastResult.at) || nowMs)})`
+    : '暂无签到记录';
+
+  return {
+    type: 'widget',
+    padding: 14,
+    gap: 8,
+    backgroundColor: { light: '#F6F7FB', dark: '#14161A' },
+    children: [
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 6,
+        children: [
+          {
+            type: 'image',
+            src: 'sf-symbol:checkmark.seal',
+            color: { light: '#2563EB', dark: '#60A5FA' },
+            width: 16,
+            height: 16,
+          },
+          {
+            type: 'text',
+            text: '河图每日签到状态',
+            font: { size: 14, weight: 'bold' },
+            textColor: { light: '#111827', dark: '#F3F4F6' },
+          },
+          { type: 'spacer' },
+        ],
+      },
+      {
+        type: 'stack',
+        direction: 'column',
+        gap: 4,
+        padding: [8, 10, 8, 10],
+        borderRadius: 10,
+        backgroundColor: { light: '#FFFFFF', dark: '#1E2229' },
+        children: [
+          {
+            type: 'text',
+            text: `登录态：${authStatus}`,
+            font: { size: 12, weight: 'semibold' },
+            textColor: authColor,
+          },
+          {
+            type: 'text',
+            text: `令牌有效期：${expiresText} · Cookie：${cookieCount} 项`,
+            font: { size: 11 },
+            textColor: { light: '#6B7280', dark: '#9CA3AF' },
+          },
+          {
+            type: 'text',
+            text: `最近结果：${lastSummary}`,
+            font: { size: 11 },
+            textColor: { light: '#111827', dark: '#E5E7EB' },
+            maxLines: 2,
+          },
+        ],
+      },
+    ],
+  };
+}
+
+export default async function (ctx = {}) {
+  const mode = ctx?.env?.MODE;
+  if (mode === 'notification-test') {
+    safeNotify(ctx, {
+      title: '河图通知测试',
+      body: 'Egern 通知脚本已成功运行。',
       sound: false,
       duration: 8,
     });
     return {
-      type: "widget",
+      type: 'widget',
       children: [
         {
-          type: "text",
-          text: "通知测试已发送",
-          font: { size: "body", weight: "semibold" },
-          textColor: "#24352A",
+          type: 'text',
+          text: '通知测试已发送',
+          font: { size: 'body', weight: 'semibold' },
+          textColor: '#24352A',
         },
       ],
-      backgroundColor: "#E8F3EC",
+      backgroundColor: '#E8F3EC',
       padding: 16,
     };
   }
 
+  if (mode === 'status') {
+    const widget = await buildStatusWidget(ctx);
+    const lastResult = await readJSON(ctx, KEYS.lastResult, null);
+    const hasAccess = Boolean(await storageGet(ctx, KEYS.accessToken, ''));
+    const hasRefresh = Boolean(
+      (await storageGet(ctx, KEYS.refreshToken, '')) || getEnvString(ctx, SETTINGS.refreshTokenEnv),
+    );
+    safeNotify(ctx, {
+      title: '河图登录态与签到状态',
+      body: `登录态: ${hasAccess && hasRefresh ? '完整' : hasRefresh ? '有刷新令牌' : hasAccess ? '仅访问令牌' : '未捕获'} | 最近: ${lastResult?.message || '暂无记录'}`,
+      sound: false,
+      duration: 8,
+    });
+    return widget;
+  }
+
   try {
-    switch (ctx.env?.MODE) {
-      case "capture-request":
+    switch (mode) {
+      case 'capture-request':
         await captureRequest(ctx);
         return;
-      case "capture-refresh-request":
+      case 'capture-refresh-request':
         return await captureRefreshRequest(ctx);
-      case "capture-response-cookie":
+      case 'capture-response-cookie':
         await captureResponseCookie(ctx);
         return;
-      case "capture-auth-response":
+      case 'capture-auth-response':
         return await captureAuthResponse(ctx);
-      case "checkin":
+      case 'checkin-manual': {
+        const res = await checkin(ctx, { manual: true });
+        return buildStatusWidget(ctx, Date.now(), res);
+      }
+      case 'checkin':
       default:
-        await checkin(ctx);
+        return await checkin(ctx, { manual: false });
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const isCheckin = !ctx.env?.MODE || ctx.env.MODE === "checkin";
+    const isCheckin = !mode || mode === 'checkin' || mode === 'checkin-manual';
     if (isCheckin) {
-      writeJSON(ctx, KEYS.lastResult, {
+      const errRecord = {
         at: new Date().toISOString(),
-        status: "error",
+        date: formatUtc8(Date.now()).slice(0, 10),
+        ok: false,
+        status: 'error',
         message,
-      });
-      if (settingEnabled(ctx, SETTINGS.checkinNotify)) {
-        ctx.notify({
-          title: "河图每日签到失败",
+      };
+      await writeJSON(ctx, KEYS.lastResult, errRecord);
+      if (mode === 'checkin-manual' || settingEnabled(ctx, SETTINGS.checkinNotify)) {
+        safeNotify(ctx, {
+          title: '河图每日签到失败',
           body: message,
           sound: true,
           duration: 8,
         });
+      }
+      if (mode === 'checkin-manual') {
+        return buildStatusWidget(ctx, Date.now(), errRecord);
       }
     }
     throw error;

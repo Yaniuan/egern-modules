@@ -82,7 +82,7 @@ function assertValidWidgetDsl(tree) {
 
 test('module YAML contains valid Egern module fields and consistent script bindings', () => {
   const yamlText = fs.readFileSync(YAML_PATH, 'utf8');
-  assert.match(yamlText, /^name:\s*实时汇率看板/m);
+  assert.match(yamlText, /^name:\s*实时汇率$/m);
   assert.match(yamlText, /^description:\s*.+/m);
   assert.match(yamlText, /^env_schema:/m);
   assert.match(yamlText, /^\s+BASE_CURRENCY:/m);
@@ -99,7 +99,7 @@ test('module YAML contains valid Egern module fields and consistent script bindi
 
   const scriptNameInScripting = yamlText.match(/scriptings:\s*\n\s*-\s*generic:\s*\n\s*name:\s*([^\n]+)/)?.[1]?.trim();
   const scriptNameInWidget = yamlText.match(/widgets:\s*\n\s*-\s*name:[^\n]+\n\s*script_name:\s*([^\n]+)/)?.[1]?.trim();
-  assert.equal(scriptNameInScripting, 'exchange-rate-widget');
+  assert.equal(scriptNameInScripting, 'exchange-rate');
   assert.equal(scriptNameInWidget, scriptNameInScripting);
 });
 

@@ -2,13 +2,13 @@
 # Keep the token and signing secret in the local Egern widget environment only.
 scriptings:
   - generic:
-      name: 养基宝持仓
-      script_url: ./yjb-fund-widget.js
+      name: yjb-fund
+      script_url: ./yjb-fund.js
       timeout: 60
 
 widgets:
   - name: 养基宝持仓
-    script_name: 养基宝持仓
+    script_name: yjb-fund
     env:
       YJB_API: new
       YJB_API_BASE: https://app-api.yangjibao.com

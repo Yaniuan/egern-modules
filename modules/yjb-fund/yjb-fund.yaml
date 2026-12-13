@@ -1,8 +1,8 @@
-name: 养基宝基金持仓
+name: 养基宝持仓
 description: 在 Egern 小组件中显示全部可用基金持仓、当日涨幅金额与涨跌幅、开市状态和 Token 鉴权结果。
 author: Yaniuan
 homepage: https://github.com/Yaniuan/egern-modules
-manual: https://github.com/Yaniuan/egern-modules/blob/main/modules/yjb-fund-widget/README.md
+manual: https://github.com/Yaniuan/egern-modules/blob/main/modules/yjb-fund/README.md
 icon: chart.line.uptrend.xyaxis
 
 env_schema:
@@ -57,14 +57,14 @@ env_schema:
 
 scriptings:
   - generic:
-      name: 养基宝持仓
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund-widget/yjb-fund-widget.js?v=20261214-1
+      name: yjb-fund
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261214-2
       update_interval: 86400
       timeout: 60
 
 widgets:
   - name: 养基宝持仓
-    script_name: 养基宝持仓
+    script_name: yjb-fund
     env:
       # 养基宝新 App API 的固定签名常量；账号 Token 不写入远程模块。
       YJB_SIGNING_SECRET: "Zk0w9mX7IKFGo5qp5jyDwJKnU7ZJZZJwGhs5myg4vlv4lKEHFKxGe6jlb84KOLkx"

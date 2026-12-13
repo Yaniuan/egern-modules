@@ -1,4 +1,4 @@
-# 河图 Egern 每日签到模块
+# 河图每日签到
 
 > 本模块已从独立仓库 `Yaniuan/hetune-egern-checkin` 迁移至 [egern-modules](https://github.com/Yaniuan/egern-modules) 作为独立模块维护，可单独通过下方链接导入 Egern 使用。
 

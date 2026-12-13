@@ -1,4 +1,4 @@
-name: 实时汇率看板
+name: 实时汇率
 description: 在 Egern 小组件中查看多币种实时汇率，内置多个免费免密钥数据源自动故障切换、本地缓存回退与自定义基准货币。
 author: Yaniuan
 homepage: https://github.com/Yaniuan/egern-modules
@@ -35,11 +35,11 @@ env_schema:
 
 scriptings:
   - generic:
-      name: exchange-rate-widget
+      name: exchange-rate
       script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261214-5
       update_interval: 86400
       timeout: 20
 
 widgets:
   - name: 实时汇率
-    script_name: exchange-rate-widget
+    script_name: exchange-rate

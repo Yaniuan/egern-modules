@@ -1,4 +1,4 @@
-# Egern 养基宝持仓小组件
+# 养基宝持仓
 
 > 本模块已从独立仓库 `Yaniuan/egern-yjb-widget` 迁移至 [egern-modules](https://github.com/Yaniuan/egern-modules) 作为独立模块维护，可单独通过下方链接导入 Egern 使用。
 
@@ -8,9 +8,9 @@
 
 在 Egern 中打开“工具 → 模块”，点“+”并填写：
 
-- 名称：`养基宝基金持仓`（可选）
+- 名称：`养基宝持仓`（可选）
 - 文件位置：远程
-- URL：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund-widget/yjb-fund-widget.yaml?v=20261214-1`
+- URL：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.yaml?v=20261214-2`
 - 更新间隔：留空使用 Egern 默认的 86400 秒，或自行设置
 - 启用：打开
 
@@ -21,7 +21,7 @@
 即使模块级 Env 中残留了空的 `YJB_SIGNING_SECRET`，脚本也会自动回退到内置签名常量，避免空值覆盖导致鉴权失败。
 
 添加模块后，打开 Egern 的小组件图库，在“模块小组件”中找到“养基宝持仓”并添加到主屏幕或锁屏。模块里的脚本会通过同仓库的 GitHub Raw 地址加载：
-`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund-widget/yjb-fund-widget.js`
+`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js`
 
 如果已经安装过旧模块，请在模块详情中执行一次刷新/重新保存；无法立即刷新时可删除旧模块后用上面的远程模块配置重新添加。模块脚本 URL 带有版本参数，用于避免 Egern 或网络缓存继续使用旧脚本。
 
@@ -77,11 +77,11 @@ python3 -c 'import json, pathlib; print(json.loads(pathlib.Path.home().joinpath(
 
 - **收益精度与边界保护**：统一使用 `round2` 对称四舍五入并消除 `-0.00` 负零幻影；仅当数值实际舍入为 `0.00` 时标为中性色，微持仓金额归零但百分比不为零时保留真实涨跌方向；按份额计算收益时严格以昨日净值基准估算，避免估值变化后的“二次复利放大”；空白符或纯货币符号（如 `"%"`、`"-¥12.34"`）精准解析且不会误判为 `0`。
 - **请求去重与生命周期隔离**：单次运行创建独立 `RunScope`，按请求方法、路径与请求体去重并发请求，并将子请求超时动态钳制在剩余截止时间内；发生超时或执行结束后立即销毁内部定时器并中止迟到回调更新状态；遇到 `code: 1001`（无重仓股信息）直接跳过重试且不触发主行情源熔断。
-- **实时预览服务支持 SSE 推送**：`node modules/yjb-fund-widget/scripts/preview.mjs` 启动后默认通过 `/api/stream`（Server-Sent Events）每 3 秒推送行情 Tick 并执行无闪烁原位 DOM 刷新，当 SSE 断开或不可用时自动降级为 `/api/renders` 指数退避轮询，页面隐藏或离开时自动释放连接和定时器。
+- **实时预览服务支持 SSE 推送**：`node modules/yjb-fund/scripts/preview.mjs` 启动后默认通过 `/api/stream`（Server-Sent Events）每 3 秒推送行情 Tick 并执行无闪烁原位 DOM 刷新，当 SSE 断开或不可用时自动降级为 `/api/renders` 指数退避轮询，页面隐藏或离开时自动释放连接和定时器。
 
 ## 本地配置安装
 
-如果不使用模块管理，可将 `yjb-fund-widget.js` 放在配置文件旁边，并将 `yjb-widget-config.yaml` 中的 `scriptings` 与 `widgets` 两项合并到 Egern 配置。不要同时安装本地条目和远程模块，否则可能产生同名小组件。
+如果不使用模块管理，可将 `yjb-fund.js` 放在配置文件旁边，并将 `yjb-fund-local.yaml` 中的 `scriptings` 与 `widgets` 两项合并到 Egern 配置。不要同时安装本地条目和远程模块，否则可能产生同名小组件。
 
 ## 验证与限制
 
@@ -100,7 +100,7 @@ python3 -c 'import json, pathlib; print(json.loads(pathlib.Path.home().joinpath(
 仓库附带无外部依赖的回归脚本，可在本地运行：
 
 ```bash
-node tests/yjb-fund-widget.test.mjs
+node tests/yjb-fund.test.mjs
 ```
 
 该脚本覆盖各小组件尺寸、休市状态点、`code` 基金代码与 API 响应码区分、`nv_info` 估值回退、慢请求、行情源失败、缓存存储失败隔离、Egern DSL 结构校验、空/错误/禁用字段视觉状态与长名称紧凑排版；Egern 应用内显示仍需安装更新后的远程模块验证。
@@ -115,11 +115,11 @@ node tests/yjb-fund-widget.test.mjs
 
 ```bash
 # 启动本地预览服务（默认 http://127.0.0.1:4173）
-node modules/yjb-fund-widget/scripts/preview.mjs
+node modules/yjb-fund/scripts/preview.mjs
 
 # 仅校验全部 77 组小组件 DSL 结构是否合法
-node modules/yjb-fund-widget/scripts/preview.mjs --check
+node modules/yjb-fund/scripts/preview.mjs --check
 
 # 生成静态预览页面 preview/index.html
-node modules/yjb-fund-widget/scripts/preview.mjs --build
+node modules/yjb-fund/scripts/preview.mjs --build
 ```

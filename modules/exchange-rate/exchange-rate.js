@@ -703,8 +703,8 @@ function renderStandardWidget(result, config, rows, family) {
         isSmall ? config.widgetTitle : `${config.widgetTitle} · ${subtitle}`,
         titleFont,
         PALETTE.primary,
-        { flex: 1 },
       ),
+      { type: 'spacer' },
       makeStatusBadge(result, !isLarge),
     ],
   };
@@ -817,14 +817,14 @@ function renderStandardWidget(result, config, rows, family) {
         footerText,
         { size: isLarge ? 11 : 10 },
         result.isStale ? PALETTE.status.cache_stale.fg : PALETTE.muted,
-        { flex: 1 },
       ),
+      { type: 'spacer' },
     ],
   };
 
   return {
     type: 'widget',
-    padding: isSmall ? [10, 12, 10, 12] : (isLarge ? 14 : [9, 13, 9, 13]),
+    padding: isSmall ? [10, 12, 10, 12] : (isLarge ? 14 : [10, 14, 10, 14]),
     gap: isSmall ? 4 : (isLarge ? 8 : 5),
     backgroundColor: PALETTE.widgetBg,
     refreshAfter: new Date(result.refreshAfterMs).toISOString(),

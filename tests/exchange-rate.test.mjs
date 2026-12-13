@@ -66,6 +66,7 @@ function assertValidWidgetDsl(tree) {
   const validTypes = new Set(['widget', 'stack', 'text', 'image', 'spacer', 'date']);
   function walk(node) {
     assert.ok(validTypes.has(node.type), `unexpected node type: ${node.type}`);
+    assert.equal(node.flex, undefined, 'widget DSL nodes should avoid flex to prevent vertical clipping in WidgetKit');
     if (node.type === 'text') {
       assert.equal(typeof node.text, 'string');
       assert.ok(node.text.length > 0, 'text node must be non-empty');

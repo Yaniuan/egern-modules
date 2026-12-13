@@ -280,7 +280,7 @@ test('checkin auto-refreshes expired token (proactive and 401 retry) and support
   assert.equal(emptyStorage.get('hetune.access_token'), 'env-access');
 });
 
-test('status mode returns safe Widget DSL without leaking tokens', async () => {
+test('status mode returns polished Widget DSL across sizes without notifications or token leaks', async () => {
   const secretAccess = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.secretAccessPayload';
   const secretRefresh = 'secret-refresh-token-value';
   const storage = createStorage({
@@ -288,27 +288,53 @@ test('status mode returns safe Widget DSL without leaking tokens', async () => {
     'hetune.refresh_token': secretRefresh,
     'hetune.token_expires_at': String(1_797_203_600_000),
     'hetune.cookies': { sid: 's1', cf: 'c1' },
-    'hetune.last_result': { at: '2026-12-14T00:00:00.000Z', message: '今日签到成功，到账 $0.25' },
-  });
-
-  const notices = [];
-  const widget = await hetuneMain({
-    env: { MODE: 'status' },
-    storage,
-    notify(n) {
-      notices.push(n);
+    'hetune.last_result': {
+      at: '2026-12-14T00:00:00.000Z',
+      date: '2026-12-14',
+      ok: true,
+      message: '今日签到成功，到账 $0.25',
     },
   });
-  assert.equal(widget.type, 'widget');
-  assert.equal(widget.url, 'https://hetune.top/__egern/checkin');
-  const serialized = JSON.stringify(widget) + JSON.stringify(notices);
-  assert.doesNotMatch(serialized, new RegExp(secretAccess));
-  assert.doesNotMatch(serialized, new RegExp(secretRefresh));
-  assert.match(serialized, /完整（含刷新令牌）/);
-  assert.match(serialized, /今日签到成功，到账 \$0\.25/);
 
-  const directWidget = await buildStatusWidget({ env: {}, storage: createStorage() });
-  assert.equal(directWidget.type, 'widget');
+  function assertNoFlex(node) {
+    assert.equal(node.flex, undefined);
+    if (Array.isArray(node.children)) node.children.forEach(assertNoFlex);
+  }
+
+  const notices = [];
+  for (const widgetFamily of [
+    'systemSmall',
+    'systemMedium',
+    'systemLarge',
+    'accessoryInline',
+    'accessoryCircular',
+    'accessoryRectangular',
+  ]) {
+    const widget = await hetuneMain({
+      env: { MODE: 'status' },
+      widgetFamily,
+      storage,
+      notify(n) {
+        notices.push(n);
+      },
+    });
+    assert.equal(widget.type, 'widget');
+    assert.equal(widget.url, 'https://hetune.top/__egern/checkin');
+    assert.ok(!Number.isNaN(Date.parse(widget.refreshAfter)));
+    assertNoFlex(widget);
+    const serialized = JSON.stringify(widget);
+    assert.doesNotMatch(serialized, new RegExp(secretAccess));
+    assert.doesNotMatch(serialized, new RegExp(secretRefresh));
+    assert.doesNotMatch(serialized, /Cookie/);
+  }
+  assert.equal(notices.length, 0, 'background widget refresh should not trigger popup notifications');
+
+  const todayMs = Date.parse('2026-12-14T02:00:00+08:00');
+  const todayWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage }, todayMs);
+  const todayText = JSON.stringify(todayWidget);
+  assert.match(todayText, /今日已签/);
+  assert.match(todayText, /完整 \(可自动续签\)/);
+  assert.match(todayText, /今日签到成功，到账 \$0\.25/);
 });
 
 test('http-checkin and http-status trigger endpoints respond via ctx.respond without leaking tokens', async () => {

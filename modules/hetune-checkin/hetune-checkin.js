@@ -544,12 +544,39 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
   const cookieCount = Object.keys(jar || {}).length;
   const lastResult = overrideResult || (await readJSON(ctx, KEYS.lastResult, null));
 
+  const todayDate = formatUtc8(nowMs).slice(0, 10);
+  const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
+  const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
+  const checkedInToday = Boolean(lastResult?.ok && lastDate === todayDate);
+  const todayFailed = Boolean(lastResult && lastResult.ok === false && lastDate === todayDate);
+
+  let badgeLabel = '待签到';
+  let badgeTone = 'warn';
+  if (checkedInToday) {
+    badgeLabel = '今日已签';
+    badgeTone = 'ok';
+  } else if (todayFailed) {
+    badgeLabel = '签到异常';
+    badgeTone = 'error';
+  } else if (!accessToken && !refreshToken) {
+    badgeLabel = '未登录';
+    badgeTone = 'error';
+  }
+
   const authStatus = accessToken && refreshToken
     ? '完整（含刷新令牌）'
     : refreshToken
       ? '待刷新（已有刷新令牌）'
       : accessToken
         ? '仅访问令牌（过期需重登）'
+        : '未捕获';
+
+  const authShortStatus = accessToken && refreshToken
+    ? '完整 (可自动续签)'
+    : refreshToken
+      ? '待刷新 (有刷新令牌)'
+      : accessToken
+        ? '仅访问令牌'
         : '未捕获';
 
   const authTone = accessToken && refreshToken
@@ -562,18 +589,35 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     ? formatUtc8(expiresAt)
     : '未知';
 
+  const lastTimeShort = Number.isFinite(lastAtMs)
+    ? (lastDate === todayDate ? formatUtc8(lastAtMs).slice(11) : formatUtc8(lastAtMs).slice(5))
+    : '--';
+
+  const todayStatusText = checkedInToday
+    ? (lastResult?.message || '今日已签到')
+    : todayFailed
+      ? (lastResult?.message || '今日签到异常')
+      : '今日尚未签到';
+
   const lastSummary = lastResult?.message
-    ? `${lastResult.message} (${formatUtc8(Date.parse(lastResult.at) || nowMs)})`
+    ? `${lastResult.message} (${formatUtc8(lastAtMs || nowMs)})`
     : '暂无签到记录';
 
   return {
     hasAccessToken: Boolean(accessToken),
     hasRefreshToken: Boolean(refreshToken),
+    checkedInToday,
+    todayFailed,
+    badgeLabel,
+    badgeTone,
     authStatus,
+    authShortStatus,
     authTone,
     expiresText,
     cookieCount,
     lastResult: lastResult || null,
+    lastTimeShort,
+    todayStatusText,
     lastSummary,
   };
 }
@@ -654,73 +698,219 @@ function sendSyntheticResponse(ctx, { status = 200, headers = {}, body = '' }) {
   return { response: payload };
 }
 
-export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult = null) {
-  const snap = await getStatusSnapshot(ctx, nowMs, overrideResult);
-  const authColor = snap.authTone === 'ok'
-    ? { light: '#15803D', dark: '#4ADE80' }
-    : snap.authTone === 'warn'
-      ? { light: '#B45309', dark: '#FBBF24' }
-      : { light: '#B91C1C', dark: '#F87171' };
+const WIDGET_TONES = {
+  ok: {
+    bg: { light: '#E7F6EC', dark: '#163522' },
+    fg: { light: '#15803D', dark: '#4ADE80' },
+  },
+  warn: {
+    bg: { light: '#FEF3C7', dark: '#3D2B10' },
+    fg: { light: '#B45309', dark: '#FBBF24' },
+  },
+  error: {
+    bg: { light: '#FEE2E2', dark: '#451A1A' },
+    fg: { light: '#B91C1C', dark: '#F87171' },
+  },
+};
 
+function makeWidgetText(text, font, textColor, extra = {}) {
   return {
-    type: 'widget',
-    url: 'https://hetune.top/__egern/checkin',
-    padding: 14,
+    type: 'text',
+    text: String(text),
+    font,
+    textColor,
+    maxLines: 1,
+    minScale: 0.72,
+    ...extra,
+  };
+}
+
+function makeWidgetRow(label, value, valueColor, valueFont = { size: 12, weight: 'medium' }) {
+  return {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
     gap: 8,
-    backgroundColor: { light: '#F6F7FB', dark: '#14161A' },
     children: [
+      makeWidgetText(label, { size: 12 }, { light: '#6B7280', dark: '#9CA3AF' }),
+      { type: 'spacer' },
+      makeWidgetText(value, valueFont, valueColor, { textAlign: 'right' }),
+    ],
+  };
+}
+
+export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult = null) {
+  const family = ctx?.widgetFamily || 'systemMedium';
+  const snap = await getStatusSnapshot(ctx, nowMs, overrideResult);
+  const badgeTone = WIDGET_TONES[snap.badgeTone] || WIDGET_TONES.warn;
+  const authTone = WIDGET_TONES[snap.authTone] || WIDGET_TONES.error;
+  const refreshAfter = new Date(nowMs + 30 * 60 * 1000).toISOString();
+  const widgetUrl = 'https://hetune.top/__egern/checkin';
+  const primaryFg = { light: '#111827', dark: '#F3F4F6' };
+  const secondaryFg = { light: '#6B7280', dark: '#9CA3AF' };
+  const mutedFg = { light: '#9CA3AF', dark: '#6B7280' };
+  const accentFg = { light: '#2563EB', dark: '#60A5FA' };
+
+  if (family === 'accessoryInline') {
+    return {
+      type: 'widget',
+      url: widgetUrl,
+      refreshAfter,
+      children: [
+        makeWidgetText(`河图 · ${snap.badgeLabel}`, { size: 'caption1', weight: 'medium' }, primaryFg),
+      ],
+    };
+  }
+
+  if (family === 'accessoryCircular') {
+    return {
+      type: 'widget',
+      url: widgetUrl,
+      refreshAfter,
+      padding: 4,
+      children: [
+        {
+          type: 'stack',
+          direction: 'column',
+          alignItems: 'center',
+          gap: 1,
+          children: [
+            makeWidgetText('河图', { size: 10, weight: 'bold' }, accentFg),
+            makeWidgetText(snap.badgeLabel, { size: 10, weight: 'semibold' }, badgeTone.fg, { minScale: 0.6 }),
+          ],
+        },
+      ],
+    };
+  }
+
+  if (family === 'accessoryRectangular') {
+    return {
+      type: 'widget',
+      url: widgetUrl,
+      refreshAfter,
+      padding: 6,
+      gap: 3,
+      children: [
+        {
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          gap: 4,
+          children: [
+            makeWidgetText('河图每日签到', { size: 11, weight: 'bold' }, primaryFg),
+            { type: 'spacer' },
+            makeWidgetText(snap.badgeLabel, { size: 10, weight: 'semibold' }, badgeTone.fg),
+          ],
+        },
+        makeWidgetText(`状态：${snap.todayStatusText}`, { size: 10 }, primaryFg),
+        makeWidgetText(`凭证：${snap.authShortStatus}`, { size: 10 }, secondaryFg),
+      ],
+    };
+  }
+
+  const isSmall = family === 'systemSmall';
+  const isLarge = family === 'systemLarge' || family === 'systemExtraLarge';
+  const cardBg = { light: '#FFFFFF', dark: '#1E2229' };
+  const widgetBg = { light: '#F6F7FB', dark: '#14161A' };
+
+  const header = {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    gap: isSmall ? 5 : 6,
+    children: [
+      {
+        type: 'image',
+        src: 'sf-symbol:checkmark.seal.fill',
+        color: accentFg,
+        width: isSmall ? 13 : (isLarge ? 16 : 14),
+        height: isSmall ? 13 : (isLarge ? 16 : 14),
+      },
+      makeWidgetText(
+        isSmall ? '河图签到' : '河图每日签到',
+        { size: isSmall ? 12 : (isLarge ? 15 : 13.5), weight: 'bold' },
+        primaryFg,
+      ),
+      { type: 'spacer' },
       {
         type: 'stack',
         direction: 'row',
         alignItems: 'center',
-        gap: 6,
+        padding: isLarge ? [3, 8, 3, 8] : [2, 6, 2, 6],
+        borderRadius: 999,
+        backgroundColor: badgeTone.bg,
         children: [
-          {
-            type: 'image',
-            src: 'sf-symbol:checkmark.seal',
-            color: { light: '#2563EB', dark: '#60A5FA' },
-            width: 16,
-            height: 16,
-          },
-          {
-            type: 'text',
-            text: '河图每日签到状态',
-            font: { size: 14, weight: 'bold' },
-            textColor: { light: '#111827', dark: '#F3F4F6' },
-          },
-          { type: 'spacer' },
-        ],
-      },
-      {
-        type: 'stack',
-        direction: 'column',
-        gap: 4,
-        padding: [8, 10, 8, 10],
-        borderRadius: 10,
-        backgroundColor: { light: '#FFFFFF', dark: '#1E2229' },
-        children: [
-          {
-            type: 'text',
-            text: `登录态：${snap.authStatus}`,
-            font: { size: 12, weight: 'semibold' },
-            textColor: authColor,
-          },
-          {
-            type: 'text',
-            text: `令牌有效期：${snap.expiresText} · Cookie：${snap.cookieCount} 项`,
-            font: { size: 11 },
-            textColor: { light: '#6B7280', dark: '#9CA3AF' },
-          },
-          {
-            type: 'text',
-            text: `最近结果：${snap.lastSummary}`,
-            font: { size: 11 },
-            textColor: { light: '#111827', dark: '#E5E7EB' },
-            maxLines: 2,
-          },
+          makeWidgetText(snap.badgeLabel, { size: isLarge ? 11 : 10, weight: 'semibold' }, badgeTone.fg),
         ],
       },
     ],
+  };
+
+  let body;
+  if (isSmall) {
+    body = {
+      type: 'stack',
+      direction: 'column',
+      gap: 6,
+      padding: [8, 9, 8, 9],
+      borderRadius: 10,
+      backgroundColor: cardBg,
+      children: [
+        makeWidgetText(snap.todayStatusText, { size: 12, weight: 'semibold' }, badgeTone.fg, { maxLines: 2 }),
+        makeWidgetText(`凭证：${snap.authShortStatus}`, { size: 10.5 }, authTone.fg),
+        makeWidgetText(`有效至 ${snap.expiresText.slice(5)}`, { size: 10, family: 'Menlo' }, secondaryFg),
+      ],
+    };
+  } else {
+    const rows = [
+      makeWidgetRow('今日状态', snap.todayStatusText, snap.checkedInToday ? badgeTone.fg : primaryFg, { size: isLarge ? 13 : 12, weight: 'semibold' }),
+      makeWidgetRow('登录凭证', snap.authShortStatus, authTone.fg, { size: isLarge ? 13 : 12, weight: 'semibold' }),
+      makeWidgetRow('令牌有效至', snap.expiresText, primaryFg, { size: isLarge ? 12.5 : 11.5, weight: 'medium', family: 'Menlo' }),
+    ];
+    if (isLarge) {
+      rows.push(makeWidgetRow('最近执行', snap.lastSummary, secondaryFg, { size: 12, weight: 'regular' }));
+    }
+    body = {
+      type: 'stack',
+      direction: 'column',
+      gap: isLarge ? 10 : 7,
+      padding: isLarge ? [12, 14, 12, 14] : [8, 12, 8, 12],
+      borderRadius: 12,
+      backgroundColor: cardBg,
+      children: rows,
+    };
+  }
+
+  const footer = isSmall
+    ? {
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      children: [
+        makeWidgetText('点击立即签到', { size: 10 }, mutedFg),
+        { type: 'spacer' },
+        makeWidgetText(snap.lastTimeShort, { size: 10, family: 'Menlo' }, mutedFg),
+      ],
+    }
+    : {
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      children: [
+        makeWidgetText('点击小组件立即签到 · 每日自动续签', { size: isLarge ? 11 : 10 }, mutedFg),
+        { type: 'spacer' },
+        makeWidgetText(`刷新 ${formatUtc8(nowMs).slice(11)}`, { size: isLarge ? 11 : 10, family: 'Menlo' }, mutedFg, { textAlign: 'right' }),
+      ],
+    };
+
+  return {
+    type: 'widget',
+    url: widgetUrl,
+    refreshAfter,
+    padding: isSmall ? [10, 11, 10, 11] : (isLarge ? 14 : [10, 14, 10, 14]),
+    gap: isSmall ? 5 : (isLarge ? 10 : 6),
+    backgroundColor: widgetBg,
+    children: [header, body, { type: 'spacer' }, footer],
   };
 }
 
@@ -801,15 +991,7 @@ export default async function (ctx = {}) {
   }
 
   if (mode === 'status') {
-    const widget = await buildStatusWidget(ctx);
-    const snap = await getStatusSnapshot(ctx);
-    safeNotify(ctx, {
-      title: '河图登录态与签到状态',
-      body: `登录态: ${snap.authStatus} | 最近: ${snap.lastSummary}`,
-      sound: false,
-      duration: 8,
-    });
-    return widget;
+    return buildStatusWidget(ctx);
   }
 
   try {

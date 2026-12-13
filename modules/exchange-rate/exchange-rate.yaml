@@ -1,0 +1,45 @@
+name: 实时汇率看板
+description: 在 Egern 小组件中查看多币种实时汇率，内置多个免费免密钥数据源自动故障切换、本地缓存回退与自定义基准货币。
+author: Yaniuan
+homepage: https://github.com/Yaniuan/egern-modules
+manual: https://github.com/Yaniuan/egern-modules/blob/main/modules/exchange-rate/README.md
+icon: dollarsign.arrow.circlepath
+
+env_schema:
+  BASE_CURRENCY:
+    name: 基准/兑换目标货币
+    description: 填写 3 位 ISO 4217 货币代码（如 CNY、USD、HKD、EUR、JPY、GBP），默认 CNY（人民币）。
+    default_value: "CNY"
+  CURRENCIES:
+    name: 展示货币列表
+    description: 需要展示的货币代码，使用英文逗号分隔（如 USD,HKD,EUR,JPY,GBP）。留空时自动展示常用货币并避开基准货币。
+    default_value: "USD,HKD,EUR,JPY,GBP"
+  DISPLAY_MODE:
+    name: 汇率换算方向
+    description: to_base 显示「1 外币 = X 基准货币」；from_base 显示「1 基准货币 = X 目标货币」。
+    default_value: "to_base"
+    options:
+      - "to_base"
+      - "from_base"
+  REFRESH_MINUTES:
+    name: 缓存与刷新间隔（分钟）
+    description: 缓存有效期与建议系统刷新的间隔分钟数（5-1440），默认 60。
+    default_value: "60"
+  WIDGET_TITLE:
+    name: 小组件标题
+    description: 自定义小组件顶部显示名称，默认「实时汇率」。
+    default_value: "实时汇率"
+  POLICY:
+    name: 请求策略组（可选）
+    description: 填写 Egern 中已有的策略组名称；留空时使用默认直连/代理策略。
+
+scriptings:
+  - generic:
+      name: exchange-rate-widget
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js
+      update_interval: 86400
+      timeout: 20
+
+widgets:
+  - name: 实时汇率
+    script_name: exchange-rate-widget

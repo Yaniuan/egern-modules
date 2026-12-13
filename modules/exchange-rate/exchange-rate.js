@@ -1,0 +1,826 @@
+const DEFAULT_BASE_CURRENCY = 'CNY';
+const DEFAULT_DISPLAY_CURRENCIES = ['USD', 'HKD', 'EUR', 'JPY', 'GBP'];
+const DEFAULT_REFRESH_MINUTES = 60;
+const MIN_REFRESH_MINUTES = 5;
+const MAX_REFRESH_MINUTES = 1440;
+const FALLBACK_RETRY_MINUTES = 5;
+const HTTP_TIMEOUT_MS = 6000;
+const CACHE_KEY_PREFIX = 'egern_fx_cache_v1_';
+
+export const CURRENCY_META = {
+  CNY: { name: '人民币', symbol: '¥' },
+  USD: { name: '美元', symbol: '$' },
+  HKD: { name: '港币', symbol: 'HK$' },
+  EUR: { name: '欧元', symbol: '€' },
+  JPY: { name: '日元', symbol: '¥' },
+  GBP: { name: '英镑', symbol: '£' },
+  AUD: { name: '澳元', symbol: 'A$' },
+  CAD: { name: '加元', symbol: 'C$' },
+  CHF: { name: '瑞士法郎', symbol: 'CHF' },
+  SGD: { name: '新加坡元', symbol: 'S$' },
+  KRW: { name: '韩元', symbol: '₩' },
+  TWD: { name: '新台币', symbol: 'NT$' },
+  MOP: { name: '澳门元', symbol: 'MOP$' },
+  NZD: { name: '新西兰元', symbol: 'NZ$' },
+  THB: { name: '泰铢', symbol: '฿' },
+  MYR: { name: '马来西亚林吉特', symbol: 'RM' },
+  RUB: { name: '俄罗斯卢布', symbol: '₽' },
+  INR: { name: '印度卢比', symbol: '₹' },
+  VND: { name: '越南盾', symbol: '₫' },
+  PHP: { name: '菲律宾比索', symbol: '₱' },
+  IDR: { name: '印尼盾', symbol: 'Rp' },
+  BRL: { name: '巴西雷亚尔', symbol: 'R$' },
+  MXN: { name: '墨西哥比索', symbol: 'MX$' },
+  SEK: { name: '瑞典克朗', symbol: 'kr' },
+  NOK: { name: '挪威克朗', symbol: 'kr' },
+  TRY: { name: '土耳其里拉', symbol: '₺' },
+  AED: { name: '阿联酋迪拉姆', symbol: 'AED' },
+  SAR: { name: '沙特里亚尔', symbol: 'SAR' },
+};
+
+const PALETTE = {
+  widgetBg: { light: '#F6F7FB', dark: '#14161A' },
+  cardBg: { light: '#FFFFFF', dark: '#1E2229' },
+  rowBorder: { light: '#E9ECF2', dark: '#2A2F3A' },
+  primary: { light: '#111827', dark: '#F3F4F6' },
+  secondary: { light: '#6B7280', dark: '#9CA3AF' },
+  muted: { light: '#9CA3AF', dark: '#6B7280' },
+  accent: { light: '#2563EB', dark: '#60A5FA' },
+  status: {
+    live: {
+      bg: { light: '#E7F6EC', dark: '#163522' },
+      fg: { light: '#15803D', dark: '#4ADE80' },
+    },
+    live_fallback: {
+      bg: { light: '#E8F1FD', dark: '#182D4A' },
+      fg: { light: '#1D4ED8', dark: '#60A5FA' },
+    },
+    cache_fresh: {
+      bg: { light: '#E6F5F4', dark: '#143534' },
+      fg: { light: '#0F766E', dark: '#2DD4BF' },
+    },
+    cache_stale: {
+      bg: { light: '#FEF3C7', dark: '#3D2B10' },
+      fg: { light: '#B45309', dark: '#FBBF24' },
+    },
+    error: {
+      bg: { light: '#FEE2E2', dark: '#451A1A' },
+      fg: { light: '#B91C1C', dark: '#F87171' },
+    },
+  },
+};
+
+export const PROVIDERS = [
+  {
+    id: 'open-er-api',
+    name: 'ExchangeRate-API',
+    shortName: 'ER-API',
+    buildUrl(baseCurrency) {
+      return `https://open.er-api.com/v6/latest/${encodeURIComponent(baseCurrency)}`;
+    },
+  },
+  {
+    id: 'fawaz-jsdelivr',
+    name: 'Currency-API (jsDelivr)',
+    shortName: 'jsDelivr',
+    buildUrl(baseCurrency) {
+      return `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${encodeURIComponent(baseCurrency.toLowerCase())}.json`;
+    },
+  },
+  {
+    id: 'frankfurter',
+    name: 'Frankfurter (ECB)',
+    shortName: 'Frankfurter',
+    buildUrl(baseCurrency, currencies) {
+      const base = encodeURIComponent(baseCurrency);
+      const symbols = Array.isArray(currencies) && currencies.length > 0
+        ? `&symbols=${encodeURIComponent(currencies.join(','))}`
+        : '';
+      return `https://api.frankfurter.dev/v1/latest?base=${base}${symbols}`;
+    },
+  },
+  {
+    id: 'fawaz-pages',
+    name: 'Currency-API (Cloudflare Pages)',
+    shortName: 'CF Pages',
+    buildUrl(baseCurrency) {
+      return `https://latest.currency-api.pages.dev/v1/currencies/${encodeURIComponent(baseCurrency.toLowerCase())}.json`;
+    },
+  },
+];
+
+function getCurrencyMeta(code) {
+  return CURRENCY_META[code] || { name: code, symbol: '' };
+}
+
+function isValidCurrencyCode(code) {
+  return typeof code === 'string' && /^[A-Z]{3}$/.test(code);
+}
+
+function clampInt(value, min, max, fallback) {
+  const parsed = Number.parseInt(String(value ?? ''), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, parsed));
+}
+
+function normalizeRateMap(rawRates) {
+  if (!rawRates || typeof rawRates !== 'object' || Array.isArray(rawRates)) {
+    return null;
+  }
+  const normalized = {};
+  for (const [rawCode, rawValue] of Object.entries(rawRates)) {
+    const code = String(rawCode).trim().toUpperCase();
+    const num = Number(rawValue);
+    if (isValidCurrencyCode(code) && Number.isFinite(num) && num > 0) {
+      normalized[code] = num;
+    }
+  }
+  return Object.keys(normalized).length > 0 ? normalized : null;
+}
+
+function parseTimestampMs(rawDate) {
+  if (typeof rawDate === 'number' && Number.isFinite(rawDate)) {
+    return rawDate > 1e12 ? rawDate : rawDate * 1000;
+  }
+  if (typeof rawDate === 'string' && rawDate.trim()) {
+    const ms = Date.parse(rawDate.trim());
+    if (Number.isFinite(ms)) return ms;
+  }
+  return null;
+}
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+export function formatUtc8DateTime(ms, includeYear = false) {
+  if (!Number.isFinite(ms)) return '--';
+  const shifted = new Date(ms + 8 * 3600 * 1000);
+  const year = shifted.getUTCFullYear();
+  const month = pad2(shifted.getUTCMonth() + 1);
+  const day = pad2(shifted.getUTCDate());
+  const hour = pad2(shifted.getUTCHours());
+  const minute = pad2(shifted.getUTCMinutes());
+  return includeYear
+    ? `${year}-${month}-${day} ${hour}:${minute}`
+    : `${month}-${day} ${hour}:${minute}`;
+}
+
+/**
+ * 解析并规范化环境变量配置。
+ */
+export function parseConfig(env = {}) {
+  const safeEnv = env && typeof env === 'object' ? env : {};
+  const rawBase = String(safeEnv.BASE_CURRENCY ?? '').trim().toUpperCase();
+  const baseCurrency = isValidCurrencyCode(rawBase) ? rawBase : DEFAULT_BASE_CURRENCY;
+
+  const rawCurrencies = String(safeEnv.CURRENCIES ?? '').trim();
+  const parsedCurrencies = [];
+  const seen = new Set([baseCurrency]);
+
+  if (rawCurrencies) {
+    const tokens = rawCurrencies.split(/[\s,，;/|]+/);
+    for (const token of tokens) {
+      const code = token.trim().toUpperCase();
+      if (isValidCurrencyCode(code) && !seen.has(code)) {
+        seen.add(code);
+        parsedCurrencies.push(code);
+      }
+    }
+  }
+
+  if (parsedCurrencies.length === 0) {
+    const defaults = baseCurrency === DEFAULT_BASE_CURRENCY
+      ? DEFAULT_DISPLAY_CURRENCIES
+      : [DEFAULT_BASE_CURRENCY, ...DEFAULT_DISPLAY_CURRENCIES];
+    for (const code of defaults) {
+      if (!seen.has(code)) {
+        seen.add(code);
+        parsedCurrencies.push(code);
+      }
+    }
+  }
+
+  const rawMode = String(safeEnv.DISPLAY_MODE ?? '').trim().toLowerCase();
+  const displayMode = rawMode === 'from_base' ? 'from_base' : 'to_base';
+
+  const refreshMinutes = clampInt(
+    safeEnv.REFRESH_MINUTES,
+    MIN_REFRESH_MINUTES,
+    MAX_REFRESH_MINUTES,
+    DEFAULT_REFRESH_MINUTES,
+  );
+
+  const widgetTitle = String(safeEnv.WIDGET_TITLE ?? '').trim() || '实时汇率';
+  const policy = String(safeEnv.POLICY ?? '').trim();
+
+  return {
+    baseCurrency,
+    currencies: parsedCurrencies,
+    displayMode,
+    refreshMinutes,
+    widgetTitle,
+    policy,
+  };
+}
+
+/**
+ * 计算展示汇率：
+ * rawRate 表示 1 baseCurrency = rawRate targetCurrency。
+ */
+export function computeDisplayRate(rawRate, displayMode = 'to_base') {
+  const num = Number(rawRate);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const value = displayMode === 'from_base' ? num : 1 / num;
+  return Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/**
+ * 按汇率数值大小自适应保留小数位。
+ */
+export function formatRate(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return '--';
+  if (num >= 100) return num.toFixed(2);
+  if (num >= 0.01) return num.toFixed(4);
+  return num.toFixed(6);
+}
+
+/**
+ * 解析各免费数据源返回的 JSON 载荷。
+ */
+export function parseProviderPayload(providerId, payload, baseCurrency) {
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('响应数据为空或格式错误');
+  }
+  const base = String(baseCurrency || DEFAULT_BASE_CURRENCY).toUpperCase();
+  const baseLower = base.toLowerCase();
+
+  if (providerId === 'open-er-api') {
+    if (payload.result !== 'success') {
+      throw new Error(`ExchangeRate-API 返回异常: ${payload['error-type'] || payload.result || 'unknown'}`);
+    }
+    const rates = normalizeRateMap(payload.rates);
+    if (!rates) throw new Error('ExchangeRate-API 缺少有效汇率映射');
+    const rateUpdatedAt = parseTimestampMs(payload.time_last_update_unix)
+      ?? parseTimestampMs(payload.time_last_update_utc);
+    const rateDate = rateUpdatedAt ? formatUtc8DateTime(rateUpdatedAt, true).slice(0, 10) : '';
+    return { base, rates, rateUpdatedAt, rateDate };
+  }
+
+  if (providerId === 'fawaz-jsdelivr' || providerId === 'fawaz-pages') {
+    const rawMap = payload[baseLower] || payload[base];
+    const rates = normalizeRateMap(rawMap);
+    if (!rates) throw new Error(`${providerId} 缺少 ${base} 汇率映射`);
+    const rateDate = typeof payload.date === 'string' ? payload.date.trim() : '';
+    const rateUpdatedAt = parseTimestampMs(rateDate);
+    return { base, rates, rateUpdatedAt, rateDate };
+  }
+
+  if (providerId === 'frankfurter') {
+    const rates = normalizeRateMap(payload.rates);
+    if (!rates) throw new Error('Frankfurter 缺少有效汇率映射');
+    const rateDate = typeof payload.date === 'string' ? payload.date.trim() : '';
+    const rateUpdatedAt = parseTimestampMs(rateDate);
+    return { base, rates, rateUpdatedAt, rateDate };
+  }
+
+  throw new Error(`未知数据源: ${providerId}`);
+}
+
+function withTimeout(promise, timeoutMs, label) {
+  let timerId;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => {
+      const err = new Error(`${label} 请求超时 (${timeoutMs}ms)`);
+      err.timeout = true;
+      reject(err);
+    }, timeoutMs);
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    clearTimeout(timerId);
+  });
+}
+
+async function fetchFromProvider(ctx, provider, config) {
+  if (!ctx || !ctx.http || typeof ctx.http.get !== 'function') {
+    throw new Error('缺少 ctx.http.get 运行环境');
+  }
+  const url = provider.buildUrl(config.baseCurrency, config.currencies);
+  const options = {
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'Egern-ExchangeRate-Widget/1.0',
+    },
+    timeout: HTTP_TIMEOUT_MS,
+  };
+  if (config.policy) {
+    options.policy = config.policy;
+  }
+
+  const response = await withTimeout(
+    ctx.http.get(url, options),
+    HTTP_TIMEOUT_MS,
+    provider.shortName,
+  );
+  if (!response || typeof response.status !== 'number') {
+    throw new Error('无效 HTTP 响应对象');
+  }
+  if (response.status < 200 || response.status >= 300) {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  const payload = await withTimeout(
+    response.json(),
+    HTTP_TIMEOUT_MS,
+    `${provider.shortName} JSON`,
+  );
+  return parseProviderPayload(provider.id, payload, config.baseCurrency);
+}
+
+function countMatchedCurrencies(rates, currencies) {
+  let matched = 0;
+  for (const code of currencies) {
+    if (Number.isFinite(rates?.[code]) && rates[code] > 0) {
+      matched += 1;
+    }
+  }
+  return matched;
+}
+
+/**
+ * 按优先级请求多个免费数据源；若备用源仅覆盖部分币种则继续尝试完整源，
+ * 全部尝试后若无完整源则返回匹配数最多的可用结果。
+ */
+export async function fetchRatesWithFallback(ctx, config, providers = PROVIDERS) {
+  const errors = [];
+  let bestPartial = null;
+
+  for (let index = 0; index < providers.length; index += 1) {
+    const provider = providers[index];
+    try {
+      const parsed = await fetchFromProvider(ctx, provider, config);
+      const matched = countMatchedCurrencies(parsed.rates, config.currencies);
+      if (matched === 0) {
+        throw new Error('返回数据不包含任何目标货币');
+      }
+      const candidate = {
+        ...parsed,
+        sourceId: provider.id,
+        sourceName: provider.name,
+        sourceShortName: provider.shortName,
+        providerIndex: index,
+        isFallback: index > 0,
+        matchedCount: matched,
+        errors,
+      };
+      if (matched === config.currencies.length) {
+        return candidate;
+      }
+      if (!bestPartial || matched > bestPartial.matchedCount) {
+        bestPartial = candidate;
+      }
+      errors.push(`${provider.shortName}: 仅覆盖 ${matched}/${config.currencies.length} 个币种`);
+    } catch (error) {
+      errors.push(`${provider.shortName}: ${error?.message || String(error)}`);
+    }
+  }
+
+  if (bestPartial) {
+    return bestPartial;
+  }
+  const aggregateError = new Error(`所有数据源均不可用（${errors.join('；')}）`);
+  aggregateError.errors = errors;
+  throw aggregateError;
+}
+
+async function readCache(ctx, cacheKey) {
+  if (!ctx?.storage || typeof ctx.storage.getJSON !== 'function') return null;
+  try {
+    const cached = await ctx.storage.getJSON(cacheKey);
+    if (!cached || typeof cached !== 'object') return null;
+    const rates = normalizeRateMap(cached.rates);
+    if (!rates || !Number.isFinite(cached.fetchedAt)) return null;
+    return { ...cached, rates };
+  } catch {
+    return null;
+  }
+}
+
+async function writeCache(ctx, cacheKey, record) {
+  if (!ctx?.storage || typeof ctx.storage.setJSON !== 'function') return;
+  try {
+    await ctx.storage.setJSON(cacheKey, record);
+  } catch {
+    // 忽略存储写入异常，避免阻断小组件正常渲染
+  }
+}
+
+function hasAllCurrencies(rates, currencies) {
+  return countMatchedCurrencies(rates, currencies) === currencies.length;
+}
+
+/**
+ * 结合 TTL 缓存与多源回退加载汇率数据。
+ */
+export async function loadRates(ctx, config, nowMs = Date.now(), providers = PROVIDERS) {
+  const cacheKey = `${CACHE_KEY_PREFIX}${config.baseCurrency}`;
+  const cached = await readCache(ctx, cacheKey);
+  const ttlMs = config.refreshMinutes * 60 * 1000;
+
+  if (
+    cached
+    && nowMs - cached.fetchedAt >= 0
+    && nowMs - cached.fetchedAt < ttlMs
+    && hasAllCurrencies(cached.rates, config.currencies)
+  ) {
+    return {
+      status: 'cache_fresh',
+      cacheLabel: '本地缓存',
+      isCached: true,
+      isStale: false,
+      base: config.baseCurrency,
+      rates: cached.rates,
+      sourceId: cached.sourceId || '',
+      sourceName: cached.sourceName || '本地缓存',
+      sourceShortName: cached.sourceShortName || '缓存',
+      rateUpdatedAt: cached.rateUpdatedAt ?? null,
+      rateDate: cached.rateDate || '',
+      fetchedAt: cached.fetchedAt,
+      refreshAfterMs: cached.fetchedAt + ttlMs,
+      errorSummary: '',
+    };
+  }
+
+  try {
+    const live = await fetchRatesWithFallback(ctx, config, providers);
+    const record = {
+      base: config.baseCurrency,
+      rates: live.rates,
+      sourceId: live.sourceId,
+      sourceName: live.sourceName,
+      sourceShortName: live.sourceShortName,
+      rateUpdatedAt: live.rateUpdatedAt,
+      rateDate: live.rateDate,
+      fetchedAt: nowMs,
+    };
+    await writeCache(ctx, cacheKey, record);
+
+    return {
+      status: live.isFallback ? 'live_fallback' : 'live',
+      cacheLabel: live.isFallback ? '备用源' : '实时',
+      isCached: false,
+      isStale: false,
+      ...record,
+      refreshAfterMs: nowMs + ttlMs,
+      errorSummary: '',
+    };
+  } catch (error) {
+    const errorSummary = error?.message || '网络异常';
+    if (cached && countMatchedCurrencies(cached.rates, config.currencies) > 0) {
+      return {
+        status: 'cache_stale',
+        cacheLabel: '离线缓存',
+        isCached: true,
+        isStale: true,
+        base: config.baseCurrency,
+        rates: cached.rates,
+        sourceId: cached.sourceId || '',
+        sourceName: cached.sourceName || '历史缓存',
+        sourceShortName: cached.sourceShortName || '缓存',
+        rateUpdatedAt: cached.rateUpdatedAt ?? null,
+        rateDate: cached.rateDate || '',
+        fetchedAt: cached.fetchedAt,
+        refreshAfterMs: nowMs + FALLBACK_RETRY_MINUTES * 60 * 1000,
+        errorSummary,
+      };
+    }
+
+    return {
+      status: 'error',
+      cacheLabel: '请求失败',
+      isCached: false,
+      isStale: false,
+      base: config.baseCurrency,
+      rates: null,
+      sourceId: '',
+      sourceName: '',
+      sourceShortName: '',
+      rateUpdatedAt: null,
+      rateDate: '',
+      fetchedAt: null,
+      refreshAfterMs: nowMs + FALLBACK_RETRY_MINUTES * 60 * 1000,
+      errorSummary,
+    };
+  }
+}
+
+function buildRows(result, config) {
+  const baseMeta = getCurrencyMeta(config.baseCurrency);
+  return config.currencies.map((code) => {
+    const meta = getCurrencyMeta(code);
+    const rawRate = result.rates ? result.rates[code] : null;
+    const displayRate = computeDisplayRate(rawRate, config.displayMode);
+    const formattedRate = formatRate(displayRate);
+    const ratioText = config.displayMode === 'from_base'
+      ? `1 ${config.baseCurrency} = ${formattedRate} ${code}`
+      : `1 ${code} = ${formattedRate} ${config.baseCurrency}`;
+    const compactRateText = config.displayMode === 'from_base'
+      ? `${formattedRate} ${code}`
+      : `${formattedRate} ${baseMeta.symbol || config.baseCurrency}`;
+    return {
+      code,
+      name: meta.name,
+      symbol: meta.symbol,
+      displayRate,
+      formattedRate,
+      ratioText,
+      compactRateText,
+    };
+  });
+}
+
+function makeText(text, font, textColor, extra = {}) {
+  return {
+    type: 'text',
+    text: String(text),
+    font,
+    textColor,
+    maxLines: 1,
+    minScale: 0.72,
+    ...extra,
+  };
+}
+
+function makeStatusBadge(result) {
+  const tone = PALETTE.status[result.status] || PALETTE.status.error;
+  return {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    padding: [3, 7, 3, 7],
+    borderRadius: 999,
+    backgroundColor: tone.bg,
+    children: [
+      makeText(
+        result.cacheLabel,
+        { size: 'caption2', weight: 'semibold' },
+        tone.fg,
+      ),
+    ],
+  };
+}
+
+function formatFooterTime(result) {
+  if (result.fetchedAt) {
+    return formatUtc8DateTime(result.fetchedAt, false);
+  }
+  if (result.rateUpdatedAt) {
+    return formatUtc8DateTime(result.rateUpdatedAt, false);
+  }
+  if (result.rateDate) {
+    return result.rateDate;
+  }
+  return '--';
+}
+
+function buildSubtitle(config) {
+  const baseMeta = getCurrencyMeta(config.baseCurrency);
+  return config.displayMode === 'from_base'
+    ? `1 ${baseMeta.name}(${config.baseCurrency}) 兑换`
+    : `兑${baseMeta.name}(${config.baseCurrency})`;
+}
+
+function renderAccessoryInline(result, config, rows) {
+  const first = rows[0];
+  let text = `${config.widgetTitle}: 暂无数据`;
+  if (result.status === 'error' || !first) {
+    text = `${config.widgetTitle}: 接口异常`;
+  } else if (result.isStale) {
+    text = `${first.code} ${first.formattedRate} ${config.baseCurrency} (离线缓存)`;
+  } else {
+    text = first.ratioText;
+  }
+  return {
+    type: 'widget',
+    refreshAfter: new Date(result.refreshAfterMs).toISOString(),
+    children: [
+      makeText(text, { size: 'caption1', weight: 'medium' }, PALETTE.primary),
+    ],
+  };
+}
+
+function renderAccessoryCircular(result, config, rows) {
+  const first = rows[0];
+  const topText = first ? first.code : 'FX';
+  const bottomText = result.status === 'error' || !first ? '异常' : first.formattedRate;
+  return {
+    type: 'widget',
+    padding: 4,
+    refreshAfter: new Date(result.refreshAfterMs).toISOString(),
+    children: [
+      {
+        type: 'stack',
+        direction: 'column',
+        alignItems: 'center',
+        gap: 1,
+        children: [
+          makeText(topText, { size: 'caption2', weight: 'bold' }, PALETTE.accent),
+          makeText(bottomText, { size: 'caption2', weight: 'semibold' }, PALETTE.primary, { minScale: 0.6 }),
+        ],
+      },
+    ],
+  };
+}
+
+function renderAccessoryRectangular(result, config, rows) {
+  const visible = rows.slice(0, 2);
+  const children = [
+    {
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      gap: 4,
+      children: [
+        makeText(`${config.widgetTitle}·${config.baseCurrency}`, { size: 'caption2', weight: 'bold' }, PALETTE.primary),
+        { type: 'spacer' },
+        makeText(result.cacheLabel, { size: 'caption2', weight: 'semibold' }, (PALETTE.status[result.status] || PALETTE.status.error).fg),
+      ],
+    },
+  ];
+
+  if (result.status === 'error') {
+    children.push(makeText('接口异常且无缓存，稍后自动重试', { size: 'caption2' }, PALETTE.secondary, { maxLines: 2 }));
+  } else {
+    for (const row of visible) {
+      children.push({
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        children: [
+          makeText(`${row.name} ${row.code}`, { size: 'caption2', weight: 'medium' }, PALETTE.secondary),
+          { type: 'spacer' },
+          makeText(row.formattedRate, { size: 'caption2', weight: 'semibold' }, PALETTE.primary),
+        ],
+      });
+    }
+  }
+
+  return {
+    type: 'widget',
+    padding: 6,
+    gap: 3,
+    refreshAfter: new Date(result.refreshAfterMs).toISOString(),
+    children,
+  };
+}
+
+function renderStandardWidget(result, config, rows, family) {
+  const isSmall = family === 'systemSmall';
+  const isLarge = family === 'systemLarge' || family === 'systemExtraLarge';
+  const maxRows = isSmall ? 4 : (isLarge ? 10 : 5);
+  const visibleRows = rows.slice(0, maxRows);
+  const subtitle = buildSubtitle(config);
+  const footerTime = formatFooterTime(result);
+
+  const header = {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    gap: 6,
+    children: [
+      {
+        type: 'image',
+        src: 'sf-symbol:dollarsign.arrow.circlepath',
+        color: PALETTE.accent,
+        width: isSmall ? 14 : 16,
+        height: isSmall ? 14 : 16,
+      },
+      makeText(
+        isSmall ? config.widgetTitle : `${config.widgetTitle} · ${subtitle}`,
+        { size: isSmall ? 'footnote' : 'subheadline', weight: 'bold' },
+        PALETTE.primary,
+        { flex: 1 },
+      ),
+      makeStatusBadge(result),
+    ],
+  };
+
+  let body;
+  if (result.status === 'error') {
+    body = {
+      type: 'stack',
+      direction: 'column',
+      gap: 6,
+      padding: [10, 12, 10, 12],
+      borderRadius: 12,
+      backgroundColor: PALETTE.cardBg,
+      flex: 1,
+      children: [
+        makeText('汇率获取失败，暂无可用缓存', { size: 'subheadline', weight: 'semibold' }, PALETTE.status.error.fg),
+        makeText(
+          result.errorSummary || '请检查网络连接或策略组设置后重试',
+          { size: 'caption1' },
+          PALETTE.secondary,
+          { maxLines: isSmall ? 3 : 2 },
+        ),
+      ],
+    };
+  } else {
+    const rowNodes = visibleRows.map((row) => {
+      if (isSmall) {
+        return {
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          gap: 4,
+          children: [
+            makeText(row.code, { size: 'caption1', weight: 'bold' }, PALETTE.primary),
+            makeText(row.name, { size: 'caption2' }, PALETTE.secondary),
+            { type: 'spacer' },
+            makeText(row.formattedRate, { size: 'caption1', weight: 'semibold' }, PALETTE.accent),
+          ],
+        };
+      }
+
+      return {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 8,
+        padding: [isLarge ? 6 : 4, 10, isLarge ? 6 : 4, 10],
+        borderRadius: 10,
+        backgroundColor: PALETTE.cardBg,
+        children: [
+          makeText(row.name, { size: 'footnote', weight: 'semibold' }, PALETTE.primary),
+          makeText(row.code, { size: 'caption1', weight: 'medium' }, PALETTE.secondary),
+          { type: 'spacer' },
+          makeText(row.ratioText, { size: 'footnote', weight: 'semibold' }, PALETTE.accent),
+        ],
+      };
+    });
+
+    body = {
+      type: 'stack',
+      direction: 'column',
+      gap: isSmall ? 5 : (isLarge ? 6 : 4),
+      flex: 1,
+      children: rowNodes,
+    };
+  }
+
+  const footerText = result.isStale
+    ? `离线缓存 · 原更新 ${footerTime} · 网络异常已回退`
+    : result.status === 'error'
+      ? `将于 ${FALLBACK_RETRY_MINUTES} 分钟后自动重试`
+      : isSmall
+        ? `${config.baseCurrency} · ${footerTime}`
+        : `数据源: ${result.sourceShortName || '未知'} · 更新: ${footerTime} · 每${config.refreshMinutes}分钟`;
+
+  const footer = {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    children: [
+      makeText(
+        footerText,
+        { size: 'caption2' },
+        result.isStale ? PALETTE.status.cache_stale.fg : PALETTE.muted,
+        { flex: 1 },
+      ),
+    ],
+  };
+
+  return {
+    type: 'widget',
+    padding: isSmall ? 12 : 14,
+    gap: isSmall ? 6 : 8,
+    backgroundColor: PALETTE.widgetBg,
+    refreshAfter: new Date(result.refreshAfterMs).toISOString(),
+    children: [header, body, footer],
+  };
+}
+
+/**
+ * 根据查询结果与 Egern 小组件尺寸渲染 Widget DSL。
+ */
+export function renderWidget(result, config, widgetFamily = 'systemMedium') {
+  const rows = buildRows(result, config);
+  if (widgetFamily === 'accessoryInline') {
+    return renderAccessoryInline(result, config, rows);
+  }
+  if (widgetFamily === 'accessoryCircular') {
+    return renderAccessoryCircular(result, config, rows);
+  }
+  if (widgetFamily === 'accessoryRectangular') {
+    return renderAccessoryRectangular(result, config, rows);
+  }
+  return renderStandardWidget(result, config, rows, widgetFamily);
+}
+
+export default async function (ctx = {}) {
+  const config = parseConfig(ctx.env || {});
+  const nowMs = Date.now();
+  const result = await loadRates(ctx, config, nowMs);
+  const family = ctx.widgetFamily || 'systemMedium';
+  return renderWidget(result, config, family);
+}

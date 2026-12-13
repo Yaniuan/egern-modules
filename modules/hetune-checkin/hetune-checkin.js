@@ -745,7 +745,6 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
   const badgeTone = WIDGET_TONES[snap.badgeTone] || WIDGET_TONES.warn;
   const authTone = WIDGET_TONES[snap.authTone] || WIDGET_TONES.error;
   const refreshAfter = new Date(nowMs + 30 * 60 * 1000).toISOString();
-  const widgetUrl = 'https://hetune.top/__egern/checkin';
   const primaryFg = { light: '#111827', dark: '#F3F4F6' };
   const secondaryFg = { light: '#6B7280', dark: '#9CA3AF' };
   const mutedFg = { light: '#9CA3AF', dark: '#6B7280' };
@@ -754,7 +753,6 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
   if (family === 'accessoryInline') {
     return {
       type: 'widget',
-      url: widgetUrl,
       refreshAfter,
       children: [
         makeWidgetText(`河图 · ${snap.badgeLabel}`, { size: 'caption1', weight: 'medium' }, primaryFg),
@@ -765,7 +763,6 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
   if (family === 'accessoryCircular') {
     return {
       type: 'widget',
-      url: widgetUrl,
       refreshAfter,
       padding: 4,
       children: [
@@ -786,7 +783,6 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
   if (family === 'accessoryRectangular') {
     return {
       type: 'widget',
-      url: widgetUrl,
       refreshAfter,
       padding: 6,
       gap: 3,
@@ -887,7 +883,7 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
       direction: 'row',
       alignItems: 'center',
       children: [
-        makeWidgetText('点击立即签到', { size: 10 }, mutedFg),
+        makeWidgetText('每日自动签到', { size: 10 }, mutedFg),
         { type: 'spacer' },
         makeWidgetText(snap.lastTimeShort, { size: 10, family: 'Menlo' }, mutedFg),
       ],
@@ -897,7 +893,7 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
       direction: 'row',
       alignItems: 'center',
       children: [
-        makeWidgetText('点击小组件立即签到 · 每日自动续签', { size: isLarge ? 11 : 10 }, mutedFg),
+        makeWidgetText('每日定时自动签到 · 自动续签', { size: isLarge ? 11 : 10 }, mutedFg),
         { type: 'spacer' },
         makeWidgetText(`刷新 ${formatUtc8(nowMs).slice(11)}`, { size: isLarge ? 11 : 10, family: 'Menlo' }, mutedFg, { textAlign: 'right' }),
       ],
@@ -905,7 +901,6 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
 
   return {
     type: 'widget',
-    url: widgetUrl,
     refreshAfter,
     padding: isSmall ? [10, 11, 10, 11] : (isLarge ? 14 : [10, 14, 10, 14]),
     gap: isSmall ? 5 : (isLarge ? 10 : 6),

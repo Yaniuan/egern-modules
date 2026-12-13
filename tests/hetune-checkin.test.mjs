@@ -319,13 +319,14 @@ test('status mode returns polished Widget DSL across sizes without notifications
       },
     });
     assert.equal(widget.type, 'widget');
-    assert.equal(widget.url, 'https://hetune.top/__egern/checkin');
+    assert.equal(widget.url, undefined);
     assert.ok(!Number.isNaN(Date.parse(widget.refreshAfter)));
     assertNoFlex(widget);
     const serialized = JSON.stringify(widget);
     assert.doesNotMatch(serialized, new RegExp(secretAccess));
     assert.doesNotMatch(serialized, new RegExp(secretRefresh));
     assert.doesNotMatch(serialized, /Cookie/);
+    assert.doesNotMatch(serialized, /点击.*立即签到/);
   }
   assert.equal(notices.length, 0, 'background widget refresh should not trigger popup notifications');
 

@@ -90,7 +90,7 @@ test('module YAML contains valid Egern module fields and consistent script bindi
   assert.match(yamlText, /^\s+-\s+generic:/m);
   assert.match(
     yamlText,
-    /script_url:\s*https:\/\/raw\.githubusercontent\.com\/Yaniuan\/egern-modules\/main\/modules\/exchange-rate\/exchange-rate\.js/,
+    /script_url:\s*https:\/\/raw\.githubusercontent\.com\/Yaniuan\/egern-modules\/main\/modules\/exchange-rate\/exchange-rate\.js(\?v=[^\s]+)?/,
   );
   assert.match(yamlText, /^widgets:/m);
 
@@ -356,6 +356,13 @@ test('renderWidget renders Chinese currency names, codes, and ratios for all siz
       assert.match(joined, /美元/);
       assert.match(joined, /人民币/);
       assert.match(joined, /ER-API/);
+    }
+    if (family === 'systemMedium') {
+      assert.equal(dsl.children.length, 4);
+      assert.equal(dsl.children[2].type, 'spacer');
+      assert.equal(dsl.children[1].flex, undefined);
+      assert.ok(dsl.children[1].backgroundColor, 'systemMedium body should use a unified card container');
+      assert.equal(dsl.children[1].children.length, 5);
     }
   }
 });

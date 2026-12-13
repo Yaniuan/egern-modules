@@ -551,19 +551,19 @@ function makeText(text, font, textColor, extra = {}) {
   };
 }
 
-function makeStatusBadge(result) {
+function makeStatusBadge(result, compact = false) {
   const tone = PALETTE.status[result.status] || PALETTE.status.error;
   return {
     type: 'stack',
     direction: 'row',
     alignItems: 'center',
-    padding: [3, 7, 3, 7],
+    padding: compact ? [2, 6, 2, 6] : [3, 7, 3, 7],
     borderRadius: 999,
     backgroundColor: tone.bg,
     children: [
       makeText(
         result.cacheLabel,
-        { size: 'caption2', weight: 'semibold' },
+        { size: compact ? 10 : 'caption2', weight: 'semibold' },
         tone.fg,
       ),
     ],
@@ -677,31 +677,35 @@ function renderAccessoryRectangular(result, config, rows) {
 function renderStandardWidget(result, config, rows, family) {
   const isSmall = family === 'systemSmall';
   const isLarge = family === 'systemLarge' || family === 'systemExtraLarge';
-  const maxRows = isSmall ? 4 : (isLarge ? 10 : 5);
+  const maxRows = isSmall ? 4 : (isLarge ? 8 : 5);
   const visibleRows = rows.slice(0, maxRows);
   const subtitle = buildSubtitle(config);
   const footerTime = formatFooterTime(result);
+  const iconSize = isSmall ? 13 : (isLarge ? 16 : 14);
+  const titleFont = isSmall
+    ? { size: 12, weight: 'bold' }
+    : (isLarge ? { size: 15, weight: 'bold' } : { size: 13, weight: 'bold' });
 
   const header = {
     type: 'stack',
     direction: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: isSmall ? 5 : 6,
     children: [
       {
         type: 'image',
         src: 'sf-symbol:dollarsign.arrow.circlepath',
         color: PALETTE.accent,
-        width: isSmall ? 14 : 16,
-        height: isSmall ? 14 : 16,
+        width: iconSize,
+        height: iconSize,
       },
       makeText(
         isSmall ? config.widgetTitle : `${config.widgetTitle} · ${subtitle}`,
-        { size: isSmall ? 'footnote' : 'subheadline', weight: 'bold' },
+        titleFont,
         PALETTE.primary,
         { flex: 1 },
       ),
-      makeStatusBadge(result),
+      makeStatusBadge(result, !isLarge),
     ],
   };
 
@@ -714,56 +718,84 @@ function renderStandardWidget(result, config, rows, family) {
       padding: [10, 12, 10, 12],
       borderRadius: 12,
       backgroundColor: PALETTE.cardBg,
-      flex: 1,
       children: [
-        makeText('汇率获取失败，暂无可用缓存', { size: 'subheadline', weight: 'semibold' }, PALETTE.status.error.fg),
+        makeText('汇率获取失败，暂无可用缓存', { size: isSmall ? 12 : 13, weight: 'semibold' }, PALETTE.status.error.fg),
         makeText(
           result.errorSummary || '请检查网络连接或策略组设置后重试',
-          { size: 'caption1' },
+          { size: isSmall ? 11 : 12 },
           PALETTE.secondary,
           { maxLines: isSmall ? 3 : 2 },
         ),
       ],
     };
-  } else {
-    const rowNodes = visibleRows.map((row) => {
-      if (isSmall) {
-        return {
-          type: 'stack',
-          direction: 'row',
-          alignItems: 'center',
-          gap: 4,
-          children: [
-            makeText(row.code, { size: 'caption1', weight: 'bold' }, PALETTE.primary),
-            makeText(row.name, { size: 'caption2' }, PALETTE.secondary),
-            { type: 'spacer' },
-            makeText(row.formattedRate, { size: 'caption1', weight: 'semibold' }, PALETTE.accent),
-          ],
-        };
-      }
-
-      return {
-        type: 'stack',
-        direction: 'row',
-        alignItems: 'center',
-        gap: 8,
-        padding: [isLarge ? 6 : 4, 10, isLarge ? 6 : 4, 10],
-        borderRadius: 10,
-        backgroundColor: PALETTE.cardBg,
-        children: [
-          makeText(row.name, { size: 'footnote', weight: 'semibold' }, PALETTE.primary),
-          makeText(row.code, { size: 'caption1', weight: 'medium' }, PALETTE.secondary),
-          { type: 'spacer' },
-          makeText(row.ratioText, { size: 'footnote', weight: 'semibold' }, PALETTE.accent),
-        ],
-      };
-    });
+  } else if (isSmall) {
+    const rowNodes = visibleRows.map((row) => ({
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      gap: 4,
+      children: [
+        makeText(row.code, { size: 11, weight: 'bold' }, PALETTE.primary),
+        makeText(row.name, { size: 11, weight: 'regular' }, PALETTE.secondary),
+        { type: 'spacer' },
+        makeText(row.formattedRate, { size: 11, weight: 'semibold' }, PALETTE.accent),
+      ],
+    }));
 
     body = {
       type: 'stack',
       direction: 'column',
-      gap: isSmall ? 5 : (isLarge ? 6 : 4),
-      flex: 1,
+      gap: 3,
+      padding: [5, 8, 5, 8],
+      borderRadius: 10,
+      backgroundColor: PALETTE.cardBg,
+      children: rowNodes,
+    };
+  } else if (isLarge) {
+    const rowNodes = visibleRows.map((row) => ({
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      gap: 8,
+      padding: [6, 10, 6, 10],
+      borderRadius: 10,
+      backgroundColor: PALETTE.cardBg,
+      children: [
+        makeText(row.name, { size: 13, weight: 'semibold' }, PALETTE.primary),
+        makeText(row.code, { size: 12, weight: 'medium' }, PALETTE.secondary),
+        { type: 'spacer' },
+        makeText(row.ratioText, { size: 13, weight: 'semibold' }, PALETTE.accent),
+      ],
+    }));
+
+    body = {
+      type: 'stack',
+      direction: 'column',
+      gap: 6,
+      children: rowNodes,
+    };
+  } else {
+    // systemMedium：单卡片紧凑排版，确保 5 行与底部信息在 141-170pt 高度内绝不重叠
+    const rowNodes = visibleRows.map((row) => ({
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      gap: 6,
+      children: [
+        makeText(row.name, { size: 12, weight: 'semibold' }, PALETTE.primary),
+        makeText(row.code, { size: 11, weight: 'medium' }, PALETTE.secondary),
+        { type: 'spacer' },
+        makeText(row.ratioText, { size: 12, weight: 'semibold' }, PALETTE.accent),
+      ],
+    }));
+
+    body = {
+      type: 'stack',
+      direction: 'column',
+      gap: 3,
+      padding: [5, 10, 5, 10],
+      borderRadius: 10,
+      backgroundColor: PALETTE.cardBg,
       children: rowNodes,
     };
   }
@@ -783,7 +815,7 @@ function renderStandardWidget(result, config, rows, family) {
     children: [
       makeText(
         footerText,
-        { size: 'caption2' },
+        { size: isLarge ? 11 : 10 },
         result.isStale ? PALETTE.status.cache_stale.fg : PALETTE.muted,
         { flex: 1 },
       ),
@@ -792,11 +824,11 @@ function renderStandardWidget(result, config, rows, family) {
 
   return {
     type: 'widget',
-    padding: isSmall ? 12 : 14,
-    gap: isSmall ? 6 : 8,
+    padding: isSmall ? [10, 12, 10, 12] : (isLarge ? 14 : [9, 13, 9, 13]),
+    gap: isSmall ? 4 : (isLarge ? 8 : 5),
     backgroundColor: PALETTE.widgetBg,
     refreshAfter: new Date(result.refreshAfterMs).toISOString(),
-    children: [header, body, footer],
+    children: [header, body, { type: 'spacer' }, footer],
   };
 }
 

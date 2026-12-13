@@ -36,7 +36,7 @@ env_schema:
 scriptings:
   - generic:
       name: exchange-rate-widget
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261214-2
       update_interval: 86400
       timeout: 20
 

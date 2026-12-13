@@ -634,6 +634,7 @@ function renderAccessoryCircular(result, config, rows) {
 
 function renderAccessoryRectangular(result, config, rows) {
   const visible = rows.slice(0, 2);
+  const maxRateWidth = Math.max(1, ...visible.map((r) => r.formattedRate.length));
   const children = [
     {
       type: 'stack',
@@ -656,10 +657,17 @@ function renderAccessoryRectangular(result, config, rows) {
         type: 'stack',
         direction: 'row',
         alignItems: 'center',
+        gap: 4,
         children: [
-          makeText(`${row.name} ${row.code}`, { size: 'caption2', weight: 'medium' }, PALETTE.secondary),
+          makeText(row.name, { size: 'caption2', weight: 'medium' }, PALETTE.secondary),
+          makeText(row.code, { size: 10, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
           { type: 'spacer' },
-          makeText(row.formattedRate, { size: 'caption2', weight: 'semibold' }, PALETTE.primary),
+          makeText(
+            row.formattedRate.padStart(maxRateWidth, ' '),
+            { size: 11, weight: 'semibold', family: 'Menlo' },
+            PALETTE.primary,
+            { textAlign: 'right' },
+          ),
         ],
       });
     }
@@ -671,6 +679,40 @@ function renderAccessoryRectangular(result, config, rows) {
     gap: 3,
     refreshAfter: new Date(result.refreshAfterMs).toISOString(),
     children,
+  };
+}
+
+function measureTextUnits(text) {
+  let units = 0;
+  for (const ch of String(text || '')) {
+    units += /[\u3000-\u9FFF\uFF00-\uFFEF]/.test(ch) ? 1 : 0.6;
+  }
+  return units;
+}
+
+function computeNameColumnWidth(rows, fontSize, maxUnits = 4.5) {
+  const maxLen = rows.reduce((best, r) => Math.max(best, measureTextUnits(r.name)), 2);
+  const clamped = Math.min(maxUnits, Math.max(2, maxLen));
+  return Math.ceil(clamped * fontSize + 4);
+}
+
+export function buildAlignedRatioText(row, config, maxRateWidth) {
+  const paddedRate = String(row.formattedRate).padStart(maxRateWidth, ' ');
+  return config.displayMode === 'from_base'
+    ? `1 ${config.baseCurrency} = ${paddedRate} ${row.code}`
+    : `1 ${row.code} = ${paddedRate} ${config.baseCurrency}`;
+}
+
+function makeFixedNameCell(name, fontSize, width, weight = 'semibold', color = PALETTE.primary) {
+  return {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    width,
+    children: [
+      makeText(name, { size: fontSize, weight }, color),
+      { type: 'spacer' },
+    ],
   };
 }
 
@@ -797,9 +839,9 @@ export function resolveLayoutMetrics(family, rowCount) {
       1: { nameSize: 17, codeSize: 13, rateSize: 17, rowGap: 0, cardPadV: 28, cardPadH: 12, widgetPad: [10, 14, 10, 14], widgetGap: 6, headerTitleSize: 13.5, iconSize: 14, footerSize: 10 },
       2: { nameSize: 15, codeSize: 12, rateSize: 15, rowGap: 14, cardPadV: 18, cardPadH: 12, widgetPad: [10, 14, 10, 14], widgetGap: 6, headerTitleSize: 13.5, iconSize: 14, footerSize: 10 },
       3: { nameSize: 14, codeSize: 11.5, rateSize: 14, rowGap: 9, cardPadV: 12, cardPadH: 11, widgetPad: [10, 14, 10, 14], widgetGap: 5, headerTitleSize: 13, iconSize: 14, footerSize: 10 },
-      4: { nameSize: 13, codeSize: 11, rateSize: 13, rowGap: 6, cardPadV: 9, cardPadH: 11, widgetPad: [10, 14, 10, 14], widgetGap: 5, headerTitleSize: 13, iconSize: 14, footerSize: 10 },
-      5: { nameSize: 12.5, codeSize: 11, rateSize: 12.5, rowGap: 4, cardPadV: 6, cardPadH: 10, widgetPad: [10, 14, 10, 14], widgetGap: 5, headerTitleSize: 13, iconSize: 14, footerSize: 10 },
-      6: { nameSize: 11, codeSize: 10, rateSize: 11, rowGap: 2, cardPadV: 4, cardPadH: 10, widgetPad: [8, 13, 8, 13], widgetGap: 4, headerTitleSize: 12.5, iconSize: 13, footerSize: 9.5 },
+      4: { nameSize: 13, codeSize: 10.5, rateSize: 12.5, rowGap: 6, cardPadV: 9, cardPadH: 11, widgetPad: [10, 14, 10, 14], widgetGap: 5, headerTitleSize: 13, iconSize: 14, footerSize: 10 },
+      5: { nameSize: 12.5, codeSize: 10.5, rateSize: 12, rowGap: 4, cardPadV: 6, cardPadH: 10, widgetPad: [10, 14, 10, 14], widgetGap: 5, headerTitleSize: 13, iconSize: 14, footerSize: 10 },
+      6: { nameSize: 11, codeSize: 9.5, rateSize: 10.5, rowGap: 2, cardPadV: 4, cardPadH: 10, widgetPad: [8, 13, 8, 13], widgetGap: 4, headerTitleSize: 12.5, iconSize: 13, footerSize: 9.5 },
     };
     return {
       maxRows: 10,
@@ -815,8 +857,8 @@ export function resolveLayoutMetrics(family, rowCount) {
       columns: 2,
       separateCards: false,
       nameSize: 11.5,
-      codeSize: 10,
-      rateSize: 11.5,
+      codeSize: 9.5,
+      rateSize: 11,
       rowGap: 5,
       colGap: 10,
       cardPadV: 6,
@@ -834,8 +876,8 @@ export function resolveLayoutMetrics(family, rowCount) {
     columns: 2,
     separateCards: false,
     nameSize: 10.5,
-    codeSize: 9.5,
-    rateSize: 10.5,
+    codeSize: 9,
+    rateSize: 10,
     rowGap: 3,
     colGap: 10,
     cardPadV: 4.5,
@@ -848,7 +890,7 @@ export function resolveLayoutMetrics(family, rowCount) {
   };
 }
 
-function makeGridCell(row, metrics) {
+function makeGridCell(row, metrics, nameWidth, maxRateWidth) {
   if (!row) {
     return {
       type: 'stack',
@@ -863,10 +905,15 @@ function makeGridCell(row, metrics) {
     alignItems: 'center',
     gap: 4,
     children: [
-      makeText(row.name, { size: metrics.nameSize, weight: 'semibold' }, PALETTE.primary),
-      makeText(row.code, { size: metrics.codeSize, weight: 'medium' }, PALETTE.secondary),
+      makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
+      makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
       { type: 'spacer' },
-      makeText(row.formattedRate, { size: metrics.rateSize, weight: 'semibold' }, PALETTE.accent),
+      makeText(
+        row.formattedRate.padStart(maxRateWidth, ' '),
+        { size: metrics.rateSize, weight: 'semibold', family: 'Menlo' },
+        PALETTE.accent,
+        { textAlign: 'right' },
+      ),
     ],
   };
 }
@@ -902,6 +949,13 @@ function renderStandardWidget(result, config, rows, family) {
     ],
   };
 
+  const maxRateWidth = Math.max(1, ...visibleRows.map((r) => r.formattedRate.length));
+  const nameWidth = computeNameColumnWidth(
+    visibleRows,
+    metrics.nameSize,
+    metrics.columns === 2 ? 3.2 : (isSmall ? 3.5 : 4.5),
+  );
+
   let body;
   if (result.status === 'error') {
     body = {
@@ -922,16 +976,31 @@ function renderStandardWidget(result, config, rows, family) {
       ],
     };
   } else if (isSmall) {
+    const codeWidth = Math.ceil(3 * metrics.codeSize * 0.65 + 4);
     const rowNodes = visibleRows.map((row) => ({
       type: 'stack',
       direction: 'row',
       alignItems: 'center',
       gap: 4,
       children: [
-        makeText(row.code, { size: metrics.codeSize, weight: 'bold' }, PALETTE.primary),
+        {
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          width: codeWidth,
+          children: [
+            makeText(row.code, { size: metrics.codeSize, weight: 'bold', family: 'Menlo' }, PALETTE.primary),
+            { type: 'spacer' },
+          ],
+        },
         makeText(row.name, { size: metrics.nameSize, weight: 'regular' }, PALETTE.secondary),
         { type: 'spacer' },
-        makeText(row.formattedRate, { size: metrics.rateSize, weight: 'semibold' }, PALETTE.accent),
+        makeText(
+          row.formattedRate.padStart(maxRateWidth, ' '),
+          { size: metrics.rateSize, weight: 'semibold', family: 'Menlo' },
+          PALETTE.accent,
+          { textAlign: 'right' },
+        ),
       ],
     }));
 
@@ -953,8 +1022,8 @@ function renderStandardWidget(result, config, rows, family) {
         alignItems: 'center',
         gap: metrics.colGap,
         children: [
-          makeGridCell(visibleRows[i], metrics),
-          makeGridCell(visibleRows[i + 1] || null, metrics),
+          makeGridCell(visibleRows[i], metrics, nameWidth, maxRateWidth),
+          makeGridCell(visibleRows[i + 1] || null, metrics, nameWidth, maxRateWidth),
         ],
       });
     }
@@ -973,15 +1042,20 @@ function renderStandardWidget(result, config, rows, family) {
       type: 'stack',
       direction: 'row',
       alignItems: 'center',
-      gap: 8,
+      gap: 6,
       padding: [metrics.cardPadV, metrics.cardPadH, metrics.cardPadV, metrics.cardPadH],
       borderRadius: 10,
       backgroundColor: PALETTE.cardBg,
       children: [
-        makeText(row.name, { size: metrics.nameSize, weight: 'semibold' }, PALETTE.primary),
-        makeText(row.code, { size: metrics.codeSize, weight: 'medium' }, PALETTE.secondary),
+        makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
+        makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
         { type: 'spacer' },
-        makeText(row.ratioText, { size: metrics.rateSize, weight: 'semibold' }, PALETTE.accent),
+        makeText(
+          buildAlignedRatioText(row, config, maxRateWidth),
+          { size: metrics.rateSize, weight: 'semibold', family: 'Menlo' },
+          PALETTE.accent,
+          { textAlign: 'right' },
+        ),
       ],
     }));
 
@@ -998,10 +1072,15 @@ function renderStandardWidget(result, config, rows, family) {
       alignItems: 'center',
       gap: 6,
       children: [
-        makeText(row.name, { size: metrics.nameSize, weight: 'semibold' }, PALETTE.primary),
-        makeText(row.code, { size: metrics.codeSize, weight: 'medium' }, PALETTE.secondary),
+        makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
+        makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
         { type: 'spacer' },
-        makeText(row.ratioText, { size: metrics.rateSize, weight: 'semibold' }, PALETTE.accent),
+        makeText(
+          buildAlignedRatioText(row, config, maxRateWidth),
+          { size: metrics.rateSize, weight: 'semibold', family: 'Menlo' },
+          PALETTE.accent,
+          { textAlign: 'right' },
+        ),
       ],
     }));
 

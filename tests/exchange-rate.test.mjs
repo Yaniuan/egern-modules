@@ -13,6 +13,7 @@ import widgetMain, {
   fetchRatesWithFallback,
   loadRates,
   resolveLayoutMetrics,
+  buildAlignedRatioText,
   renderWidget,
 } from '../modules/exchange-rate/exchange-rate.js';
 
@@ -424,6 +425,42 @@ test('adaptive layout scales font sizes, spacing, and columns by currency count'
   const wLarge12 = renderWidget(baseResult, cfg12, 'systemLarge');
   assertValidWidgetDsl(wLarge12);
   assert.equal(wLarge12.children[1].children.length, 12);
+});
+
+test('typography uses Menlo monospaced font, fixed name column width, and padded right-aligned rates', () => {
+  const cfg = parseConfig({ BASE_CURRENCY: 'CNY', CURRENCIES: 'USD,JPY,MYR' });
+  const ratioShort = buildAlignedRatioText({ code: 'USD', formattedRate: '6.6956' }, cfg, 7);
+  const ratioLong = buildAlignedRatioText({ code: 'JPY', formattedRate: '24.0800' }, cfg, 7);
+  assert.equal(ratioShort, '1 USD =  6.6956 CNY');
+  assert.equal(ratioLong, '1 JPY = 24.0800 CNY');
+  assert.equal(ratioShort.length, ratioLong.length);
+
+  const w = renderWidget({
+    status: 'live',
+    cacheLabel: '实时',
+    isCached: false,
+    isStale: false,
+    base: 'CNY',
+    rates: { USD: 0.1493, JPY: 0.0415, MYR: 0.62 },
+    sourceShortName: 'ER-API',
+    fetchedAt: 1_797_200_000_000,
+    refreshAfterMs: 1_797_203_600_000,
+  }, cfg, 'systemMedium');
+  assertValidWidgetDsl(w);
+
+  const rows = w.children[1].children;
+  // Every row has a fixed-width name container with identical width
+  const nameWidths = rows.map((r) => r.children[0].width);
+  assert.ok(nameWidths.every((width) => Number.isFinite(width) && width === nameWidths[0]));
+
+  // Currency codes use Menlo and rate nodes use Menlo + textAlign right
+  for (const row of rows) {
+    const codeNode = row.children[1];
+    const rateNode = row.children[3];
+    assert.equal(codeNode.font.family, 'Menlo');
+    assert.equal(rateNode.font.family, 'Menlo');
+    assert.equal(rateNode.textAlign, 'right');
+  }
 });
 
 test('live smoke test: fetches real rates from free APIs and renders widget', async () => {

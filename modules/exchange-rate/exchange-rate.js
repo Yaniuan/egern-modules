@@ -674,17 +674,210 @@ function renderAccessoryRectangular(result, config, rows) {
   };
 }
 
+/**
+ * 根据小组件尺寸与货币数量动态计算自适应排版参数。
+ */
+export function resolveLayoutMetrics(family, rowCount) {
+  const count = Math.max(1, Number(rowCount) || 1);
+
+  if (family === 'systemSmall') {
+    const visibleCount = Math.min(count, 6);
+    const presets = {
+      1: { codeSize: 15, nameSize: 12, rateSize: 15, rowGap: 0, cardPadV: 24, cardPadH: 10, widgetPad: [10, 12, 10, 12], widgetGap: 5, headerTitleSize: 12.5, iconSize: 13, footerSize: 10 },
+      2: { codeSize: 13.5, nameSize: 11.5, rateSize: 13.5, rowGap: 10, cardPadV: 14, cardPadH: 10, widgetPad: [10, 12, 10, 12], widgetGap: 5, headerTitleSize: 12.5, iconSize: 13, footerSize: 10 },
+      3: { codeSize: 12.5, nameSize: 11, rateSize: 12.5, rowGap: 6, cardPadV: 9, cardPadH: 9, widgetPad: [10, 12, 10, 12], widgetGap: 4, headerTitleSize: 12, iconSize: 13, footerSize: 10 },
+      4: { codeSize: 11.5, nameSize: 10.5, rateSize: 11.5, rowGap: 4, cardPadV: 6, cardPadH: 8, widgetPad: [10, 12, 10, 12], widgetGap: 4, headerTitleSize: 12, iconSize: 13, footerSize: 10 },
+      5: { codeSize: 10.5, nameSize: 9.5, rateSize: 10.5, rowGap: 2.5, cardPadV: 4.5, cardPadH: 8, widgetPad: [9, 11, 9, 11], widgetGap: 3.5, headerTitleSize: 11.5, iconSize: 12, footerSize: 9.5 },
+      6: { codeSize: 9.5, nameSize: 9, rateSize: 9.5, rowGap: 1.5, cardPadV: 3.5, cardPadH: 8, widgetPad: [8, 10, 8, 10], widgetGap: 3, headerTitleSize: 11, iconSize: 12, footerSize: 9 },
+    };
+    return {
+      maxRows: 6,
+      columns: 1,
+      separateCards: false,
+      ...presets[visibleCount],
+    };
+  }
+
+  if (family === 'systemLarge' || family === 'systemExtraLarge') {
+    const visibleCount = Math.min(count, 14);
+    if (visibleCount <= 4) {
+      return {
+        maxRows: 14,
+        columns: 1,
+        separateCards: true,
+        nameSize: 15,
+        codeSize: 13,
+        rateSize: 15,
+        rowGap: 10,
+        cardPadV: 12,
+        cardPadH: 12,
+        widgetPad: 14,
+        widgetGap: 8,
+        headerTitleSize: 15,
+        iconSize: 16,
+        footerSize: 11,
+      };
+    }
+    if (visibleCount <= 6) {
+      return {
+        maxRows: 14,
+        columns: 1,
+        separateCards: true,
+        nameSize: 14,
+        codeSize: 12.5,
+        rateSize: 14,
+        rowGap: 8,
+        cardPadV: 9,
+        cardPadH: 12,
+        widgetPad: 14,
+        widgetGap: 8,
+        headerTitleSize: 15,
+        iconSize: 16,
+        footerSize: 11,
+      };
+    }
+    if (visibleCount <= 8) {
+      return {
+        maxRows: 14,
+        columns: 1,
+        separateCards: true,
+        nameSize: 13,
+        codeSize: 12,
+        rateSize: 13,
+        rowGap: 6,
+        cardPadV: 6.5,
+        cardPadH: 10,
+        widgetPad: 14,
+        widgetGap: 7,
+        headerTitleSize: 15,
+        iconSize: 16,
+        footerSize: 11,
+      };
+    }
+    if (visibleCount <= 10) {
+      return {
+        maxRows: 14,
+        columns: 1,
+        separateCards: false,
+        nameSize: 12.5,
+        codeSize: 11,
+        rateSize: 12.5,
+        rowGap: 5,
+        cardPadV: 8,
+        cardPadH: 12,
+        widgetPad: 14,
+        widgetGap: 7,
+        headerTitleSize: 14.5,
+        iconSize: 16,
+        footerSize: 10.5,
+      };
+    }
+    return {
+      maxRows: 14,
+      columns: 1,
+      separateCards: false,
+      nameSize: 11,
+      codeSize: 10,
+      rateSize: 11,
+      rowGap: 3,
+      cardPadV: 6,
+      cardPadH: 10,
+      widgetPad: 12,
+      widgetGap: 6,
+      headerTitleSize: 14,
+      iconSize: 15,
+      footerSize: 10,
+    };
+  }
+
+  // systemMedium：1-6 种单列自适应铺满，7-10 种自动切换为双列网格
+  const visibleCount = Math.min(count, 10);
+  if (visibleCount <= 6) {
+    const presets = {
+      1: { nameSize: 17, codeSize: 13, rateSize: 17, rowGap: 0, cardPadV: 28, cardPadH: 12, widgetPad: [10, 14, 10, 14], widgetGap: 6, headerTitleSize: 13.5, iconSize: 14, footerSize: 10 },
+      2: { nameSize: 15, codeSize: 12, rateSize: 15, rowGap: 14, cardPadV: 18, cardPadH: 12, widgetPad: [10, 14, 10, 14], widgetGap: 6, headerTitleSize: 13.5, iconSize: 14, footerSize: 10 },
+      3: { nameSize: 14, codeSize: 11.5, rateSize: 14, rowGap: 9, cardPadV: 12, cardPadH: 11, widgetPad: [10, 14, 10, 14], widgetGap: 5, headerTitleSize: 13, iconSize: 14, footerSize: 10 },
+      4: { nameSize: 13, codeSize: 11, rateSize: 13, rowGap: 6, cardPadV: 9, cardPadH: 11, widgetPad: [10, 14, 10, 14], widgetGap: 5, headerTitleSize: 13, iconSize: 14, footerSize: 10 },
+      5: { nameSize: 12.5, codeSize: 11, rateSize: 12.5, rowGap: 4, cardPadV: 6, cardPadH: 10, widgetPad: [10, 14, 10, 14], widgetGap: 5, headerTitleSize: 13, iconSize: 14, footerSize: 10 },
+      6: { nameSize: 11, codeSize: 10, rateSize: 11, rowGap: 2, cardPadV: 4, cardPadH: 10, widgetPad: [8, 13, 8, 13], widgetGap: 4, headerTitleSize: 12.5, iconSize: 13, footerSize: 9.5 },
+    };
+    return {
+      maxRows: 10,
+      columns: 1,
+      separateCards: false,
+      ...presets[visibleCount],
+    };
+  }
+
+  if (visibleCount <= 8) {
+    return {
+      maxRows: 10,
+      columns: 2,
+      separateCards: false,
+      nameSize: 11.5,
+      codeSize: 10,
+      rateSize: 11.5,
+      rowGap: 5,
+      colGap: 10,
+      cardPadV: 6,
+      cardPadH: 10,
+      widgetPad: [9, 13, 9, 13],
+      widgetGap: 4,
+      headerTitleSize: 13,
+      iconSize: 14,
+      footerSize: 10,
+    };
+  }
+
+  return {
+    maxRows: 10,
+    columns: 2,
+    separateCards: false,
+    nameSize: 10.5,
+    codeSize: 9.5,
+    rateSize: 10.5,
+    rowGap: 3,
+    colGap: 10,
+    cardPadV: 4.5,
+    cardPadH: 10,
+    widgetPad: [8, 13, 8, 13],
+    widgetGap: 4,
+    headerTitleSize: 12.5,
+    iconSize: 13,
+    footerSize: 9.5,
+  };
+}
+
+function makeGridCell(row, metrics) {
+  if (!row) {
+    return {
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      children: [{ type: 'spacer' }],
+    };
+  }
+  return {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    gap: 4,
+    children: [
+      makeText(row.name, { size: metrics.nameSize, weight: 'semibold' }, PALETTE.primary),
+      makeText(row.code, { size: metrics.codeSize, weight: 'medium' }, PALETTE.secondary),
+      { type: 'spacer' },
+      makeText(row.formattedRate, { size: metrics.rateSize, weight: 'semibold' }, PALETTE.accent),
+    ],
+  };
+}
+
 function renderStandardWidget(result, config, rows, family) {
   const isSmall = family === 'systemSmall';
   const isLarge = family === 'systemLarge' || family === 'systemExtraLarge';
-  const maxRows = isSmall ? 4 : (isLarge ? 8 : 5);
-  const visibleRows = rows.slice(0, maxRows);
+  const metrics = resolveLayoutMetrics(family, rows.length);
+  const visibleRows = rows.slice(0, metrics.maxRows);
   const subtitle = buildSubtitle(config);
   const footerTime = formatFooterTime(result);
-  const iconSize = isSmall ? 13 : (isLarge ? 16 : 14);
-  const titleFont = isSmall
-    ? { size: 12, weight: 'bold' }
-    : (isLarge ? { size: 15, weight: 'bold' } : { size: 13, weight: 'bold' });
 
   const header = {
     type: 'stack',
@@ -696,12 +889,12 @@ function renderStandardWidget(result, config, rows, family) {
         type: 'image',
         src: 'sf-symbol:dollarsign.arrow.circlepath',
         color: PALETTE.accent,
-        width: iconSize,
-        height: iconSize,
+        width: metrics.iconSize,
+        height: metrics.iconSize,
       },
       makeText(
         isSmall ? config.widgetTitle : `${config.widgetTitle} · ${subtitle}`,
-        titleFont,
+        { size: metrics.headerTitleSize, weight: 'bold' },
         PALETTE.primary,
       ),
       { type: 'spacer' },
@@ -735,78 +928,105 @@ function renderStandardWidget(result, config, rows, family) {
       alignItems: 'center',
       gap: 4,
       children: [
-        makeText(row.code, { size: 11, weight: 'bold' }, PALETTE.primary),
-        makeText(row.name, { size: 11, weight: 'regular' }, PALETTE.secondary),
+        makeText(row.code, { size: metrics.codeSize, weight: 'bold' }, PALETTE.primary),
+        makeText(row.name, { size: metrics.nameSize, weight: 'regular' }, PALETTE.secondary),
         { type: 'spacer' },
-        makeText(row.formattedRate, { size: 11, weight: 'semibold' }, PALETTE.accent),
+        makeText(row.formattedRate, { size: metrics.rateSize, weight: 'semibold' }, PALETTE.accent),
       ],
     }));
 
     body = {
       type: 'stack',
       direction: 'column',
-      gap: 3,
-      padding: [5, 8, 5, 8],
+      gap: metrics.rowGap,
+      padding: [metrics.cardPadV, metrics.cardPadH, metrics.cardPadV, metrics.cardPadH],
       borderRadius: 10,
       backgroundColor: PALETTE.cardBg,
       children: rowNodes,
     };
-  } else if (isLarge) {
+  } else if (metrics.columns === 2) {
+    const gridRows = [];
+    for (let i = 0; i < visibleRows.length; i += 2) {
+      gridRows.push({
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: metrics.colGap,
+        children: [
+          makeGridCell(visibleRows[i], metrics),
+          makeGridCell(visibleRows[i + 1] || null, metrics),
+        ],
+      });
+    }
+
+    body = {
+      type: 'stack',
+      direction: 'column',
+      gap: metrics.rowGap,
+      padding: [metrics.cardPadV, metrics.cardPadH, metrics.cardPadV, metrics.cardPadH],
+      borderRadius: 10,
+      backgroundColor: PALETTE.cardBg,
+      children: gridRows,
+    };
+  } else if (metrics.separateCards) {
     const rowNodes = visibleRows.map((row) => ({
       type: 'stack',
       direction: 'row',
       alignItems: 'center',
       gap: 8,
-      padding: [6, 10, 6, 10],
+      padding: [metrics.cardPadV, metrics.cardPadH, metrics.cardPadV, metrics.cardPadH],
       borderRadius: 10,
       backgroundColor: PALETTE.cardBg,
       children: [
-        makeText(row.name, { size: 13, weight: 'semibold' }, PALETTE.primary),
-        makeText(row.code, { size: 12, weight: 'medium' }, PALETTE.secondary),
+        makeText(row.name, { size: metrics.nameSize, weight: 'semibold' }, PALETTE.primary),
+        makeText(row.code, { size: metrics.codeSize, weight: 'medium' }, PALETTE.secondary),
         { type: 'spacer' },
-        makeText(row.ratioText, { size: 13, weight: 'semibold' }, PALETTE.accent),
+        makeText(row.ratioText, { size: metrics.rateSize, weight: 'semibold' }, PALETTE.accent),
       ],
     }));
 
     body = {
       type: 'stack',
       direction: 'column',
-      gap: 6,
+      gap: metrics.rowGap,
       children: rowNodes,
     };
   } else {
-    // systemMedium：单卡片紧凑排版，确保 5 行与底部信息在 141-170pt 高度内绝不重叠
     const rowNodes = visibleRows.map((row) => ({
       type: 'stack',
       direction: 'row',
       alignItems: 'center',
       gap: 6,
       children: [
-        makeText(row.name, { size: 12, weight: 'semibold' }, PALETTE.primary),
-        makeText(row.code, { size: 11, weight: 'medium' }, PALETTE.secondary),
+        makeText(row.name, { size: metrics.nameSize, weight: 'semibold' }, PALETTE.primary),
+        makeText(row.code, { size: metrics.codeSize, weight: 'medium' }, PALETTE.secondary),
         { type: 'spacer' },
-        makeText(row.ratioText, { size: 12, weight: 'semibold' }, PALETTE.accent),
+        makeText(row.ratioText, { size: metrics.rateSize, weight: 'semibold' }, PALETTE.accent),
       ],
     }));
 
     body = {
       type: 'stack',
       direction: 'column',
-      gap: 3,
-      padding: [5, 10, 5, 10],
+      gap: metrics.rowGap,
+      padding: [metrics.cardPadV, metrics.cardPadH, metrics.cardPadV, metrics.cardPadH],
       borderRadius: 10,
       backgroundColor: PALETTE.cardBg,
       children: rowNodes,
     };
   }
 
+  const truncationSuffix = rows.length > visibleRows.length
+    ? ` · 显示 ${visibleRows.length}/${rows.length} 种`
+    : '';
+
   const footerText = result.isStale
     ? `离线缓存 · 原更新 ${footerTime} · 网络异常已回退`
     : result.status === 'error'
       ? `将于 ${FALLBACK_RETRY_MINUTES} 分钟后自动重试`
       : isSmall
-        ? `${config.baseCurrency} · ${footerTime}`
-        : `数据源: ${result.sourceShortName || '未知'} · 更新: ${footerTime} · 每${config.refreshMinutes}分钟`;
+        ? `${config.baseCurrency} · ${footerTime}${truncationSuffix}`
+        : `数据源: ${result.sourceShortName || '未知'} · 更新: ${footerTime} · 每${config.refreshMinutes}分钟${truncationSuffix}`;
 
   const footer = {
     type: 'stack',
@@ -815,7 +1035,7 @@ function renderStandardWidget(result, config, rows, family) {
     children: [
       makeText(
         footerText,
-        { size: isLarge ? 11 : 10 },
+        { size: metrics.footerSize },
         result.isStale ? PALETTE.status.cache_stale.fg : PALETTE.muted,
       ),
       { type: 'spacer' },
@@ -824,8 +1044,8 @@ function renderStandardWidget(result, config, rows, family) {
 
   return {
     type: 'widget',
-    padding: isSmall ? [10, 12, 10, 12] : (isLarge ? 14 : [10, 14, 10, 14]),
-    gap: isSmall ? 4 : (isLarge ? 8 : 5),
+    padding: metrics.widgetPad,
+    gap: metrics.widgetGap,
     backgroundColor: PALETTE.widgetBg,
     refreshAfter: new Date(result.refreshAfterMs).toISOString(),
     children: [header, body, { type: 'spacer' }, footer],

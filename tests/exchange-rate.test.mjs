@@ -12,6 +12,7 @@ import widgetMain, {
   parseProviderPayload,
   fetchRatesWithFallback,
   loadRates,
+  resolveLayoutMetrics,
   renderWidget,
 } from '../modules/exchange-rate/exchange-rate.js';
 
@@ -366,6 +367,63 @@ test('renderWidget renders Chinese currency names, codes, and ratios for all siz
       assert.equal(dsl.children[1].children.length, 5);
     }
   }
+});
+
+test('adaptive layout scales font sizes, spacing, and columns by currency count', () => {
+  const m3 = resolveLayoutMetrics('systemMedium', 3);
+  const m5 = resolveLayoutMetrics('systemMedium', 5);
+  const m6 = resolveLayoutMetrics('systemMedium', 6);
+  const m8 = resolveLayoutMetrics('systemMedium', 8);
+
+  assert.ok(m3.rateSize > m5.rateSize && m5.rateSize > m6.rateSize);
+  assert.ok(m3.cardPadV > m5.cardPadV && m5.cardPadV > m6.cardPadV);
+  assert.equal(m6.columns, 1);
+  assert.equal(m8.columns, 2);
+
+  const manyCurrencies = 'USD,HKD,EUR,JPY,GBP,AUD,CAD,CHF,SGD,KRW,TWD,THB';
+  const baseResult = {
+    status: 'live',
+    cacheLabel: '实时',
+    isCached: false,
+    isStale: false,
+    base: 'CNY',
+    rates: {
+      USD: 0.1493, HKD: 1.1695, EUR: 0.1384, JPY: 24.08, GBP: 0.1155,
+      AUD: 0.23, CAD: 0.21, CHF: 0.13, SGD: 0.2, KRW: 210, TWD: 4.82, THB: 5.1,
+    },
+    sourceShortName: 'ER-API',
+    fetchedAt: 1_797_200_000_000,
+    refreshAfterMs: 1_797_203_600_000,
+  };
+
+  // 6 currencies in systemMedium -> 6 single-column rows
+  const cfg6 = parseConfig({ CURRENCIES: 'USD,HKD,EUR,JPY,GBP,AUD' });
+  const w6 = renderWidget(baseResult, cfg6, 'systemMedium');
+  assertValidWidgetDsl(w6);
+  assert.equal(w6.children[1].children.length, 6);
+  assert.match(collectNodeText(w6).join(' '), /澳元/);
+
+  // 8 currencies in systemMedium -> 4 paired grid rows (2 columns)
+  const cfg8 = parseConfig({ CURRENCIES: 'USD,HKD,EUR,JPY,GBP,AUD,CAD,CHF' });
+  const w8 = renderWidget(baseResult, cfg8, 'systemMedium');
+  assertValidWidgetDsl(w8);
+  assert.equal(w8.children[1].children.length, 4);
+  assert.match(collectNodeText(w8).join(' '), /瑞郎|瑞士法郎/);
+
+  // 6 currencies in systemSmall -> 6 compact rows
+  const wSmall6 = renderWidget(baseResult, cfg6, 'systemSmall');
+  assertValidWidgetDsl(wSmall6);
+  assert.equal(wSmall6.children[1].children.length, 6);
+
+  // systemLarge adapts from separate cards (5) to unified card (12)
+  const cfg12 = parseConfig({ CURRENCIES: manyCurrencies });
+  const l5 = resolveLayoutMetrics('systemLarge', 5);
+  const l12 = resolveLayoutMetrics('systemLarge', 12);
+  assert.equal(l5.separateCards, true);
+  assert.equal(l12.separateCards, false);
+  const wLarge12 = renderWidget(baseResult, cfg12, 'systemLarge');
+  assertValidWidgetDsl(wLarge12);
+  assert.equal(wLarge12.children[1].children.length, 12);
 });
 
 test('live smoke test: fetches real rates from free APIs and renders widget', async () => {

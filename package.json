@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
-    "check": "node --check modules/exchange-rate/exchange-rate.js"
+    "check": "node --check modules/exchange-rate/exchange-rate.js && node --check modules/hetune-checkin/hetune-checkin.js && node --check modules/yjb-fund-widget/yjb-fund-widget.js",
+    "test": "node --test tests/exchange-rate.test.mjs tests/hetune-checkin.test.mjs && node tests/yjb-fund-widget.test.mjs"
   }
 }

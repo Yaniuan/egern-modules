@@ -1,0 +1,70 @@
+name: 养基宝基金持仓
+description: 在 Egern 小组件中显示全部可用基金持仓、当日涨幅金额与涨跌幅、开市状态和 Token 鉴权结果。
+author: Yaniuan
+homepage: https://github.com/Yaniuan/egern-modules
+manual: https://github.com/Yaniuan/egern-modules/blob/main/modules/yjb-fund-widget/README.md
+icon: chart.line.uptrend.xyaxis
+
+env_schema:
+  YJB_TOKEN:
+    name: 养基宝登录令牌
+    description: 只在 Egern 的本机模块 Env 中填写，不要提交到 GitHub 或发送到聊天。
+  YJB_ACCOUNT_ID:
+    name: 基金账户 ID（可选）
+    description: 留空时读取账号返回的第一个基金账户。
+  YJB_POLICY:
+    name: 请求策略组（可选）
+    description: 填写 Egern 中已有的策略组名称；留空时使用默认策略。
+  YJB_SHOW_DAILY_CHANGE_AMOUNT:
+    name: 显示当日涨幅金额（0/1）
+    description: 设为 1 显示当日涨幅金额，设为 0 隐藏；默认 1。
+    default_value: "1"
+    options:
+      - "1"
+      - "0"
+  YJB_SHOW_DAILY_CHANGE_PCT:
+    name: 显示当日涨幅（0/1）
+    description: 设为 1 显示当日涨幅百分比，设为 0 隐藏；默认 1。
+    default_value: "1"
+    options:
+      - "1"
+      - "0"
+  YJB_MAX_FIELDS:
+    name: 最多显示字段数（0-2）
+    description: 每只基金最多显示的涨幅字段数，不含基金名称；0 表示不显示金额和百分比，默认 2。
+    default_value: "2"
+    options:
+      - "2"
+      - "1"
+      - "0"
+  YJB_REFRESH_SECONDS:
+    name: 开市刷新间隔秒数（可选）
+    description: 开市时建议系统刷新的间隔秒数（15-3600），默认 60；异常或延迟时自动缩短至 30 秒。
+    default_value: "60"
+  YJB_CLOSED_DATES:
+    name: 临时休市日期（可选）
+    description: 额外休市日期或区间（逗号分隔，如 2026-12-25,2027-02-06..2027-02-14）；接口返回显式市场状态时仍以接口为准。
+  YJB_FORCE_CLOSED:
+    name: 强制按休市回退（0/1）
+    description: 接口未返回市场状态时强制按休市频率刷新；默认 0。
+    default_value: "0"
+    options:
+      - "0"
+      - "1"
+  YJB_WIDGET_URL:
+    name: 点击跳转链接（可选）
+    description: 点击小组件时打开的 URL 或应用 Scheme，留空则不跳转。
+
+scriptings:
+  - generic:
+      name: 养基宝持仓
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund-widget/yjb-fund-widget.js?v=20261214-1
+      update_interval: 86400
+      timeout: 60
+
+widgets:
+  - name: 养基宝持仓
+    script_name: 养基宝持仓
+    env:
+      # 养基宝新 App API 的固定签名常量；账号 Token 不写入远程模块。
+      YJB_SIGNING_SECRET: "Zk0w9mX7IKFGo5qp5jyDwJKnU7ZJZZJwGhs5myg4vlv4lKEHFKxGe6jlb84KOLkx"

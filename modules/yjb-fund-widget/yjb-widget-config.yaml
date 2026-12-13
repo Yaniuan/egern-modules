@@ -1,0 +1,25 @@
+# Merge these entries into the active Egern config's `scriptings` and `widgets` arrays.
+# Keep the token and signing secret in the local Egern widget environment only.
+scriptings:
+  - generic:
+      name: 养基宝持仓
+      script_url: ./yjb-fund-widget.js
+      timeout: 60
+
+widgets:
+  - name: 养基宝持仓
+    script_name: 养基宝持仓
+    env:
+      YJB_API: new
+      YJB_API_BASE: https://app-api.yangjibao.com
+      YJB_POLICY: ''
+      YJB_TOKEN: <在本机填写养基宝登录令牌>
+      YJB_SIGNING_SECRET: Zk0w9mX7IKFGo5qp5jyDwJKnU7ZJZZJwGhs5myg4vlv4lKEHFKxGe6jlb84KOLkx
+      YJB_ACCOUNT_ID: ''
+      YJB_SHOW_DAILY_CHANGE_AMOUNT: '1'
+      YJB_SHOW_DAILY_CHANGE_PCT: '1'
+      YJB_MAX_FIELDS: '2'
+      YJB_REFRESH_SECONDS: '60'
+      YJB_CLOSED_DATES: ''
+      YJB_FORCE_CLOSED: '0'
+      YJB_WIDGET_URL: ''

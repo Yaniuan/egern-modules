@@ -1,0 +1,1232 @@
+import assert from 'node:assert/strict';
+import widget from '../modules/yjb-fund-widget/yjb-fund-widget.js';
+
+const response = (data, status = 200) => ({
+  status,
+  json: async () => ({ code: 200, data }),
+});
+
+function textNodes(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (node.type === 'text') out.push(node);
+  Object.values(node).forEach((value) => (Array.isArray(value)
+    ? value.forEach((item) => textNodes(item, out))
+    : textNodes(value, out)));
+  return out;
+}
+
+function denseFundRows(widgetNode) {
+  return (widgetNode.children || [])
+    .filter((child) => child.type === 'stack'
+      && child.direction === 'row'
+      && child.children?.[0]?.children?.[0]?.text === '●')
+    .map((child) => ({
+      name: child.children[0].children[1].text,
+      dotColor: child.children[0].children[0].textColor,
+    }));
+}
+
+function storage(seed, failWrites = false) {
+  const values = new Map(Object.entries(seed || {}));
+  return {
+    getJSON: async (key) => values.get(key),
+    setJSON: async (key, value) => {
+      if (failWrites) throw new Error('storage unavailable');
+      values.set(key, value);
+    },
+  };
+}
+
+function liveContext(family = 'systemLarge') {
+  const holdings = [
+    { fund_id: 101, money: 1000 },
+    { fund_id: 102, money: 2000 },
+  ];
+  return {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: family,
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: holdings });
+        if (url.includes('/increase-rate')) {
+          const id = Number(new URL(url).searchParams.get('fund_id'));
+          return response({ weighted_increase_rate: id === 101 ? 1.2 : -0.4, increase_amount: id === 101 ? 12 : -8, market_status: 'open' });
+        }
+        throw new Error(url);
+      },
+      post: async (url) => url.includes('/market/v1/fund/batch')
+        ? response(holdings.map((holding, index) => ({ fund_id: holding.fund_id, short_name: `基金${index + 1}` })))
+        : response([]),
+    },
+  };
+}
+
+async function testFamilies() {
+  for (const family of ['systemSmall', 'systemMedium', 'systemLarge', 'systemExtraLarge', 'accessoryRectangular', 'accessoryCircular', 'accessoryInline']) {
+    const nodes = textNodes(await widget(liveContext(family)));
+    const values = nodes.map((node) => String(node.text));
+    assert(values.some((value) => value.includes('当日涨幅')), `${family} missing daily fields`);
+    assert(values.some((value) => value.includes('开市')), `${family} missing market status`);
+    assert(!values.some((value) => /持有收益|占比|字段上限/.test(value)), `${family} renders removed fields`);
+    if (!family.startsWith('accessory')) {
+      assert(values.some((value) => value.includes('Token 验证成功')), `${family} missing token status`);
+    }
+  }
+}
+
+async function testClosedStateAndFallbackParsing() {
+  let quoteCalls = 0;
+  const ctx = {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: [
+          { fund_id: 201, money: 1000, market_status: 'closed' },
+          { fund_id: 202, money: 1000, market_status: 'closed' },
+          { fund_id: 203, market_status: 'closed' },
+        ] });
+        if (url.includes('/fund/')) {
+          quoteCalls += 1;
+          return response({});
+        }
+        throw new Error(url);
+      },
+      post: async () => response({ result: {
+        one: { fund_id: 201, short_name: '休市基金一', day_growth_rate: 1 },
+        two: { fund_id: 202, short_name: '休市基金二', day_growth_rate: -1 },
+        three: { fund_id: 203, short_name: '无净值基金' },
+      } }),
+    },
+  };
+  const nodes = textNodes(await widget(ctx));
+  const values = nodes.map((node) => String(node.text));
+  const dots = nodes.filter((node) => node.text === '●');
+  assert(values.some((value) => value.includes('休市 · 最后成功')));
+  assert(values.some((value) => value.includes('Token 验证成功')));
+  assert(values.some((value) => value.includes('休市基金一'))
+    && values.some((value) => value.includes('休市基金二'))
+    && values.some((value) => value.includes('无净值基金')));
+  assert.equal(quoteCalls, 0, 'closed market should not request quote fallbacks');
+  assert.equal(dots.length, 3);
+  assert.deepEqual(dots.map((node) => node.textColor), ['#FF5B5B', '#FF5B5B', '#A9AAB5']);
+}
+
+async function testOpenMarketGroupsRowsByDotColor() {
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date()).map((part) => [part.type, part.value]));
+  const today = `${parts.year}-${parts.month}-${parts.day}`;
+  const now = new Date().toISOString();
+  const holdings = [
+    { fund_id: 221, short_name: '延迟一', market_status: 'open' },
+    { fund_id: 222, short_name: '实时一', market_status: 'open' },
+    { fund_id: 223, short_name: '无数据', market_status: 'open' },
+    { fund_id: 224, short_name: '延迟二', market_status: 'open' },
+    { fund_id: 225, short_name: '实时二', market_status: 'open' },
+  ];
+  const liveIds = new Set([222, 225]);
+  const ctx = {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: holdings });
+        if (url.includes('/increase-rate')) {
+          const id = Number(new URL(url).searchParams.get('fund_id'));
+          if (id === 223) return response({ market_status: 'open' });
+          const amounts = { 221: 4, 222: 2, 224: -2, 225: 5 };
+          const percents = { 221: 0.4, 222: 0.2, 224: -0.2, 225: 0.5 };
+          return response({
+            weighted_increase_rate: percents[id],
+            increase_amount: amounts[id],
+            market_status: 'open',
+            time: now,
+            true_valuation_date: liveIds.has(id) ? today : '2000-01-01',
+          });
+        }
+        if (url.includes('/gz-data')) return response({ day: today, list: null });
+        if (url.includes('/fund/overview')) return response({});
+        if (url.includes('/fund-history-nav')) return response({ list: [] });
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  };
+
+  const rows = denseFundRows(await widget(ctx));
+  assert.deepEqual(rows.map((row) => row.name), ['实时二', '实时一', '延迟一', '延迟二', '无数据']);
+  assert.deepEqual(rows.map((row) => row.dotColor), [
+    '#43C89A', '#43C89A', '#FF5B5B', '#FF5B5B', '#A9AAB5',
+  ]);
+
+  const inlineValues = textNodes(await widget({ ...ctx, widgetFamily: 'accessoryInline', storage: storage() }))
+    .map((node) => String(node.text));
+  assert(inlineValues.some((value) => value.includes('实时二')));
+  assert(!inlineValues.some((value) => value.includes('实时一')));
+}
+
+async function testClosedLatestNavUsesGreenIndicator() {
+  const ctx = {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: [
+          { fund_id: 211, money: 1000, market_status: 'closed' },
+          { fund_id: 212, money: 1000, last_net: 1.12, market_status: 'closed' },
+        ] });
+        if (url.includes('/increase-rate') || url.includes('/gz-data') || url.includes('/fund/overview') || url.includes('/fund-history-nav')) {
+          throw new Error(`closed market should not request quote source: ${url}`);
+        }
+        throw new Error(url);
+      },
+      post: async () => response({ result: {
+        one: { fund_id: 211, short_name: '已获取净值', nav: 1.2345, market_status: 'closed', day_growth_rate: 0.5 },
+        two: { fund_id: 212, short_name: '持仓返回最新净值', market_status: 'closed', day_growth_rate: -0.5 },
+      } }),
+    },
+  };
+  const nodes = textNodes(await widget(ctx));
+  const dots = nodes.filter((node) => node.text === '●');
+  assert.equal(dots.length, 2);
+  assert.deepEqual(dots.map((node) => node.textColor), ['#43C89A', '#43C89A']);
+}
+
+async function testClosedMarketSortsByIncome() {
+  const holdings = [
+    { fund_id: 231, short_name: '休市负收益', money: 1000, market_status: 'closed' },
+    { fund_id: 232, short_name: '休市高收益', money: 1000, market_status: 'closed' },
+    { fund_id: 233, short_name: '休市中收益', money: 1000, market_status: 'closed' },
+  ];
+  const ctx = {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: holdings });
+        if (url.includes('/fund/')) throw new Error(`closed market should not request quote source: ${url}`);
+        throw new Error(url);
+      },
+      post: async () => response({ result: {
+        one: { fund_id: 231, short_name: '休市负收益', nav: 1.1, day_growth_rate: -10, market_status: 'closed' },
+        two: { fund_id: 232, short_name: '休市高收益', nav: 1.2, day_growth_rate: 20, market_status: 'closed' },
+        three: { fund_id: 233, short_name: '休市中收益', nav: 1.15, day_growth_rate: 5, market_status: 'closed' },
+      } }),
+    },
+  };
+  const rows = denseFundRows(await widget(ctx));
+  assert.deepEqual(rows.map((row) => row.name), ['休市高收益', '休市中收益', '休市负收益']);
+}
+
+async function testStorageFailureDoesNotHideData() {
+  const ctx = liveContext('systemMedium');
+  ctx.storage = storage({}, true);
+  const values = textNodes(await widget(ctx)).map((node) => String(node.text));
+  assert(values.some((value) => value.includes('基金1')));
+  assert(values.some((value) => value.includes('开市')));
+  assert(!values.some((value) => value.includes('更新失败')));
+}
+
+async function testSourceCircuitBreakerAndBatchFallback() {
+  const holdings = Array.from({ length: 5 }, (_, index) => ({
+    fund_id: 301 + index,
+    short_name: `持仓基金${index + 1}`,
+    money: 1000,
+  }));
+  let rateCalls = 0;
+  let estimateCalls = 0;
+  const ctx = {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: holdings });
+        if (url.includes('/increase-rate')) {
+          rateCalls += 1;
+          return response({});
+        }
+        if (url.includes('/gz-data')) {
+          estimateCalls += 1;
+          return response({ weighted_increase_rate: -0.7, market_status: 'open' });
+        }
+        throw new Error(url);
+      },
+      post: async (url) => {
+        if (url.includes('/market/v1/fund/batch')) throw new Error('metadata source unavailable');
+        throw new Error(url);
+      },
+    },
+  };
+  const values = textNodes(await widget(ctx)).map((node) => String(node.text));
+  assert.equal(estimateCalls, holdings.length, 'estimate fallback should cover every holding');
+  assert(rateCalls < holdings.length * 2, `source circuit breaker did not reduce probes: ${rateCalls}`);
+  assert(holdings.every((holding) => values.some((value) => value.includes(holding.short_name))), 'holding names must survive metadata failure');
+  assert(values.filter((value) => value.includes('当日涨幅')).length >= holdings.length);
+}
+
+async function testAmountOnlyPrimarySource() {
+  let estimateCalls = 0;
+  const ctx = {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: [{ fund_id: 401, money: 1000, short_name: '金额源基金' }] });
+        if (url.includes('/increase-rate')) return response({ increase_amount: 7, market_status: 'open' });
+        if (url.includes('/gz-data')) {
+          estimateCalls += 1;
+          return response({});
+        }
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  };
+  const values = textNodes(await widget(ctx)).map((node) => String(node.text));
+  assert(values.some((value) => value.includes('当日涨幅金额 +7.00')));
+  assert(values.some((value) => value.includes('开市 · 实时')));
+  assert.equal(estimateCalls, 0, 'amount-only primary quote should not trigger fallbacks');
+}
+
+async function testTokenConfigurationStates() {
+  const missingValues = textNodes(await widget({
+    env: { YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemMedium',
+    storage: storage(),
+    http: { get: async () => response({}), post: async () => response({}) },
+  })).map((node) => String(node.text));
+  assert(missingValues.some((value) => value.includes('Token 验证失败 · 未配置')));
+
+  const invalidValues = textNodes(await widget({
+    env: { YJB_TOKEN: 'expired', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemMedium',
+    storage: storage(),
+    http: {
+      get: async () => ({ status: 401, json: async () => ({ code: 401, message: 'unauthorized' }) }),
+      post: async () => response({}),
+    },
+  })).map((node) => String(node.text));
+  assert(invalidValues.some((value) => value.includes('Token 验证失败 · 令牌无效')));
+}
+
+async function testQuoteSourceFailureIsVisibleWithCachedValues() {
+  const ctx = {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage({
+      'yjb-fund-widget-cache-v2': {
+        rows: [{
+          id: '501', name: '缓存基金', dailyChangeAmount: 9.5, dailyChangePct: 0.8,
+          dailyChangeIsLive: true, estimateNav: 1.2, lastNav: 1.1,
+        }],
+        marketStatus: '开市', updatedAt: '11/10 14:00', savedAt: Date.now(),
+      },
+    }),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: [{ fund_id: 501, short_name: '缓存基金', money: 1000, market_status: 'open' }] });
+        if (/increase-rate|gz-data|fund\/overview|fund-history-nav/.test(url)) {
+          throw new Error('quote endpoint unavailable');
+        }
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  };
+  const nodes = textNodes(await widget(ctx));
+  const values = nodes.map((node) => String(node.text));
+  assert(values.some((value) => value.includes('开市 · 行情源请求失败')));
+  assert(values.some((value) => value.includes('缓存基金')));
+  assert(values.some((value) => value.includes('当日涨幅金额 +9.50')));
+  const dot = nodes.find((node) => node.text === '●');
+  assert.equal(dot.textColor, '#FF5B5B', 'cached quote must not be marked live');
+}
+
+async function testOverviewNestedQuoteFallback() {
+  const dateParts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date()).map((part) => [part.type, part.value]));
+  const today = `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
+  const makeContext = (valuationDate) => ({
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: [{ fund_id: 601, short_name: '嵌套估值基金', money: 1000 }] });
+        if (url.includes('/increase-rate')) return {
+          status: 200, json: async () => ({ code: 1001, message: '暂无持仓重仓股信息' }),
+        };
+        if (url.includes('/gz-data')) return response({ day: today, list: null });
+        if (url.includes('/fund/overview')) return response({
+          code: '000601', market_status: 'open', rate: null, nv_info: {
+            code: '000601',
+            vgszzl: '1.25', vgsz: '1.0125', dwjz: '1.0',
+            time: new Date().toISOString(), gztime: today, true_valuation_date: valuationDate,
+          },
+        });
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  });
+  const liveNodes = textNodes(await widget(makeContext(today)));
+  const liveValues = liveNodes.map((node) => String(node.text));
+  assert(liveValues.some((value) => value.includes('开市 · 实时')));
+  assert(liveValues.some((value) => value.includes('当日涨幅 +1.25%')));
+  assert.equal(liveNodes.find((node) => node.text === '●').textColor, '#43C89A');
+
+  const staleNodes = textNodes(await widget(makeContext('2000-01-01')));
+  const staleValues = staleNodes.map((node) => String(node.text));
+  assert(staleValues.some((value) => value.includes('开市 · 数据延迟')));
+  assert.equal(staleNodes.find((node) => node.text === '●').textColor, '#FF5B5B');
+}
+
+async function testSlowQuoteCompletesBeforeFetchDeadline() {
+  const ctx = liveContext('systemLarge');
+  const originalGet = ctx.http.get;
+  ctx.http.get = async (url) => {
+    if (url.includes('/increase-rate')) {
+      await new Promise((resolve) => setTimeout(resolve, 11000));
+      return response({ weighted_increase_rate: 0.6, increase_amount: 6, market_status: 'open' });
+    }
+    return originalGet(url);
+  };
+  const values = textNodes(await widget(ctx)).map((node) => String(node.text));
+  assert(values.some((value) => value.includes('开市 · 实时')));
+  assert(values.some((value) => value.includes('当日涨幅金额 +6.00')));
+}
+
+function assertValidDsl(node, nodePath = 'widget') {
+  assert(node && typeof node === 'object', `${nodePath}: node must be object`);
+  assert(['widget', 'stack', 'text', 'image', 'spacer', 'date'].includes(node.type), `${nodePath}: invalid type ${node.type}`);
+  if (node.opacity !== undefined) {
+    assert(['text', 'image', 'date'].includes(node.type), `${nodePath}: opacity not allowed on ${node.type}`);
+  }
+  if (node.borderRadius !== undefined || node.borderWidth !== undefined || node.borderColor !== undefined) {
+    assert(['stack', 'image'].includes(node.type), `${nodePath}: border properties not allowed on ${node.type}`);
+  }
+  if (node.width !== undefined || node.height !== undefined) {
+    assert(['stack', 'image'].includes(node.type), `${nodePath}: width/height not allowed on ${node.type}`);
+  }
+  if (node.backgroundGradient) {
+    assert(Array.isArray(node.backgroundGradient.colors) && node.backgroundGradient.colors.length > 0, `${nodePath}: gradient requires colors`);
+    if (node.backgroundGradient.stops) {
+      assert.equal(node.backgroundGradient.stops.length, node.backgroundGradient.colors.length, `${nodePath}: stops length mismatch`);
+    }
+  }
+  if (node.type === 'text') {
+    assert.equal(typeof node.text, 'string', `${nodePath}: text must be string`);
+    if (node.maxLines !== undefined) assert(Number.isInteger(node.maxLines) && node.maxLines >= 1, `${nodePath}: invalid maxLines`);
+    if (node.minScale !== undefined) assert(node.minScale > 0 && node.minScale <= 1, `${nodePath}: invalid minScale`);
+  }
+  if (node.type === 'image') {
+    assert(typeof node.src === 'string' && (node.src.startsWith('sf-symbol:') || node.src.startsWith('data:')), `${nodePath}: invalid image src`);
+  }
+  if (node.type === 'stack') {
+    assert(Array.isArray(node.children), `${nodePath}: stack.children must be array`);
+  }
+  if (Array.isArray(node.children)) {
+    node.children.forEach((child, index) => assertValidDsl(child, `${nodePath}.children[${index}]`));
+  }
+}
+
+async function testDslValidityAcrossAllFamilies() {
+  for (const family of ['systemSmall', 'systemMedium', 'systemLarge', 'systemExtraLarge', 'accessoryRectangular', 'accessoryCircular', 'accessoryInline']) {
+    const tree = await widget(liveContext(family));
+    assertValidDsl(tree, family);
+  }
+}
+
+async function testSummaryVisibilityByFamily() {
+  for (const family of ['systemMedium', 'systemLarge', 'systemExtraLarge']) {
+    const values = textNodes(await widget(liveContext(family))).map((node) => node.text);
+    assert(values.includes('当日涨幅金额'), `${family} should show summary label`);
+    assert(values.includes('+4.00'), `${family} should show aggregated summary amount`);
+  }
+  for (const family of ['systemSmall', 'accessoryRectangular', 'accessoryCircular', 'accessoryInline']) {
+    const values = textNodes(await widget(liveContext(family))).map((node) => node.text);
+    assert(!values.includes('+4.00'), `${family} should omit header summary amount`);
+  }
+}
+
+async function testEmptyAndErrorVisualStates() {
+  const families = ['systemSmall', 'systemMedium', 'systemLarge', 'accessoryRectangular'];
+  const emptyCtx = (family) => ({
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: family,
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: [] });
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  });
+  const missingCtx = (family) => ({
+    env: { YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: family,
+    storage: storage(),
+    http: { get: async () => response({}), post: async () => response({}) },
+  });
+  const invalidCtx = (family) => ({
+    env: { YJB_TOKEN: 'expired', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: family,
+    storage: storage(),
+    http: {
+      get: async () => ({ status: 401, json: async () => ({ code: 401, message: 'unauthorized' }) }),
+      post: async () => response({}),
+    },
+  });
+  const networkErrorCtx = (family) => ({
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: family,
+    storage: storage(),
+    http: {
+      get: async () => { throw new Error('network down'); },
+      post: async () => response({}),
+    },
+  });
+
+  for (const family of families) {
+    const emptyTree = await widget(emptyCtx(family));
+    assertValidDsl(emptyTree, `empty.${family}`);
+    assert(textNodes(emptyTree).some((node) => node.text.includes('暂无基金持仓')), `${family} missing empty state`);
+
+    const missingTree = await widget(missingCtx(family));
+    assertValidDsl(missingTree, `missing.${family}`);
+    const missingTexts = textNodes(missingTree).map((node) => node.text);
+    assert(missingTexts.some((value) => value.includes('未配置登录令牌')), `${family} missing token title`);
+    if (!family.startsWith('accessory')) {
+      assert(missingTexts.some((value) => value.includes('Token 验证失败 · 未配置')), `${family} missing token footer`);
+    }
+
+    const invalidTree = await widget(invalidCtx(family));
+    assertValidDsl(invalidTree, `invalid.${family}`);
+    const invalidTexts = textNodes(invalidTree).map((node) => node.text);
+    assert(invalidTexts.some((value) => value.includes('登录令牌已失效')), `${family} missing invalid token title`);
+    if (!family.startsWith('accessory')) {
+      assert(invalidTexts.some((value) => value.includes('Token 验证失败 · 令牌无效')), `${family} missing invalid token footer`);
+    }
+
+    const networkTree = await widget(networkErrorCtx(family));
+    assertValidDsl(networkTree, `network.${family}`);
+    assert(textNodes(networkTree).some((node) => node.text.includes('network down')), `${family} missing network error message`);
+  }
+}
+
+async function testDisabledFieldsState() {
+  for (const envExtra of [
+    { YJB_SHOW_DAILY_CHANGE_AMOUNT: '0', YJB_SHOW_DAILY_CHANGE_PCT: '0' },
+    { YJB_MAX_FIELDS: '0' },
+  ]) {
+    for (const family of ['systemSmall', 'systemMedium', 'systemLarge', 'accessoryRectangular']) {
+      const ctx = liveContext(family);
+      ctx.env = { ...ctx.env, ...envExtra };
+      const tree = await widget(ctx);
+      assertValidDsl(tree, `disabled.${family}`);
+      assert(textNodes(tree).some((node) => node.text.includes('当日涨幅字段已关闭')), `${family} missing disabled pill`);
+    }
+  }
+}
+
+async function testDenseListAndLongNames() {
+  const holdings = Array.from({ length: 10 }, (_, index) => ({
+    fund_id: 700 + index,
+    short_name: `超长名称基金管理有限公司精选混合型证券投资基金第${index + 1}期`,
+    money: 10000,
+    market_status: 'open',
+  }));
+  const makeDenseCtx = (family) => ({
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: family,
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: holdings });
+        if (url.includes('/increase-rate')) {
+          const id = Number(new URL(url).searchParams.get('fund_id'));
+          const offset = id - 700;
+          return response({
+            weighted_increase_rate: Number(((5 - offset) * 0.4).toFixed(2)),
+            increase_amount: (5 - offset) * 40,
+            market_status: 'open',
+          });
+        }
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  });
+
+  for (const family of ['systemMedium', 'systemLarge', 'systemExtraLarge']) {
+    const tree = await widget(makeDenseCtx(family));
+    assertValidDsl(tree, `dense.${family}`);
+    const rows = denseFundRows(tree);
+    assert(rows.length >= 4, `${family} should render dense fund rows`);
+    assert(rows[0].name.includes('第1期') && rows[1].name.includes('第2期'), `${family} should preserve descending sort order`);
+    if (family !== 'systemMedium') {
+      assert.equal(rows.length, 10, `${family} should show all 10 rows`);
+    }
+    for (const node of textNodes(tree)) {
+      if (node.text === '●') continue;
+      assert.equal(node.maxLines, 1, `${family} dense text "${node.text}" must clamp to 1 line`);
+      assert(node.minScale !== undefined && node.minScale <= 0.8, `${family} dense text "${node.text}" must allow scaling`);
+    }
+  }
+}
+
+async function testOptionalWidgetUrl() {
+  const withoutUrl = await widget(liveContext('systemMedium'));
+  assert.equal(withoutUrl.url, undefined, 'url should be omitted when YJB_WIDGET_URL is unset');
+
+  const ctxWithUrl = liveContext('systemMedium');
+  ctxWithUrl.env.YJB_WIDGET_URL = 'https://yangjibao.com';
+  const withUrl = await widget(ctxWithUrl);
+  assert.equal(withUrl.url, 'https://yangjibao.com', 'url should attach to root widget when configured');
+}
+
+async function testEnvNormalizationAndSigningSecretFallback() {
+  let receivedAuth = '';
+  const ctx = liveContext('systemMedium');
+  ctx.env = {
+    YJB_TOKEN: '  trimmed-token \n',
+    YJB_SIGNING_SECRET: '   ',
+    YJB_SHOW_DAILY_CHANGE_AMOUNT: 'false',
+    YJB_SHOW_DAILY_CHANGE_PCT: 'true',
+  };
+  const origGet = ctx.http.get;
+  ctx.http.get = async (url, options) => {
+    receivedAuth = options?.headers?.Authorization || '';
+    return origGet(url, options);
+  };
+  const tree = await widget(ctx);
+  assertValidDsl(tree, 'envNormalization');
+  assert.equal(receivedAuth, 'ios:trimmed-token', 'token should be trimmed before auth header construction');
+  const texts = textNodes(tree).map((node) => node.text);
+  assert(texts.some((value) => value.includes('Token 验证成功')), 'empty YJB_SIGNING_SECRET should fall back to built-in secret');
+  assert(texts.some((value) => value.includes('当日涨幅 +1.20%')), 'boolean true toggle should enable pct');
+  assert(!texts.some((value) => value.includes('当日涨幅金额 +12.00')), 'boolean false toggle should hide per-fund amount');
+}
+
+async function testPrecisionRoundingAndNegativeZero() {
+  const ctx = {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) {
+          return response({
+            list: [
+              { fund_id: 751, short_name: '微亏红pct基金', market_status: 'open' },
+              { fund_id: 752, short_name: '负零归零基金', market_status: 'open' },
+              { fund_id: 753, short_name: '符号金额基金', market_status: 'open' },
+            ],
+          });
+        }
+        if (url.includes('/increase-rate')) {
+          const id = Number(new URL(url).searchParams.get('fund_id'));
+          if (id === 751) return response({ increase_amount: -0.001, weighted_increase_rate: 0.15, market_status: 'open' });
+          if (id === 752) return response({ increase_amount: -0.001, weighted_increase_rate: -0.004, market_status: 'open' });
+          return response({ increase_amount: '-¥12.34', weighted_increase_rate: '   ', market_status: 'open' });
+        }
+        if (url.includes('/gz-data') || url.includes('/fund/overview')) return response({});
+        if (url.includes('/fund-history-nav')) return response({ list: [] });
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  };
+  const nodes = textNodes(await widget(ctx));
+  const texts = nodes.map((node) => node.text);
+  assert(!texts.some((t) => t.includes('-0.00')), 'must never display -0.00');
+  assert(texts.some((t) => t.includes('当日涨幅金额 0.00 · 当日涨幅 +0.15%')), 'near-zero amount formats cleanly without minus sign');
+  const microNode = nodes.find((node) => node.text.includes('当日涨幅 +0.15%'));
+  assert.equal(microNode.textColor, '#FF6B6B', 'positive pct should preserve positive direction when amount rounds to 0.00');
+  assert(texts.some((t) => t.includes('当日涨幅金额 -12.34 · 当日涨幅 --')), 'signed currency should parse and blank pct must remain -- instead of 0.00%');
+}
+
+async function testShareBasedGainCalculationWithoutDoubleCompounding() {
+  const ctx = {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) {
+          return response({ list: [{ fund_id: 801, short_name: '份额基金', hold_share: 1000, last_net: 1.0, market_status: 'open' }] });
+        }
+        if (url.includes('/increase-rate')) {
+          return response({ gsz: '1.05', gszzl: '5', last_net: '1.0', market_status: 'open' });
+        }
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  };
+  const texts = textNodes(await widget(ctx)).map((node) => node.text);
+  assert(texts.some((t) => t.includes('当日涨幅金额 +50.00')), 'share-based gain must compute 50.00 without double compounding');
+  assert(!texts.some((t) => t.includes('+52.50')), 'must not multiply post-gain market value by daily pct');
+}
+
+async function testBusinessCode1001DoesNotTripCircuitBreakerOrRetry() {
+  const rateCallsById = new Map();
+  const holdings = [
+    { fund_id: 901, short_name: '债基一', money: 1000, market_status: 'open' },
+    { fund_id: 902, short_name: '债基二', money: 1000, market_status: 'open' },
+    { fund_id: 903, short_name: '债基三', money: 1000, market_status: 'open' },
+    { fund_id: 904, short_name: '股基四', money: 1000, market_status: 'open' },
+  ];
+  const ctx = {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: holdings });
+        if (url.includes('/increase-rate')) {
+          const id = Number(new URL(url).searchParams.get('fund_id'));
+          rateCallsById.set(id, (rateCallsById.get(id) || 0) + 1);
+          if (id === 904) return response({ weighted_increase_rate: 1.5, increase_amount: 15, market_status: 'open' });
+          return { status: 200, json: async () => ({ code: 1001, message: '暂无持仓重仓股信息' }) };
+        }
+        if (url.includes('/gz-data')) return response({ weighted_increase_rate: 0.3, market_status: 'open' });
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  };
+  const tree = await widget(ctx);
+  assert.equal(rateCallsById.get(901), 1, 'code 1001 should not trigger retry');
+  assert.equal(rateCallsById.get(902), 1, 'code 1001 should not trigger retry');
+  assert.equal(rateCallsById.get(903), 1, 'code 1001 should not trigger retry');
+  assert.equal(rateCallsById.get(904), 1, 'code 1001 on 3 funds must not trip circuit breaker for 4th fund');
+  const rows = denseFundRows(tree);
+  assert.equal(rows[0].name, '股基四');
+  assert.equal(rows[0].dotColor, '#43C89A');
+}
+
+async function testAccountIdCacheAndInFlightDeduplication() {
+  let userAccountCalls = 0;
+  let activeAccount = 1;
+  const sharedStorage = storage();
+  const makeCtx = () => ({
+    env: { YJB_TOKEN: 'acc-token', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: sharedStorage,
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) {
+          userAccountCalls += 1;
+          return response({ list: [{ id: activeAccount }] });
+        }
+        if (url.includes('/fund-accounts/1/funds')) {
+          if (activeAccount !== 1) return { status: 404, json: async () => ({ code: 404, message: 'missing account' }) };
+          return response({ list: [{ fund_id: 951, short_name: '账户缓存基金', money: 1000, market_status: 'open' }] });
+        }
+        if (url.includes('/fund-accounts/2/funds')) {
+          return response({ list: [{ fund_id: 952, short_name: '新发现账户基金', money: 1000, market_status: 'open' }] });
+        }
+        if (url.includes('/increase-rate')) {
+          return response({ weighted_increase_rate: 1.0, increase_amount: 10, market_status: 'open' });
+        }
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  });
+
+  await widget(makeCtx());
+  assert.equal(userAccountCalls, 1, 'first run discovers accountId');
+  await widget(makeCtx());
+  assert.equal(userAccountCalls, 1, 'second run reuses cached accountId without querying /users/v1/user-account');
+
+  activeAccount = 2;
+  const thirdTexts = textNodes(await widget(makeCtx())).map((n) => n.text);
+  assert.equal(userAccountCalls, 2, 'stale cached account failure should re-discover accountId');
+  assert(thirdTexts.some((t) => t.includes('新发现账户基金')));
+}
+
+async function testAdaptiveRefreshScheduling() {
+  const customCtx = liveContext('systemMedium');
+  customCtx.env.YJB_REFRESH_SECONDS = '20';
+  const beforeCustom = Date.now();
+  const customTree = await widget(customCtx);
+  const customDelta = (new Date(customTree.refreshAfter).getTime() - beforeCustom) / 1000;
+  assert(customDelta >= 18 && customDelta <= 25, `custom refresh should be ~20s, got ${customDelta}s`);
+
+  const partialCtx = {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemMedium',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) {
+          return response({
+            list: [
+              { fund_id: 961, short_name: '实时', money: 1000, market_status: 'open' },
+              { fund_id: 962, short_name: '缺失', money: 1000, market_status: 'open' },
+            ],
+          });
+        }
+        if (url.includes('/increase-rate')) {
+          const id = Number(new URL(url).searchParams.get('fund_id'));
+          return id === 961
+            ? response({ weighted_increase_rate: 0.5, increase_amount: 5, market_status: 'open' })
+            : response({ market_status: 'open' });
+        }
+        if (url.includes('/gz-data') || url.includes('/fund/overview')) return response({});
+        if (url.includes('/fund-history-nav')) return response({ list: [] });
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  };
+  const beforePartial = Date.now();
+  const partialTree = await widget(partialCtx);
+  const partialDelta = (new Date(partialTree.refreshAfter).getTime() - beforePartial) / 1000;
+  assert(partialDelta >= 28 && partialDelta <= 35, `partial/degraded open market should use fast 30s recovery, got ${partialDelta}s`);
+}
+
+async function testLifecycleScopeCancelsPendingWorkOnTimeout() {
+  let rateCalls = 0;
+  let cacheWrites = 0;
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, delay, ...args) => (
+    Number(delay) >= 50000
+      ? realSetTimeout(fn, 40, ...args)
+      : realSetTimeout(fn, delay, ...args)
+  );
+  try {
+    const ctx = {
+      env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+      widgetFamily: 'systemMedium',
+      storage: {
+        getJSON: async () => null,
+        setJSON: async () => { cacheWrites += 1; },
+      },
+      http: {
+        get: async (url) => {
+          if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+          if (url.includes('/fund-accounts/')) return response({ list: [{ fund_id: 971, money: 1000, market_status: 'open' }] });
+          if (url.includes('/increase-rate')) {
+            rateCalls += 1;
+            return response({});
+          }
+          return response({});
+        },
+        post: async () => response([]),
+      },
+    };
+    const tree = await widget(ctx);
+    await new Promise((resolve) => realSetTimeout(resolve, 260));
+    assertValidDsl(tree, 'timeoutLifecycle');
+    assert.equal(rateCalls, 1, 'disposed run scope must cancel retry attempts after deadline');
+    assert.equal(cacheWrites, 0, 'timed-out run must not write cache after completion');
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+}
+
+async function testClosedMarketErrorsAndEmptyStatus() {
+  const errCtx = {
+    env: { YJB_TOKEN: 'expired', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemMedium',
+    storage: storage({
+      'yjb-fund-widget-cache-v2': {
+        rows: [{ id: '1', name: '休市缓存基金', dailyChangeAmount: 5.2, dailyChangePct: 0.5 }],
+        marketStatus: '休市',
+        updatedAt: '11/22 15:00',
+        savedAt: Date.now(),
+      },
+    }),
+    http: {
+      get: async () => ({ status: 401, json: async () => ({ code: 401, message: 'unauthorized' }) }),
+      post: async () => response({}),
+    },
+  };
+  const errTexts = textNodes(await widget(errCtx)).map((n) => n.text);
+  assert(errTexts.some((t) => t.includes('休市 · 更新失败')), 'closed market error should render 休市 · 更新失败 instead of 休市 · 最后成功');
+  assert(!errTexts.some((t) => t.includes('休市 · 最后成功')), 'closed market error must not claim 最后成功');
+
+  const emptyCtx = {
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemMedium',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: [] });
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  };
+  const emptyTree = await widget(emptyCtx);
+  const emptyTexts = textNodes(emptyTree).map((n) => n.text);
+  assert(emptyTexts.some((t) => t.includes('暂无基金持仓')), 'empty holdings should render 暂无基金持仓');
+  assert(emptyTexts.some((t) => t.includes('无持仓')), 'empty holdings status pill should show 无持仓');
+}
+
+async function testAuthFailureShortCircuitsCachedAccountAndQuoteFallbacks() {
+  let accountLookups = 0;
+  const sharedStorage = storage();
+  await widget({
+    env: { YJB_TOKEN: 'tok', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemMedium',
+    storage: sharedStorage,
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) {
+          accountLookups += 1;
+          return response({ list: [{ id: 1 }] });
+        }
+        if (url.includes('/fund-accounts/1/funds')) {
+          return response({ list: [{ fund_id: 11, short_name: '测试', money: 100, market_status: 'open' }] });
+        }
+        if (url.includes('/increase-rate')) return response({ weighted_increase_rate: 0.5, market_status: 'open' });
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  });
+  assert.equal(accountLookups, 1);
+
+  const auth401Tree = await widget({
+    env: { YJB_TOKEN: 'tok', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemMedium',
+    storage: sharedStorage,
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) {
+          accountLookups += 1;
+          return response({ list: [{ id: 1 }] });
+        }
+        if (url.includes('/fund-accounts/1/funds')) {
+          return { status: 401, json: async () => ({ code: 401, message: 'unauthorized' }) };
+        }
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  });
+  assert.equal(accountLookups, 1, 'HTTP 401 on cached account must fail fast without retrying /users/v1/user-account');
+  assert(textNodes(auth401Tree).some((n) => n.text.includes('Token 验证失败 · 令牌无效')));
+
+  let fallbackCalls = 0;
+  let rateCalls = 0;
+  await widget({
+    env: { YJB_TOKEN: 'tok2', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) {
+          return response({
+            list: [
+              { fund_id: 21, money: 100, market_status: 'open' },
+              { fund_id: 22, money: 100, market_status: 'open' },
+              { fund_id: 23, money: 100, market_status: 'open' },
+              { fund_id: 24, money: 100, market_status: 'open' },
+            ],
+          });
+        }
+        if (url.includes('/increase-rate')) {
+          rateCalls += 1;
+          return { status: 401, json: async () => ({ code: 401, message: 'unauthorized' }) };
+        }
+        if (/gz-data|fund\/overview|fund-history-nav/.test(url)) {
+          fallbackCalls += 1;
+          return response({});
+        }
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  });
+  assert.equal(fallbackCalls, 0, 'HTTP 401 on quote source must short-circuit fallback endpoints');
+  assert(rateCalls <= 3, `HTTP 401 should stop probing subsequent funds, got ${rateCalls}`);
+}
+
+async function testCrossAccountCacheIsolationAndMissingToken() {
+  const sharedStorage = storage();
+  await widget({
+    env: { YJB_TOKEN: 'token-account-A', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: sharedStorage,
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/1/funds')) return response({ list: [{ fund_id: 31, short_name: '账户A私密基金', money: 5000, market_status: 'open' }] });
+        if (url.includes('/increase-rate')) return response({ weighted_increase_rate: 1.5, increase_amount: 75, market_status: 'open' });
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  });
+
+  const missingTokenTree = await widget({
+    env: { YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: sharedStorage,
+    http: { get: async () => response({}), post: async () => response({}) },
+  });
+  const missingTexts = textNodes(missingTokenTree).map((n) => n.text);
+  assert(!missingTexts.some((t) => t.includes('账户A私密基金')), 'missing token must not leak cached holdings');
+  assert(missingTexts.some((t) => t.includes('未配置登录令牌')));
+
+  const accountBTree = await widget({
+    env: { YJB_TOKEN: 'token-account-B', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: sharedStorage,
+    http: {
+      get: async () => { throw new Error('network error'); },
+      post: async () => response({}),
+    },
+  });
+  const bTexts = textNodes(accountBTree).map((n) => n.text);
+  assert(!bTexts.some((t) => t.includes('账户A私密基金')), 'different token must not inherit another token cached holdings');
+
+  const explicitAccountTree = await widget({
+    env: { YJB_TOKEN: 'token-account-A', YJB_ACCOUNT_ID: '999', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: sharedStorage,
+    http: {
+      get: async () => { throw new Error('network error'); },
+      post: async () => response({}),
+    },
+  });
+  const explicitTexts = textNodes(explicitAccountTree).map((n) => n.text);
+  assert(!explicitTexts.some((t) => t.includes('账户A私密基金')), 'different YJB_ACCOUNT_ID must not inherit cached holdings of account 1');
+}
+
+async function testHangingHttpRequestRespectsPerRequestTimeout() {
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, delay, ...args) => (
+    Number(delay) === 12000
+      ? realSetTimeout(fn, 30, ...args)
+      : realSetTimeout(fn, delay, ...args)
+  );
+  try {
+    const start = Date.now();
+    const tree = await widget({
+      env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+      widgetFamily: 'systemMedium',
+      storage: storage(),
+      http: {
+        get: () => new Promise(() => {}),
+        post: () => new Promise(() => {}),
+      },
+    });
+    const elapsed = Date.now() - start;
+    assert(elapsed < 1000, `per-request timeout should fire well before 55s deadline, elapsed=${elapsed}ms`);
+    const texts = textNodes(tree).map((n) => n.text);
+    assert(texts.some((t) => t.includes('Token 验证失败 · 请求超时')), 'hanging HTTP call should be reported as 请求超时');
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+}
+
+async function testBatchMetadataTimestampDoesNotSkipLiveQuote() {
+  let increaseRateCalls = 0;
+  const tree = await widget({
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemLarge',
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) {
+          return response({
+            list: [{ fund_id: 405, short_name: '元数据基金', money: 1000, day_growth_rate: 0.2, market_status: 'open' }],
+          });
+        }
+        if (url.includes('/increase-rate')) {
+          increaseRateCalls += 1;
+          return response({ weighted_increase_rate: 1.65, increase_amount: 16.5, market_status: 'open' });
+        }
+        throw new Error(url);
+      },
+      post: async () => response([{ fund_id: 405, short_name: '元数据基金', update_time: new Date().toISOString() }]),
+    },
+  });
+  assert.equal(increaseRateCalls, 1, 'settled holding rate + batch update_time without live quote fields must still query /increase-rate');
+  assert(textNodes(tree).some((n) => n.text.includes('当日涨幅 +1.65%')));
+}
+
+async function testHolidayAndTemporaryClosureFallback() {
+  const makeNoStatusCtx = (nowIso, envExtra = {}) => ({
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test', ...envExtra },
+    widgetFamily: 'systemMedium',
+    now: nowIso,
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: [{ fund_id: 511, short_name: '节假日基金', money: 1000 }] });
+        if (url.includes('/increase-rate')) return response({ weighted_increase_rate: 0.4, increase_amount: 4 });
+        throw new Error(url);
+      },
+      post: async () => response([{ fund_id: 511, short_name: '节假日基金', day_growth_rate: 0.4, nav: 1.25 }]),
+    },
+  });
+
+  // 2026-10-01 is National Day statutory holiday during 10:00 trading hours
+  const holidayNow = '2026-10-01T10:00:00+08:00';
+  const holidayTree = await widget(makeNoStatusCtx(holidayNow));
+  const holidayTexts = textNodes(holidayTree).map((n) => n.text);
+  assert(holidayTexts.some((t) => t.includes('休市 · 最后成功')), 'holiday without explicit status should fall back to 休市');
+  const holidayDelta = (new Date(holidayTree.refreshAfter).getTime() - new Date(holidayNow).getTime()) / 1000;
+  assert.equal(holidayDelta, 900, 'holiday fallback should schedule 900s closed refresh');
+
+  // Pre-market on holiday should NOT wake up at 09:30, whereas pre-market on normal trading day aligns to 09:30 (600s)
+  const holidayPremarket = '2026-10-01T09:20:00+08:00';
+  const holidayPreTree = await widget(makeNoStatusCtx(holidayPremarket));
+  assert.equal((new Date(holidayPreTree.refreshAfter).getTime() - new Date(holidayPremarket).getTime()) / 1000, 900);
+
+  const normalPremarket = '2026-12-02T09:20:00+08:00';
+  const normalPreTree = await widget(makeNoStatusCtx(normalPremarket));
+  assert.equal((new Date(normalPreTree.refreshAfter).getTime() - new Date(normalPremarket).getTime()) / 1000, 600);
+
+  // Temporary closure via YJB_CLOSED_DATES range on a normal Wednesday 10:00
+  const normalTradingNow = '2026-12-02T10:00:00+08:00';
+  const rangeClosedTree = await widget(makeNoStatusCtx(normalTradingNow, { YJB_CLOSED_DATES: '2026-12-01..2026-12-03' }));
+  assert(textNodes(rangeClosedTree).some((n) => n.text.includes('休市 · 最后成功')), 'YJB_CLOSED_DATES range should mark day closed');
+  assert.equal((new Date(rangeClosedTree.refreshAfter).getTime() - new Date(normalTradingNow).getTime()) / 1000, 900);
+
+  // Force closed via YJB_FORCE_CLOSED=1 when API omits status
+  const forceClosedTree = await widget(makeNoStatusCtx(normalTradingNow, { YJB_FORCE_CLOSED: '1' }));
+  assert(textNodes(forceClosedTree).some((n) => n.text.includes('休市 · 最后成功')));
+  assert.equal((new Date(forceClosedTree.refreshAfter).getTime() - new Date(normalTradingNow).getTime()) / 1000, 900);
+
+  // Explicit API open status MUST still win even on a holiday with YJB_FORCE_CLOSED=1
+  const explicitOpenTree = await widget({
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test', YJB_FORCE_CLOSED: '1' },
+    widgetFamily: 'systemMedium',
+    now: holidayNow,
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: [{ fund_id: 512, short_name: '显式开市', money: 1000, market_status: 'open' }] });
+        if (url.includes('/increase-rate')) return response({ weighted_increase_rate: 0.8, increase_amount: 8, market_status: 'open' });
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  });
+  assert(textNodes(explicitOpenTree).some((n) => n.text.includes('开市 · 实时')), 'explicit API market_status must override holiday/force-closed fallback');
+  assert.equal((new Date(explicitOpenTree.refreshAfter).getTime() - new Date(holidayNow).getTime()) / 1000, 60);
+}
+
+async function testAuthFailureAndEmptyRefreshBackoff() {
+  const tradingNow = '2026-12-02T10:00:00+08:00';
+  const missingTree = await widget({
+    env: { YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemMedium',
+    now: tradingNow,
+    storage: storage(),
+    http: { get: async () => response({}), post: async () => response({}) },
+  });
+  assert.equal(
+    (new Date(missingTree.refreshAfter).getTime() - new Date(tradingNow).getTime()) / 1000,
+    900,
+    'missing token should back off to 900s instead of 30s',
+  );
+
+  const invalidTree = await widget({
+    env: { YJB_TOKEN: 'bad', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemMedium',
+    now: tradingNow,
+    storage: storage(),
+    http: {
+      get: async () => ({ status: 401, json: async () => ({ code: 401, message: 'unauthorized' }) }),
+      post: async () => response({}),
+    },
+  });
+  assert.equal(
+    (new Date(invalidTree.refreshAfter).getTime() - new Date(tradingNow).getTime()) / 1000,
+    900,
+    'invalid 401 token should back off to 900s instead of 30s',
+  );
+
+  const emptyTree = await widget({
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: 'systemMedium',
+    now: tradingNow,
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: [] });
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  });
+  assert.equal(
+    (new Date(emptyTree.refreshAfter).getTime() - new Date(tradingNow).getTime()) / 1000,
+    300,
+    'open-market empty holdings should back off to 300s',
+  );
+}
+
+await testFamilies();
+await testClosedStateAndFallbackParsing();
+await testOpenMarketGroupsRowsByDotColor();
+await testClosedLatestNavUsesGreenIndicator();
+await testClosedMarketSortsByIncome();
+await testStorageFailureDoesNotHideData();
+await testSourceCircuitBreakerAndBatchFallback();
+await testAmountOnlyPrimarySource();
+await testTokenConfigurationStates();
+await testQuoteSourceFailureIsVisibleWithCachedValues();
+await testOverviewNestedQuoteFallback();
+await testSlowQuoteCompletesBeforeFetchDeadline();
+await testDslValidityAcrossAllFamilies();
+await testSummaryVisibilityByFamily();
+await testEmptyAndErrorVisualStates();
+await testDisabledFieldsState();
+await testDenseListAndLongNames();
+await testOptionalWidgetUrl();
+await testEnvNormalizationAndSigningSecretFallback();
+await testPrecisionRoundingAndNegativeZero();
+await testShareBasedGainCalculationWithoutDoubleCompounding();
+await testBusinessCode1001DoesNotTripCircuitBreakerOrRetry();
+await testAccountIdCacheAndInFlightDeduplication();
+await testAdaptiveRefreshScheduling();
+await testLifecycleScopeCancelsPendingWorkOnTimeout();
+await testClosedMarketErrorsAndEmptyStatus();
+await testAuthFailureShortCircuitsCachedAccountAndQuoteFallbacks();
+await testCrossAccountCacheIsolationAndMissingToken();
+await testHangingHttpRequestRespectsPerRequestTimeout();
+await testBatchMetadataTimestampDoesNotSkipLiveQuote();
+await testHolidayAndTemporaryClosureFallback();
+await testAuthFailureAndEmptyRefreshBackoff();
+console.log('PASS: all 32 test suites passed (families, dot grouping, precision/rounding, 1001/401 isolation, cache isolation, per-request timeout, holiday/closure fallback, adaptive refresh, lifecycle scope, DSL validity)');

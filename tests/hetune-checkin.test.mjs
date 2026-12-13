@@ -88,6 +88,9 @@ test('hetune-checkin module YAML has unified metadata and 8 script entries point
 
   assert.match(yamlText, /MODE:\s*"checkin-manual"/);
   assert.match(yamlText, /MODE:\s*"status"/);
+  assert.match(yamlText, /^widgets:/m);
+  assert.match(yamlText, /-\s+name:\s*"河图签到状态"\s*\n\s+script_name:\s*"河图 · 登录态与签到状态"/);
+  assert.match(yamlText, /-\s+name:\s*"河图立即签到"\s*\n\s+script_name:\s*"河图 · 立即签到"/);
   assert.doesNotMatch(jsText, /from\s+['"]node:/);
   assert.doesNotMatch(jsText, /require\s*\(/);
 });

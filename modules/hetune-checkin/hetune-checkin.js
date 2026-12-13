@@ -536,7 +536,7 @@ export async function checkin(ctx, options = {}) {
   return resultRecord;
 }
 
-export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult = null) {
+async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null) {
   const accessToken = await storageGet(ctx, KEYS.accessToken, '');
   const refreshToken = (await storageGet(ctx, KEYS.refreshToken, '')) || getEnvString(ctx, SETTINGS.refreshTokenEnv);
   const expiresAt = Number(await storageGet(ctx, KEYS.tokenExpiresAt, ''));
@@ -552,11 +552,11 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
         ? '仅访问令牌（过期需重登）'
         : '未捕获';
 
-  const authColor = accessToken && refreshToken
-    ? { light: '#15803D', dark: '#4ADE80' }
+  const authTone = accessToken && refreshToken
+    ? 'ok'
     : refreshToken || accessToken
-      ? { light: '#B45309', dark: '#FBBF24' }
-      : { light: '#B91C1C', dark: '#F87171' };
+      ? 'warn'
+      : 'error';
 
   const expiresText = Number.isFinite(expiresAt) && expiresAt > 0
     ? formatUtc8(expiresAt)
@@ -567,7 +567,104 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
     : '暂无签到记录';
 
   return {
+    hasAccessToken: Boolean(accessToken),
+    hasRefreshToken: Boolean(refreshToken),
+    authStatus,
+    authTone,
+    expiresText,
+    cookieCount,
+    lastResult: lastResult || null,
+    lastSummary,
+  };
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderHtmlPage(title, statusData, actionResult = null) {
+  const banner = actionResult
+    ? `<div class="banner ${actionResult.ok ? 'ok' : 'error'}">${escapeHtml(actionResult.message)}</div>`
+    : '';
+  const toneClass = statusData.authTone;
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${escapeHtml(title)}</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7fb; --card:#ffffff; --fg:#111827; --muted:#6b7280; --bd:#e5e7eb; --accent:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111318; --card:#1b1f27; --fg:#f3f4f6; --muted:#9ca3af; --bd:#2b313d; --accent:#60a5fa; } }
+  body { margin:0; padding:20px 16px; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:var(--bg); color:var(--fg); }
+  .wrap { max-width:480px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:14px; padding:18px; }
+  h1 { font-size:18px; margin:0 0 12px; }
+  .banner { padding:10px 12px; border-radius:10px; font-size:14px; font-weight:600; margin-bottom:14px; }
+  .banner.ok, .ok { color:#15803d; }
+  .banner.ok { background:rgba(21,128,61,.12); }
+  .warn { color:#b45309; }
+  .banner.error, .error { color:#b91c1c; }
+  .banner.error { background:rgba(185,28,28,.12); }
+  .row { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--bd); font-size:14px; }
+  .row:last-of-type { border-bottom:none; }
+  .k { color:var(--muted); flex-shrink:0; }
+  .v { text-align:right; font-weight:500; word-break:break-word; }
+  .actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }
+  a.btn { flex:1; min-width:110px; text-align:center; padding:10px 12px; border-radius:10px; text-decoration:none; font-size:14px; font-weight:600; background:var(--accent); color:#fff; }
+  a.btn.sec { background:transparent; color:var(--fg); border:1px solid var(--bd); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>${escapeHtml(title)}</h1>
+    ${banner}
+    <div class="row"><span class="k">登录态</span><span class="v ${toneClass}">${escapeHtml(statusData.authStatus)}</span></div>
+    <div class="row"><span class="k">令牌有效期</span><span class="v">${escapeHtml(statusData.expiresText)}</span></div>
+    <div class="row"><span class="k">Cookie</span><span class="v">${statusData.cookieCount} 项</span></div>
+    <div class="row"><span class="k">最近结果</span><span class="v">${escapeHtml(statusData.lastSummary)}</span></div>
+    <div class="actions">
+      <a class="btn" href="https://hetune.top/__egern/checkin">立即签到</a>
+      <a class="btn sec" href="https://hetune.top/__egern/status">刷新状态</a>
+      <a class="btn sec" href="https://hetune.top/member">河图会员页</a>
+    </div>
+  </div>
+</div>
+</body>
+</html>`;
+}
+
+function wantsJsonResponse(ctx) {
+  const url = String(ctx?.request?.url || '');
+  if (/[?&]format=json(?:&|$)/i.test(url)) return true;
+  const accept = firstHeader(ctx?.request?.headers, 'accept');
+  return /application\/json/i.test(accept) && !/text\/html/i.test(accept);
+}
+
+function sendSyntheticResponse(ctx, { status = 200, headers = {}, body = '' }) {
+  const payload = { status, headers, body };
+  if (ctx && typeof ctx.respond === 'function') {
+    return ctx.respond(payload);
+  }
+  return { response: payload };
+}
+
+export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult = null) {
+  const snap = await getStatusSnapshot(ctx, nowMs, overrideResult);
+  const authColor = snap.authTone === 'ok'
+    ? { light: '#15803D', dark: '#4ADE80' }
+    : snap.authTone === 'warn'
+      ? { light: '#B45309', dark: '#FBBF24' }
+      : { light: '#B91C1C', dark: '#F87171' };
+
+  return {
     type: 'widget',
+    url: 'https://hetune.top/__egern/checkin',
     padding: 14,
     gap: 8,
     backgroundColor: { light: '#F6F7FB', dark: '#14161A' },
@@ -604,19 +701,19 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
         children: [
           {
             type: 'text',
-            text: `登录态：${authStatus}`,
+            text: `登录态：${snap.authStatus}`,
             font: { size: 12, weight: 'semibold' },
             textColor: authColor,
           },
           {
             type: 'text',
-            text: `令牌有效期：${expiresText} · Cookie：${cookieCount} 项`,
+            text: `令牌有效期：${snap.expiresText} · Cookie：${snap.cookieCount} 项`,
             font: { size: 11 },
             textColor: { light: '#6B7280', dark: '#9CA3AF' },
           },
           {
             type: 'text',
-            text: `最近结果：${lastSummary}`,
+            text: `最近结果：${snap.lastSummary}`,
             font: { size: 11 },
             textColor: { light: '#111827', dark: '#E5E7EB' },
             maxLines: 2,
@@ -651,16 +748,64 @@ export default async function (ctx = {}) {
     };
   }
 
+  if (mode === 'http-status') {
+    const snap = await getStatusSnapshot(ctx);
+    if (wantsJsonResponse(ctx)) {
+      return sendSyntheticResponse(ctx, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ ok: true, ...snap }),
+      });
+    }
+    return sendSyntheticResponse(ctx, {
+      status: 200,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      body: renderHtmlPage('河图每日签到 · 状态', snap),
+    });
+  }
+
+  if (mode === 'http-checkin') {
+    let actionResult;
+    try {
+      actionResult = await checkin(ctx, { manual: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      actionResult = {
+        at: new Date().toISOString(),
+        date: formatUtc8(Date.now()).slice(0, 10),
+        ok: false,
+        status: 'error',
+        message,
+      };
+      await writeJSON(ctx, KEYS.lastResult, actionResult);
+      safeNotify(ctx, {
+        title: '河图每日签到失败',
+        body: message,
+        sound: true,
+        duration: 8,
+      });
+    }
+    const snap = await getStatusSnapshot(ctx, Date.now(), actionResult);
+    if (wantsJsonResponse(ctx)) {
+      return sendSyntheticResponse(ctx, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ ok: Boolean(actionResult.ok), result: actionResult, status: snap }),
+      });
+    }
+    return sendSyntheticResponse(ctx, {
+      status: 200,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      body: renderHtmlPage('河图每日签到 · 结果', snap, actionResult),
+    });
+  }
+
   if (mode === 'status') {
     const widget = await buildStatusWidget(ctx);
-    const lastResult = await readJSON(ctx, KEYS.lastResult, null);
-    const hasAccess = Boolean(await storageGet(ctx, KEYS.accessToken, ''));
-    const hasRefresh = Boolean(
-      (await storageGet(ctx, KEYS.refreshToken, '')) || getEnvString(ctx, SETTINGS.refreshTokenEnv),
-    );
+    const snap = await getStatusSnapshot(ctx);
     safeNotify(ctx, {
       title: '河图登录态与签到状态',
-      body: `登录态: ${hasAccess && hasRefresh ? '完整' : hasRefresh ? '有刷新令牌' : hasAccess ? '仅访问令牌' : '未捕获'} | 最近: ${lastResult?.message || '暂无记录'}`,
+      body: `登录态: ${snap.authStatus} | 最近: ${snap.lastSummary}`,
       sound: false,
       duration: 8,
     });

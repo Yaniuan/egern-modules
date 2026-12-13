@@ -53,7 +53,7 @@ function makeEgernHttpResponse(status, bodyObj, headers = {}) {
   };
 }
 
-test('hetune-checkin module YAML has unified metadata and 8 script entries pointing to Yaniuan/egern-modules', () => {
+test('hetune-checkin module YAML has unified metadata and 10 script entries pointing to Yaniuan/egern-modules', () => {
   const yamlPath = path.join(REPO_ROOT, 'modules/hetune-checkin/hetune-checkin.yaml');
   const jsPath = path.join(REPO_ROOT, 'modules/hetune-checkin/hetune-checkin.js');
   const yamlText = fs.readFileSync(yamlPath, 'utf8');
@@ -67,7 +67,7 @@ test('hetune-checkin module YAML has unified metadata and 8 script entries point
   assert.doesNotMatch(yamlText, /hetune-egern-checkin/);
 
   const scriptUrls = [...yamlText.matchAll(/script_url:\s*"?([^"\s]+)"?/g)].map((m) => m[1]);
-  assert.equal(scriptUrls.length, 8);
+  assert.equal(scriptUrls.length, 10);
   for (const url of scriptUrls) {
     assert.match(
       url,
@@ -86,11 +86,13 @@ test('hetune-checkin module YAML has unified metadata and 8 script entries point
     assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
   }
 
+  assert.match(yamlText, /MODE:\s*"http-checkin"/);
+  assert.match(yamlText, /MODE:\s*"http-status"/);
   assert.match(yamlText, /MODE:\s*"checkin-manual"/);
   assert.match(yamlText, /MODE:\s*"status"/);
   assert.match(yamlText, /^widgets:/m);
   assert.match(yamlText, /-\s+name:\s*"河图签到状态"\s*\n\s+script_name:\s*"河图 · 登录态与签到状态"/);
-  assert.match(yamlText, /-\s+name:\s*"河图立即签到"\s*\n\s+script_name:\s*"河图 · 立即签到"/);
+  assert.doesNotMatch(yamlText, /河图立即签到/);
   assert.doesNotMatch(jsText, /from\s+['"]node:/);
   assert.doesNotMatch(jsText, /require\s*\(/);
 });
@@ -298,6 +300,7 @@ test('status mode returns safe Widget DSL without leaking tokens', async () => {
     },
   });
   assert.equal(widget.type, 'widget');
+  assert.equal(widget.url, 'https://hetune.top/__egern/checkin');
   const serialized = JSON.stringify(widget) + JSON.stringify(notices);
   assert.doesNotMatch(serialized, new RegExp(secretAccess));
   assert.doesNotMatch(serialized, new RegExp(secretRefresh));
@@ -306,4 +309,55 @@ test('status mode returns safe Widget DSL without leaking tokens', async () => {
 
   const directWidget = await buildStatusWidget({ env: {}, storage: createStorage() });
   assert.equal(directWidget.type, 'widget');
+});
+
+test('http-checkin and http-status trigger endpoints respond via ctx.respond without leaking tokens', async () => {
+  const secretAccess = 'secret-jwt-access-token';
+  const secretRefresh = 'secret-jwt-refresh-token';
+  const storage = createStorage({
+    'hetune.access_token': secretAccess,
+    'hetune.refresh_token': secretRefresh,
+    'hetune.token_expires_at': String(Date.now() + 3600_000),
+    'hetune.cookies': { sid: 's1' },
+  });
+
+  let respondedPayload = null;
+  const htmlRes = await hetuneMain({
+    env: { MODE: 'http-checkin' },
+    storage,
+    request: { url: 'https://hetune.top/__egern/checkin', headers: { Accept: 'text/html' } },
+    notify() {},
+    respond(payload) {
+      respondedPayload = payload;
+      return payload;
+    },
+    http: {
+      async post() {
+        return makeEgernHttpResponse(200, { code: 0, data: { credited: true, amount: 0.3 } });
+      },
+    },
+  });
+  assert.equal(respondedPayload, htmlRes);
+  assert.equal(respondedPayload.status, 200);
+  assert.match(respondedPayload.headers['Content-Type'], /text\/html/);
+  assert.match(respondedPayload.body, /今日签到成功，到账 \$0\.3/);
+  assert.doesNotMatch(respondedPayload.body, new RegExp(secretAccess));
+  assert.doesNotMatch(respondedPayload.body, new RegExp(secretRefresh));
+
+  const jsonStatus = await hetuneMain({
+    env: { MODE: 'http-status' },
+    storage,
+    request: { url: 'https://hetune.top/__egern/status?format=json', headers: {} },
+    respond(payload) {
+      return payload;
+    },
+  });
+  assert.equal(jsonStatus.status, 200);
+  assert.match(jsonStatus.headers['Content-Type'], /application\/json/);
+  const parsed = JSON.parse(jsonStatus.body);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.hasAccessToken, true);
+  assert.equal(parsed.hasRefreshToken, true);
+  assert.doesNotMatch(jsonStatus.body, new RegExp(secretAccess));
+  assert.doesNotMatch(jsonStatus.body, new RegExp(secretRefresh));
 });

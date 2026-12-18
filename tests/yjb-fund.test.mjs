@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import widget from '../modules/yjb-fund/yjb-fund.js';
+import widget, {
+  captureRequest,
+  captureAuthResponse,
+  parseCapturedToken,
+} from '../modules/yjb-fund/yjb-fund.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -40,6 +44,7 @@ function storage(seed, failWrites = false) {
       if (failWrites) throw new Error('storage unavailable');
       values.set(key, value);
     },
+    dump: () => values,
   };
 }
 
@@ -1214,12 +1219,22 @@ async function testManifest() {
   assert.match(yamlText, /homepage:\s*https:\/\/github\.com\/Yaniuan\/egern-modules/m);
   assert.match(yamlText, /manual:\s*https:\/\/github\.com\/Yaniuan\/egern-modules\/blob\/main\/modules\/yjb-fund\/README\.md/m);
   assert.doesNotMatch(yamlText, /egern-yjb-widget/);
-  assert.match(
-    yamlText,
-    /script_url:\s*https:\/\/raw\.githubusercontent\.com\/Yaniuan\/egern-modules\/main\/modules\/yjb-fund\/yjb-fund\.js(\?v=[^\s]+)?/,
-  );
+  assert.match(yamlText, /^mitm:\s*\n\s*hostnames:\s*\n\s*-\s*app-api\.yangjibao\.com/m);
+  for (const key of ['YJB_AUTO_CAPTURE', 'YJB_CAPTURE_NOTIFY']) {
+    assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
+  }
+  const scriptUrls = [...yamlText.matchAll(/script_url:\s*([^\s]+)/g)].map((m) => m[1]);
+  assert.equal(scriptUrls.length, 3);
+  for (const url of scriptUrls) {
+    assert.match(
+      url,
+      /^https:\/\/raw\.githubusercontent\.com\/Yaniuan\/egern-modules\/main\/modules\/yjb-fund\/yjb-fund\.js(\?v=[^\s]+)?$/,
+    );
+  }
+  assert.match(yamlText, /MODE:\s*capture-request/);
+  assert.match(yamlText, /MODE:\s*capture-auth-response/);
 
-  const scriptName = yamlText.match(/scriptings:\s*\n\s*-\s*generic:\s*\n\s*name:\s*([^\n]+)/)?.[1]?.trim();
+  const scriptName = yamlText.match(/-\s+generic:\s*\n\s*name:\s*([^\n]+)/)?.[1]?.trim();
   const widgetScriptName = yamlText.match(/widgets:\s*\n\s*-\s*name:[^\n]+\n\s*script_name:\s*([^\n]+)/)?.[1]?.trim();
   assert.equal(scriptName, 'yjb-fund');
   assert.equal(widgetScriptName, scriptName);
@@ -1227,7 +1242,212 @@ async function testManifest() {
   assert.doesNotMatch(jsText, /require\s*\(/);
 }
 
+async function testMitmAutoCaptureAndWidgetReuse() {
+  const secretToken = 'yjb-secret-jwt-token-9876543210';
+  const rotatedToken = 'yjb-rotated-jwt-token-1122334455';
+  const store = storage();
+  const notices = [];
+
+  // 1) Token parser rejects placeholders/whitespace/too-short strings
+  assert.equal(parseCapturedToken('ios: '), '');
+  assert.equal(parseCapturedToken('<在本机填写养基宝登录令牌>'), '');
+  assert.equal(parseCapturedToken('ios:short'), '');
+  assert.equal(parseCapturedToken(`ios:${secretToken}`), secretToken);
+  assert.equal(parseCapturedToken(`Bearer ${secretToken}`), secretToken);
+
+  // 2) Unauthenticated request without Authorization header does nothing silently
+  await captureRequest({
+    env: { MODE: 'capture-request' },
+    storage: store,
+    request: { url: 'https://app-api.yangjibao.com/market/v1/public', headers: {} },
+    notify: (n) => notices.push(n),
+  });
+  assert.equal(notices.length, 0);
+  assert.equal(await store.getJSON('yjb-fund-auth-v1'), undefined);
+
+  // 3) Malformed Authorization header triggers clear failure notice, stores nothing, never reports success
+  await widget({
+    env: { MODE: 'capture-request' },
+    storage: store,
+    request: {
+      url: 'https://app-api.yangjibao.com/position/v1/static/fund-accounts/886/funds',
+      headers: { Authorization: 'ios: ' },
+    },
+    notify: (n) => notices.push(n),
+  });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /捕获失败/);
+  assert.equal(await store.getJSON('yjb-fund-auth-v1'), undefined);
+
+  // 4) Valid authenticated App request captures token + accountId, dedupes repeat notices, never leaks token
+  await widget({
+    env: { MODE: 'capture-request' },
+    storage: store,
+    request: {
+      url: 'https://app-api.yangjibao.com/position/v1/static/fund-accounts/886/funds',
+      headers: { Authorization: `ios:${secretToken}` },
+    },
+    notify: (n) => notices.push(n),
+  });
+  const savedAuth = await store.getJSON('yjb-fund-auth-v1');
+  assert.equal(savedAuth.token, secretToken);
+  assert.equal(savedAuth.accountId, '886');
+  assert.equal(savedAuth.status, 'valid');
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /自动获取成功/);
+  assert.doesNotMatch(JSON.stringify(notices), new RegExp(secretToken));
+
+  // Repeat request with same token does not re-notify
+  await captureRequest({
+    env: { MODE: 'capture-request' },
+    storage: store,
+    request: {
+      url: 'https://app-api.yangjibao.com/position/v1/static/fund-accounts/886/funds',
+      headers: { Authorization: `ios:${secretToken}` },
+    },
+    notify: (n) => notices.push(n),
+  });
+  assert.equal(notices.length, 2);
+
+  // 5) Widget executes without manual YJB_TOKEN, reusing captured token and captured accountId directly
+  const seenUrls = [];
+  const seenAuthHeaders = [];
+  const autoTree = await widget({
+    env: {},
+    widgetFamily: 'systemMedium',
+    storage: store,
+    http: {
+      get: async (url, opts) => {
+        seenUrls.push(url);
+        seenAuthHeaders.push(opts.headers.Authorization);
+        if (url.includes('/fund-accounts/886/funds')) {
+          return response({ list: [{ fund_id: 301, money: 5000 }] });
+        }
+        if (url.includes('/increase-rate')) {
+          return response({ weighted_increase_rate: 1.5, increase_amount: 75, market_status: 'open' });
+        }
+        throw new Error(`unexpected GET: ${url}`);
+      },
+      post: async () => response([{ fund_id: 301, short_name: '自动捕获基金' }]),
+    },
+  });
+  assert(seenUrls.some((u) => u.includes('/fund-accounts/886/funds')));
+  assert(!seenUrls.some((u) => u.includes('/users/v1/user-account')), 'should reuse captured accountId directly');
+  assert(seenAuthHeaders.every((h) => h === `ios:${secretToken}`));
+  const autoText = textNodes(autoTree).map((n) => n.text).join(' ');
+  assert.match(autoText, /自动捕获基金/);
+  assert.match(autoText, /Token 验证成功/);
+  assert.doesNotMatch(JSON.stringify(autoTree), new RegExp(secretToken));
+
+  // 6) Manual env.YJB_TOKEN overrides captured token
+  const manualOverrideToken = 'manual-override-token-000111222';
+  const overrideAuthHeaders = [];
+  await widget({
+    env: { YJB_TOKEN: manualOverrideToken },
+    widgetFamily: 'systemMedium',
+    storage: store,
+    http: {
+      get: async (url, opts) => {
+        overrideAuthHeaders.push(opts.headers.Authorization);
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 999 }] });
+        if (url.includes('/fund-accounts/999/funds')) return response({ list: [] });
+        throw new Error(url);
+      },
+      post: async () => response([]),
+    },
+  });
+  assert(overrideAuthHeaders.every((h) => h === `ios:${manualOverrideToken}`));
+
+  // 7) capture-auth-response saves token, preserves raw body string, and rejects non-2xx/error responses
+  const rawLoginSuccess = JSON.stringify({
+    code: 200,
+    data: { token: rotatedToken, account_id: '902' },
+  });
+  const passthroughOk = await widget({
+    env: { MODE: 'capture-auth-response' },
+    storage: store,
+    request: { url: 'https://app-api.yangjibao.com/users/v1/login' },
+    response: {
+      status: 200,
+      text: async () => rawLoginSuccess,
+    },
+    notify: (n) => notices.push(n),
+  });
+  assert.equal(passthroughOk.body, rawLoginSuccess);
+  const rotatedAuth = await store.getJSON('yjb-fund-auth-v1');
+  assert.equal(rotatedAuth.token, rotatedToken);
+  assert.equal(rotatedAuth.accountId, '902');
+  assert.doesNotMatch(JSON.stringify(notices), new RegExp(rotatedToken));
+
+  const rawLoginFail = JSON.stringify({ code: 401, message: 'invalid sms code' });
+  const failNoticesBefore = notices.length;
+  const passthroughFail = await captureAuthResponse({
+    env: { MODE: 'capture-auth-response' },
+    storage: store,
+    request: { url: 'https://app-api.yangjibao.com/users/v1/login' },
+    response: {
+      status: 401,
+      text: async () => rawLoginFail,
+    },
+    notify: (n) => notices.push(n),
+  });
+  assert.equal(passthroughFail.body, rawLoginFail);
+  assert.equal((await store.getJSON('yjb-fund-auth-v1')).token, rotatedToken, 'failed auth response must not overwrite valid token');
+  assert.equal(notices.length, failNoticesBefore + 1);
+  assert.match(notices[notices.length - 1].title, /获取失败/);
+
+  // 8) Storage write failure reports explicit error instead of false success
+  const failWriteStore = storage({}, true);
+  const failWriteNotices = [];
+  await captureRequest({
+    env: { MODE: 'capture-request' },
+    storage: failWriteStore,
+    request: {
+      url: 'https://app-api.yangjibao.com/users/v1/user-account',
+      headers: { Authorization: `ios:${secretToken}` },
+    },
+    notify: (n) => failWriteNotices.push(n),
+  });
+  assert.equal(failWriteNotices.length, 1);
+  assert.match(failWriteNotices[0].title, /保存失败/);
+  assert.doesNotMatch(failWriteNotices[0].title, /成功/);
+
+  // 9) YJB_AUTO_CAPTURE=false disables capture
+  const disabledStore = storage();
+  const disabledNotices = [];
+  await captureRequest({
+    env: { MODE: 'capture-request', YJB_AUTO_CAPTURE: 'false' },
+    storage: disabledStore,
+    request: {
+      url: 'https://app-api.yangjibao.com/users/v1/user-account',
+      headers: { Authorization: `ios:${secretToken}` },
+    },
+    notify: (n) => disabledNotices.push(n),
+  });
+  assert.equal(await disabledStore.getJSON('yjb-fund-auth-v1'), undefined);
+  assert.equal(disabledNotices.length, 0);
+
+  // 10) When auto-captured token returns 401, widget marks auth record invalid and surfaces clear error state
+  const invalidationStore = storage({
+    'yjb-fund-auth-v1': { token: rotatedToken, tokenHash: 'h', accountId: '902', status: 'valid' },
+  });
+  const expiredTree = await widget({
+    env: {},
+    widgetFamily: 'systemMedium',
+    storage: invalidationStore,
+    http: {
+      get: async () => response({ message: 'unauthorized' }, 401),
+      post: async () => response([]),
+    },
+  });
+  assert.equal((await invalidationStore.getJSON('yjb-fund-auth-v1')).status, 'invalid');
+  const expiredText = textNodes(expiredTree).map((n) => n.text).join(' ');
+  assert.match(expiredText, /登录令牌已失效/);
+  assert.doesNotMatch(JSON.stringify(expiredTree), new RegExp(rotatedToken));
+}
+
 await testManifest();
+await testMitmAutoCaptureAndWidgetReuse();
 await testFamilies();
 await testClosedStateAndFallbackParsing();
 await testOpenMarketGroupsRowsByDotColor();

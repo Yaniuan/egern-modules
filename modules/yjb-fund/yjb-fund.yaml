@@ -7,8 +7,22 @@ icon: chart.line.uptrend.xyaxis
 
 env_schema:
   YJB_TOKEN:
-    name: 养基宝登录令牌
-    description: 只在 Egern 的本机模块 Env 中填写，不要提交到 GitHub 或发送到聊天。
+    name: 养基宝登录令牌（可选，优先于自动捕获）
+    description: 开启 Egern MITM 后登录或打开养基宝 App 会自动捕获并保存令牌；也可在此手动填写覆盖。仅保存本机，勿提交到 GitHub。
+  YJB_AUTO_CAPTURE:
+    name: 自动捕获登录令牌
+    description: 开启 Egern MITM 时自动从养基宝 App 请求/登录响应捕获 YJB_TOKEN 与账户 ID；若 App 启用证书固定导致无法 MITM，可关闭后手动填写。
+    default_value: "true"
+    options:
+      - "true"
+      - "false"
+  YJB_CAPTURE_NOTIFY:
+    name: 捕获状态通知
+    description: 自动捕获成功或失败时发送系统通知；关闭后静默捕获，不弹出提示。
+    default_value: "true"
+    options:
+      - "true"
+      - "false"
   YJB_ACCOUNT_ID:
     name: 基金账户 ID（可选）
     description: 留空时读取账号返回的第一个基金账户。
@@ -55,10 +69,32 @@ env_schema:
     name: 点击跳转链接（可选）
     description: 点击小组件时打开的 URL 或应用 Scheme，留空则不跳转。
 
+mitm:
+  hostnames:
+    - app-api.yangjibao.com
+
 scriptings:
+  - http_request:
+      name: yjb-fund-capture-request
+      match: ^https://app-api\.yangjibao\.com/
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261218-1
+      update_interval: 86400
+      env:
+        MODE: capture-request
+      timeout: 10
+  - http_response:
+      name: yjb-fund-capture-auth
+      match: ^https://app-api\.yangjibao\.com/.*(?:login|auth)
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261218-1
+      update_interval: 86400
+      body_required: true
+      max_size: 65536
+      env:
+        MODE: capture-auth-response
+      timeout: 10
   - generic:
       name: yjb-fund
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261214-2
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261218-1
       update_interval: 86400
       timeout: 60
 

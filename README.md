@@ -78,8 +78,8 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yj
 ```
 
 - 适用场景：iOS 桌面 / 锁屏查看养基宝基金持仓当日涨跌金额、涨跌幅、开/休市状态及 Token 验证状态。
-- 主要功能：支持 `increase-rate` / 估值 / 净值多行情源回退、A 股节假日休市日历、自适应 `refreshAfter` 刷新调度，以及全尺寸（Small / Medium / Large / XL / 锁屏）适配；个人 `YJB_TOKEN` 仅保存在 Egern 本机模块 Env。
-- `YJB_TOKEN` 获取方式、全部参数与本地预览见：[modules/yjb-fund/README.md](./modules/yjb-fund/README.md)
+- 主要功能：支持 `increase-rate` / 估值 / 净值多行情源回退、A 股节假日休市日历、自适应 `refreshAfter` 刷新调度、全尺寸（Small / Medium / Large / XL / 锁屏）适配，并支持开启 Egern MITM 后登录养基宝 App **自动捕获** `YJB_TOKEN`（也可在模块 Env 手动填写覆盖）。
+- 自动捕获说明、全部参数与本地预览见：[modules/yjb-fund/README.md](./modules/yjb-fund/README.md)
 
 ---
 

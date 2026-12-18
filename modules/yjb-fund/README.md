@@ -10,11 +10,16 @@
 
 - 名称：`养基宝持仓`（可选）
 - 文件位置：远程
-- URL：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.yaml?v=20261214-2`
+- URL：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.yaml?v=20261218-1`
 - 更新间隔：留空使用 Egern 默认的 86400 秒，或自行设置
 - 启用：打开
 
-保存后编辑该模块，在“环境变量”中填写 `YJB_TOKEN`。新接口所需的固定 `YJB_SIGNING_SECRET` 已放在模块和脚本内，不需要手动填写；`YJB_ACCOUNT_ID`、`YJB_POLICY`、`YJB_REFRESH_SECONDS`、`YJB_CLOSED_DATES`、`YJB_FORCE_CLOSED` 和 `YJB_WIDGET_URL` 为可选项。账户 ID 留空时使用第一个基金账户（成功读取后缓存账户 ID 以减少重复探测请求），策略组留空时走 Egern 默认策略，`YJB_REFRESH_SECONDS` 可设置开市建议刷新间隔（15–3600 秒，默认 60 秒），`YJB_CLOSED_DATES` / `YJB_FORCE_CLOSED` 可在接口缺少市场状态字段时补充临时休市日期或强制休市回退，`YJB_WIDGET_URL` 可填写点击小组件时打开的 URL 或应用 Scheme（留空则不跳转）。模块文件声明的环境变量会由 Egern 自动生成输入项和下拉选择器。
+保存并启用模块后，有两种方式提供登录凭证：
+
+1. **自动捕获（免手动填写，推荐）**：确认已在 iOS 系统和 Egern 中开启 MITM 并信任 CA 证书（模块会自动声明 `app-api.yangjibao.com`）。保持 Egern VPN 与 MITM 运行，打开并登录养基宝 iOS App（或切换到持仓页触发一次接口请求），脚本会自动捕获 `YJB_TOKEN` 与账户 ID 到 Egern 本机持久化存储，并弹出「养基宝登录态自动获取成功」提示；随后桌面小组件即可自动展示持仓数据。
+2. **手动填写（兜底）**：如不方便开启 MITM，或未来养基宝 App 客户端开启了 HTTPS 证书固定（SSL Pinning）导致无法解密请求，可在模块环境变量中手动填写 `YJB_TOKEN`（手填值优先级高于自动捕获）。
+
+新接口所需的固定 `YJB_SIGNING_SECRET` 已放在模块和脚本内，不需要手动填写；`YJB_AUTO_CAPTURE`（默认 `true`）、`YJB_CAPTURE_NOTIFY`（默认 `true`）、`YJB_ACCOUNT_ID`、`YJB_POLICY`、`YJB_REFRESH_SECONDS`、`YJB_CLOSED_DATES`、`YJB_FORCE_CLOSED` 和 `YJB_WIDGET_URL` 为可选项。账户 ID 留空时优先复用自动捕获的账户 ID 或读取账号返回的第一个基金账户（成功读取后缓存账户 ID 以减少重复探测请求），策略组留空时走 Egern 默认策略，`YJB_REFRESH_SECONDS` 可设置开市建议刷新间隔（15–3600 秒，默认 60 秒），`YJB_CLOSED_DATES` / `YJB_FORCE_CLOSED` 可在接口缺少市场状态字段时补充临时休市日期或强制休市回退，`YJB_WIDGET_URL` 可填写点击小组件时打开的 URL 或应用 Scheme（留空则不跳转）。模块文件声明的环境变量会由 Egern 自动生成输入项和下拉选择器。
 
 显示字段可通过模块环境变量控制：`YJB_SHOW_DAILY_CHANGE_AMOUNT` 和 `YJB_SHOW_DAILY_CHANGE_PCT` 使用 `0`/`1`（或 `false`/`true`）分别关闭或开启当日涨幅金额、当日涨幅百分比；`YJB_MAX_FIELDS` 设置每只基金最多显示的涨幅字段数，范围为 `0`–`2`，不含基金名称，默认 `2`。桌面组件页脚只显示 Token 鉴权结果和时间，不再显示字段上限或市场更新时间；市场状态徽章保留在右上角。桌面中号、大号和超大号组件在有可用金额时会在标题下方展示汇总卡片：全量实时时显示“当日涨幅金额”，部分实时只汇总实时行并显示“实时涨幅金额”，休市或数据延迟时显示“最后有效涨幅金额”。小号和锁屏组件会隐藏汇总金额卡片，避免窄空间中的标题、状态和金额互相挤压。例如只显示涨幅百分比可设置金额为 `0`、百分比为 `1`、字段上限为 `1`。
 
@@ -27,13 +32,17 @@
 
 ## 凭据与认证
 
-默认使用 HTTPS App API `https://app-api.yangjibao.com`。脚本从 Egern 模块环境读取 Token 和签名密钥，按接口要求生成请求签名；仓库文件不包含账户凭据。脚本不会执行登录，也不会收集手机号或验证码。令牌失效后，在本机更新 Egern 模块 Env 中的 Token。
+默认使用 HTTPS App API `https://app-api.yangjibao.com`。凭证读取优先级为：**本机模块 Env 中的 `YJB_TOKEN` > MITM 自动捕获并保存在 Egern `ctx.storage` 的本地令牌**。仓库文件不包含账户凭据；捕获与渲染日志及通知中均不会输出真实 Token 原文。脚本不会替你登录或绕过短信验证，只复用你在养基宝 App 登录后的既有凭证。
 
-组件中的“Token 验证成功”表示本次带 Token 的养基宝 API 请求已经返回可解析的成功响应，并不表示组件会自动获取短信登录 Token。缺少 Token 时显示“Token 验证失败 · 未配置”；网络错误、响应解析失败或其他请求错误会显示失败原因和尝试时间；HTTP 401/403 或接口返回对应鉴权错误时显示“Token 验证失败 · 令牌无效 · 时间”。
+- **捕获校验与防误报**：仅当 HTTP 响应状态 `2xx` 且业务返回合法或请求头包含有效格式令牌，并且 `ctx.storage` 写入成功后，才通知「自动获取成功」；若遇到无效请求头、登录接口返回非 `2xx` / 业务错误、或本地存储写入异常，明确弹出失败提示且不保存无效凭证、不误报成功。
+- **令牌失效自动标记**：使用自动捕获令牌请求持仓遇到 `401`/`403` 时，脚本会立即将本地捕获状态标记为失效并展示「登录令牌已失效」，提示重新打开/登录养基宝 App 自动刷新或手动更新 `YJB_TOKEN`。
+- **平台限制说明**：自动捕获依赖 Egern MITM 能正常解密 `app-api.yangjibao.com` 的 HTTPS 流量。如果当前系统未安装/未信任 Egern CA 证书，或者养基宝 iOS App 后续版本启用了强 SSL Pinning（证书绑定）导致 App 内请求被拒，请关闭 `YJB_AUTO_CAPTURE` 并改用下方 `yjb_tool.py --sms-login` 方案手动获取 `YJB_TOKEN`。
 
-模块内置的是新 App API 使用的固定签名常量；你的个人 `YJB_TOKEN` 仍只保存在 Egern 本机模块 Env。若接口未来更换签名常量，只需更新模块版本。若要让数据请求经指定策略组发出，可设置 `YJB_POLICY` 为现有策略组名称。
+组件中的“Token 验证成功”表示本次带 Token 的养基宝 API 请求已经返回可解析的成功响应，并不表示组件会自动替你完成短信登录。缺少 Token 时显示“Token 验证失败 · 未配置”；网络错误、响应解析失败或其他请求错误会显示失败原因和尝试时间；HTTP 401/403 或接口返回对应鉴权错误时显示“Token 验证失败 · 令牌无效 · 时间”。
 
-## 获取 YJB_TOKEN
+模块内置的是新 App API 使用的固定签名常量；你的个人 `YJB_TOKEN` 只保存在 Egern 本机。若接口未来更换签名常量，只需更新模块版本。若要让数据请求经指定策略组发出，可设置 `YJB_POLICY` 为现有策略组名称。
+
+## 手动获取 YJB_TOKEN（无法使用 MITM 时的备用方案）
 
 Token 需要通过养基宝 API 工具使用手机号验证码登录获取。请在本机执行：
 

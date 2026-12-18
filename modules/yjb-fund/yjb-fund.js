@@ -1,6 +1,8 @@
 const DEFAULT_BASE = 'https://app-api.yangjibao.com';
 const DEFAULT_SIGNING_SECRET = 'Zk0w9mX7IKFGo5qp5jyDwJKnU7ZJZZJwGhs5myg4vlv4lKEHFKxGe6jlb84KOLkx';
 const CACHE_KEY = 'yjb-fund-widget-cache-v2';
+const AUTH_STORAGE_KEY = 'yjb-fund-auth-v1';
+const CAPTURE_NOTICE_KEY = 'yjb-fund-capture-notice-v1';
 const CACHE_TTL_SECONDS = 60 * 60 * 24;
 const OPEN_REFRESH_SECONDS = 60;
 const FAST_RECOVERY_REFRESH_SECONDS = 30;
@@ -1280,7 +1282,7 @@ function stateVariantFor(state, resolvedDataStatus, tokenState) {
       bg: '#FBBF241E',
       border: '#FBBF2440',
       title: '未配置登录令牌',
-      subtitle: '请在模块 Env 中填写 YJB_TOKEN',
+      subtitle: '打开养基宝 App 自动获取，或在 Env 填写 YJB_TOKEN',
     };
   }
   if (tokenState && tokenState.status === 'invalid') {
@@ -1290,7 +1292,7 @@ function stateVariantFor(state, resolvedDataStatus, tokenState) {
       bg: '#FF6B6B1E',
       border: '#FF6B6B40',
       title: '登录令牌已失效',
-      subtitle: '请重新登录养基宝并更新 YJB_TOKEN',
+      subtitle: '请重新登录养基宝 App 自动更新，或修改 YJB_TOKEN',
     };
   }
   return {
@@ -2263,6 +2265,295 @@ async function fetchOld(ctx, env, tokenState, scope = null, now = new Date()) {
   return { rows, marketStatus: resolveMarketStatus(rows, env, now) };
 }
 
+function settingEnabled(env, name, fallback = true) {
+  const value = env && env[name];
+  if (value == null || String(value).trim() === '') return fallback;
+  return !['false', '0', 'no', 'off'].includes(String(value).trim().toLowerCase());
+}
+
+function getHeader(headers, name) {
+  if (!headers) return null;
+  try {
+    if (typeof headers.get === 'function') {
+      const value = headers.get(name);
+      if (value != null && value !== '') return String(value);
+    }
+    const lower = name.toLowerCase();
+    const matchedKey = Object.keys(headers).find((key) => key.toLowerCase() === lower);
+    const value = matchedKey ? headers[matchedKey] : undefined;
+    if (value == null) return null;
+    return Array.isArray(value) ? String(value[0] ?? '') : String(value);
+  } catch (_) {
+    return null;
+  }
+}
+
+export function parseCapturedToken(raw) {
+  if (typeof raw !== 'string') return '';
+  const stripped = raw.trim().replace(/^(?:ios:|bearer\s+)/i, '').trim();
+  if (!stripped || stripped.length < 16) return '';
+  if (/\s/.test(stripped) || /^<.*>$/.test(stripped)) return '';
+  return stripped;
+}
+
+function extractAccountIdFromUrl(url) {
+  const match = String(url || '').match(/\/fund-accounts\/([A-Za-z0-9_-]+)\/funds(?:[/?#]|$)/);
+  return match ? match[1] : '';
+}
+
+function isTargetApiUrl(url, env = {}) {
+  const configured = pickText(env.YJB_API_BASE).trim().replace(/\/+$/, '');
+  const expectedBase = configured || DEFAULT_BASE;
+  const normalizedUrl = String(url || '');
+  return normalizedUrl.startsWith(`${expectedBase}/`) || normalizedUrl === expectedBase;
+}
+
+async function readStorageJson(ctx, key) {
+  if (!ctx || !ctx.storage) return null;
+  try {
+    if (typeof ctx.storage.getJSON === 'function') {
+      const value = await Promise.resolve(ctx.storage.getJSON(key));
+      return value && typeof value === 'object' ? value : null;
+    }
+    if (typeof ctx.storage.get === 'function') {
+      const raw = await Promise.resolve(ctx.storage.get(key));
+      return raw ? JSON.parse(raw) : null;
+    }
+    return null;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function writeStorageJsonStrict(ctx, key, value) {
+  if (!ctx || !ctx.storage) {
+    throw new Error('storage unavailable');
+  }
+  if (typeof ctx.storage.setJSON === 'function') {
+    await Promise.resolve(ctx.storage.setJSON(key, value));
+    return;
+  }
+  if (typeof ctx.storage.set === 'function') {
+    await Promise.resolve(ctx.storage.set(key, JSON.stringify(value)));
+    return;
+  }
+  throw new Error('storage unavailable');
+}
+
+function safeNotify(ctx, options) {
+  if (!ctx || typeof ctx.notify !== 'function') return;
+  try {
+    ctx.notify(options);
+  } catch (_) {
+    // Notification failure must not break capture or widget execution.
+  }
+}
+
+async function emitCaptureNotice(ctx, env, dedupeKey, title, body, sound = false) {
+  if (!settingEnabled(env, 'YJB_CAPTURE_NOTIFY', true)) return;
+  const prev = await readStorageJson(ctx, CAPTURE_NOTICE_KEY);
+  if (prev && prev.key === dedupeKey) return;
+  try {
+    await writeStorageJsonStrict(ctx, CAPTURE_NOTICE_KEY, { key: dedupeKey, at: Date.now() });
+  } catch (_) {
+    // Even if dedupe persistence fails, avoid blocking notification.
+  }
+  safeNotify(ctx, {
+    title,
+    body,
+    sound,
+    duration: sound ? 8 : 6,
+  });
+}
+
+async function readBodyTextSafe(msg) {
+  if (!msg) return '';
+  if (typeof msg.text === 'function') {
+    try {
+      return await msg.text();
+    } catch (_) {
+      // fall through
+    }
+  }
+  if (typeof msg.json === 'function') {
+    try {
+      const parsed = await msg.json();
+      return parsed == null ? '' : JSON.stringify(parsed);
+    } catch (_) {
+      return '';
+    }
+  }
+  if (typeof msg.body === 'string') return msg.body;
+  return '';
+}
+
+function extractTokenFromAuthPayload(payload) {
+  if (!payload || typeof payload !== 'object') return '';
+  const inner = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+  const candidates = [
+    inner && inner.token,
+    inner && inner.access_token,
+    inner && inner.auth_token,
+    payload.token,
+    payload.access_token,
+  ];
+  for (const candidate of candidates) {
+    const token = parseCapturedToken(typeof candidate === 'string' ? candidate : '');
+    if (token) return token;
+  }
+  return '';
+}
+
+function extractAccountIdFromAuthPayload(payload) {
+  if (!payload || typeof payload !== 'object') return '';
+  const inner = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+  const raw = (inner && (inner.account_id || inner.fund_account_id)) || '';
+  return raw ? String(raw).trim() : '';
+}
+
+export async function captureRequest(ctx = {}) {
+  const env = ctx.env || {};
+  if (!settingEnabled(env, 'YJB_AUTO_CAPTURE', true)) return;
+  const request = ctx.request;
+  if (!request || !isTargetApiUrl(request.url, env)) return;
+
+  const authHeader = getHeader(request.headers, 'authorization');
+  const capturedAccountId = extractAccountIdFromUrl(request.url);
+
+  if (authHeader == null) {
+    return;
+  }
+
+  const token = parseCapturedToken(authHeader);
+  if (!token) {
+    await emitCaptureNotice(
+      ctx,
+      env,
+      'fail:invalid-auth-header',
+      '养基宝登录态捕获失败',
+      '请求头未包含有效登录令牌，未保存凭证，请确认已登录养基宝 App 后重试。',
+      true,
+    );
+    return;
+  }
+
+  const existing = await readStorageJson(ctx, AUTH_STORAGE_KEY);
+  const tokenHash = md5(token);
+  const nextAccountId = capturedAccountId || (existing && existing.accountId) || '';
+  const isNewOrRecovered = !existing
+    || existing.tokenHash !== tokenHash
+    || existing.status === 'invalid';
+  const accountUpdated = Boolean(capturedAccountId && (!existing || existing.accountId !== capturedAccountId));
+
+  if (!isNewOrRecovered && !accountUpdated) {
+    return;
+  }
+
+  try {
+    await writeStorageJsonStrict(ctx, AUTH_STORAGE_KEY, {
+      token,
+      tokenHash,
+      accountId: nextAccountId,
+      source: 'request',
+      status: 'valid',
+      capturedAt: Date.now(),
+    });
+  } catch (_) {
+    await emitCaptureNotice(
+      ctx,
+      env,
+      `fail:storage-write:${tokenHash}`,
+      '养基宝登录态保存失败',
+      '本地存储写入失败，请检查 Egern 存储状态或在模块 Env 手动填写 YJB_TOKEN。',
+      true,
+    );
+    return;
+  }
+
+  if (isNewOrRecovered) {
+    await emitCaptureNotice(
+      ctx,
+      env,
+      `ok:${tokenHash}`,
+      '养基宝登录态自动获取成功',
+      '已安全保存登录令牌（仅存本机），桌面小组件将自动读取持仓数据。',
+      false,
+    );
+  }
+}
+
+export async function captureAuthResponse(ctx = {}) {
+  const env = ctx.env || {};
+  const response = ctx.response;
+  if (!response) return;
+
+  const rawText = await readBodyTextSafe(response);
+  const passthrough = rawText ? { body: rawText } : undefined;
+  if (!settingEnabled(env, 'YJB_AUTO_CAPTURE', true)) return passthrough;
+  if (ctx.request && !isTargetApiUrl(ctx.request.url, env)) return passthrough;
+
+  const status = Number(response.status);
+  let parsed = null;
+  if (rawText) {
+    try {
+      parsed = JSON.parse(rawText);
+    } catch (_) {
+      parsed = null;
+    }
+  }
+
+  const businessCode = parsed && typeof parsed.code === 'number' ? parsed.code : null;
+  const businessOk = businessCode === null || businessCode === 200 || businessCode === 0;
+  const token = parsed && businessOk ? extractTokenFromAuthPayload(parsed) : '';
+
+  if (!(status >= 200 && status < 300) || !parsed || !businessOk || !token) {
+    await emitCaptureNotice(
+      ctx,
+      env,
+      `fail:auth-response:${status || 'unknown'}:${businessCode ?? 'none'}`,
+      '养基宝登录态自动获取失败',
+      '登录响应未包含有效令牌或接口返回异常，未保存凭证，请确认登录后重试。',
+      true,
+    );
+    return passthrough;
+  }
+
+  const existing = await readStorageJson(ctx, AUTH_STORAGE_KEY);
+  const tokenHash = md5(token);
+  const accountId = extractAccountIdFromAuthPayload(parsed) || (existing && existing.accountId) || '';
+
+  try {
+    await writeStorageJsonStrict(ctx, AUTH_STORAGE_KEY, {
+      token,
+      tokenHash,
+      accountId,
+      source: 'auth-response',
+      status: 'valid',
+      capturedAt: Date.now(),
+    });
+  } catch (_) {
+    await emitCaptureNotice(
+      ctx,
+      env,
+      `fail:storage-write:${tokenHash}`,
+      '养基宝登录态保存失败',
+      '本地存储写入失败，请检查 Egern 存储状态或在模块 Env 手动填写 YJB_TOKEN。',
+      true,
+    );
+    return passthrough;
+  }
+
+  await emitCaptureNotice(
+    ctx,
+    env,
+    `ok:${tokenHash}`,
+    '养基宝登录态自动获取成功',
+    '已从登录响应安全保存令牌（仅存本机），桌面小组件将自动读取持仓数据。',
+    false,
+  );
+  return passthrough;
+}
+
 async function readCache(ctx) {
   try {
     const value = await ctx.storage.getJSON(CACHE_KEY);
@@ -2293,13 +2584,29 @@ function isCacheCompatible(cache, { token, base, configuredAccountId }) {
 
 export default async function (ctx) {
   const env = ctx.env || {};
+  if (env.MODE === 'capture-request') {
+    return captureRequest(ctx);
+  }
+  if (env.MODE === 'capture-auth-response') {
+    return captureAuthResponse(ctx);
+  }
+
   const api = env.YJB_API === 'old' ? 'old' : 'new';
   const family = ctx.widgetFamily || 'systemMedium';
   const options = displayOptions(env);
   const widgetUrl = pickText(env.YJB_WIDGET_URL).trim();
-  const token = pickText(env.YJB_TOKEN).trim();
+  const manualToken = pickText(env.YJB_TOKEN).trim();
+  const authRecord = manualToken ? null : await readStorageJson(ctx, AUTH_STORAGE_KEY);
+  const capturedToken = authRecord && authRecord.status !== 'invalid' ? pickText(authRecord.token).trim() : '';
+  const token = manualToken || capturedToken;
+  const usedCapturedToken = !manualToken && Boolean(capturedToken);
   const base = (pickText(env.YJB_API_BASE).trim() || (api === 'old' ? 'http://browser-plug-api.yangjibao.com' : DEFAULT_BASE)).replace(/\/+$/, '');
-  const configuredAccountId = pickText(env.YJB_ACCOUNT_ID).trim();
+  const configuredAccountId = pickText(env.YJB_ACCOUNT_ID).trim() || (usedCapturedToken ? pickText(authRecord && authRecord.accountId).trim() : '');
+  const effectiveEnv = {
+    ...env,
+    YJB_TOKEN: token,
+    YJB_ACCOUNT_ID: configuredAccountId,
+  };
   const parsedNow = ctx && ctx.now ? new Date(ctx.now) : new Date();
   const now = !Number.isNaN(parsedNow.getTime()) ? parsedNow : new Date();
   const tokenState = createTokenState(token);
@@ -2307,17 +2614,17 @@ export default async function (ctx) {
   let rows = [];
   let state = '加载中';
   let updatedAt = '--';
-  let marketStatus = fallbackMarketStatus(env, now);
+  let marketStatus = fallbackMarketStatus(effectiveEnv, now);
   let dataStatus = 'loading';
-  let refreshSeconds = computeRefreshSeconds({ marketStatus, dataStatus, rows, env, tokenState, now });
+  let refreshSeconds = computeRefreshSeconds({ marketStatus, dataStatus, rows, env: effectiveEnv, tokenState, now });
   let usableCache = null;
 
   try {
     const rawCache = await readCache(ctx);
     usableCache = isCacheCompatible(rawCache, { token, base, configuredAccountId }) ? rawCache : null;
     const fetchPromise = (api === 'old'
-      ? fetchOld(ctx, env, tokenState, scope, now)
-      : fetchNew(ctx, env, tokenState, usableCache, scope, now))
+      ? fetchOld(ctx, effectiveEnv, tokenState, scope, now)
+      : fetchNew(ctx, effectiveEnv, tokenState, usableCache, scope, now))
       .then((value) => ({ ok: true, value }))
       .catch((error) => ({ ok: false, error }));
     let timeoutId;
@@ -2330,27 +2637,27 @@ export default async function (ctx) {
       scope.dispose();
       if (usableCache) {
         const cachedRows = normalizeCachedRows(usableCache.rows);
-        const cachedStatus = usableCache.marketStatus || resolveMarketStatus(cachedRows, env, now);
+        const cachedStatus = usableCache.marketStatus || resolveMarketStatus(cachedRows, effectiveEnv, now);
         const cachedUpdatedAt = usableCache.updatedAt || (usableCache.lastSuccessAt ? localTime(new Date(usableCache.lastSuccessAt)) : '--');
         const cachedDataStatus = resolveDataStatus(cachedRows, cachedStatus, 'error');
         const cachedRefresh = computeRefreshSeconds({
           marketStatus: cachedStatus,
           dataStatus: cachedDataStatus,
           rows: cachedRows,
-          env,
+          env: effectiveEnv,
           tokenState,
           now,
         });
         return makeWidget(cachedRows, cachedUpdatedAt, '缓存', cachedStatus, cachedRefresh, family, options, cachedDataStatus, tokenState, widgetUrl, now);
       }
-      const loadingRefresh = computeRefreshSeconds({ marketStatus, dataStatus: 'loading', rows: [], env, tokenState, now });
+      const loadingRefresh = computeRefreshSeconds({ marketStatus, dataStatus: 'loading', rows: [], env: effectiveEnv, tokenState, now });
       return makeWidget([], '--', '加载中', marketStatus, loadingRefresh, family, options, 'loading', tokenState, widgetUrl, now);
     }
     if (!outcome.ok) throw outcome.error;
     const fetched = outcome.value;
     const fetchedRows = Array.isArray(fetched) ? fetched : fetched.rows || [];
     rows = mergeCachedRows(fetchedRows, usableCache && usableCache.rows);
-    marketStatus = Array.isArray(fetched) ? resolveMarketStatus(rows, env, now) : fetched.marketStatus || resolveMarketStatus(rows, env, now);
+    marketStatus = Array.isArray(fetched) ? resolveMarketStatus(rows, effectiveEnv, now) : fetched.marketStatus || resolveMarketStatus(rows, effectiveEnv, now);
     const lastSuccessAt = Date.now();
     updatedAt = localTime(new Date(lastSuccessAt));
     state = '实时';
@@ -2362,7 +2669,7 @@ export default async function (ctx) {
       ? 'quote-error'
       : 'success';
     dataStatus = resolveDataStatus(rows, marketStatus, quoteRequestState);
-    refreshSeconds = computeRefreshSeconds({ marketStatus, dataStatus, rows, env, tokenState, now });
+    refreshSeconds = computeRefreshSeconds({ marketStatus, dataStatus, rows, env: effectiveEnv, tokenState, now });
     await writeCache(ctx, {
       rows,
       marketStatus,
@@ -2373,17 +2680,28 @@ export default async function (ctx) {
       tokenKey: fetched.tokenKey || (usableCache && usableCache.tokenKey) || '',
     });
   } catch (error) {
+    if (usedCapturedToken && tokenState.status === 'invalid' && authRecord) {
+      try {
+        await writeStorageJsonStrict(ctx, AUTH_STORAGE_KEY, {
+          ...authRecord,
+          status: 'invalid',
+          invalidatedAt: Date.now(),
+        });
+      } catch (_) {
+        // Ignore storage write errors while surfacing the invalid token state.
+      }
+    }
     if (usableCache) {
       rows = normalizeCachedRows(usableCache.rows);
       updatedAt = usableCache.updatedAt || (usableCache.lastSuccessAt ? localTime(new Date(usableCache.lastSuccessAt)) : '--');
-      marketStatus = usableCache.marketStatus || resolveMarketStatus(rows, env, now);
+      marketStatus = usableCache.marketStatus || resolveMarketStatus(rows, effectiveEnv, now);
       state = `缓存 · ${String(error.message || '请求失败').slice(0, 22)}`;
       dataStatus = resolveDataStatus(rows, marketStatus, 'error');
     } else {
       state = String(error.message || '请求失败').slice(0, 28);
       dataStatus = resolveDataStatus(rows, marketStatus, 'error');
     }
-    refreshSeconds = computeRefreshSeconds({ marketStatus, dataStatus, rows, env, tokenState, now });
+    refreshSeconds = computeRefreshSeconds({ marketStatus, dataStatus, rows, env: effectiveEnv, tokenState, now });
   } finally {
     scope.dispose();
   }

@@ -1,0 +1,522 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import huazhuMain, {
+  captureRequest,
+  captureResponseCookie,
+  checkin,
+  buildStatusWidget,
+} from '../modules/huazhu-checkin/huazhu-checkin.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+function createStorage(initial = {}) {
+  const kv = new Map(Object.entries(initial));
+  return {
+    get(key) {
+      return kv.has(key) ? kv.get(key) : null;
+    },
+    set(key, value) {
+      kv.set(key, value);
+    },
+    getJSON(key) {
+      if (!kv.has(key)) return null;
+      const v = kv.get(key);
+      return typeof v === 'string' ? JSON.parse(v) : structuredClone(v);
+    },
+    setJSON(key, value) {
+      kv.set(key, structuredClone(value));
+    },
+  };
+}
+
+function makeEgernHttpResponse(status, bodyObj, headers = {}) {
+  const raw = typeof bodyObj === 'string' ? bodyObj : JSON.stringify(bodyObj);
+  // 故意不提供 response.ok，模拟 Egern ctx.http 真实返回对象
+  return {
+    status,
+    headers,
+    async text() {
+      return raw;
+    },
+    async json() {
+      return JSON.parse(raw);
+    },
+  };
+}
+
+test('huazhu-checkin manifest follows repo naming, MITM, scripting, and widget conventions', () => {
+  const yamlPath = path.join(REPO_ROOT, 'modules/huazhu-checkin/huazhu-checkin.yaml');
+  const jsPath = path.join(REPO_ROOT, 'modules/huazhu-checkin/huazhu-checkin.js');
+  const yamlText = fs.readFileSync(yamlPath, 'utf8');
+  const jsText = fs.readFileSync(jsPath, 'utf8');
+
+  assert.match(yamlText, /^name:\s*"?华住会每日签到"?$/m);
+  assert.match(yamlText, /^author:\s*"?Yaniuan"?$/m);
+  assert.match(yamlText, /homepage:\s*"?https:\/\/github\.com\/Yaniuan\/egern-modules"?/m);
+  assert.match(
+    yamlText,
+    /manual:\s*"?https:\/\/github\.com\/Yaniuan\/egern-modules\/blob\/main\/modules\/huazhu-checkin\/README\.md"?/m,
+  );
+  assert.match(yamlText, /appgw\.huazhu\.com/);
+
+  const scriptUrls = [...yamlText.matchAll(/script_url:\s*"?([^"\s]+)"?/g)].map((m) => m[1]);
+  assert.equal(scriptUrls.length, 8);
+  for (const url of scriptUrls) {
+    assert.match(
+      url,
+      /^https:\/\/raw\.githubusercontent\.com\/Yaniuan\/egern-modules\/main\/modules\/huazhu-checkin\/huazhu-checkin\.js(\?v=[^\s]+)?$/,
+    );
+  }
+
+  for (const key of [
+    'HUAZHU_CAPTURE',
+    'HUAZHU_CAPTURE_NOTIFY',
+    'HUAZHU_CHECKIN_ENABLED',
+    'HUAZHU_CHECKIN_NOTIFY',
+    'HUAZHU_USER_TOKEN',
+    'HUAZHU_DEVICE_TOKEN',
+    'HUAZHU_POLICY',
+  ]) {
+    assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
+  }
+
+  assert.match(yamlText, /MODE:\s*"http-checkin"/);
+  assert.match(yamlText, /MODE:\s*"http-status"/);
+  assert.match(yamlText, /MODE:\s*"capture-request"/);
+  assert.match(yamlText, /MODE:\s*"capture-response-cookie"/);
+  assert.match(yamlText, /MODE:\s*"checkin"/);
+  assert.match(yamlText, /MODE:\s*"status"/);
+  assert.match(yamlText, /MODE:\s*"checkin-manual"/);
+  assert.match(yamlText, /MODE:\s*"notification-test"/);
+  assert.match(yamlText, /^widgets:/m);
+  assert.match(yamlText, /-\s+name:\s*"华住会签到状态"\s*\n\s+script_name:\s*"华住会 · 登录态与签到状态"/);
+  assert.doesNotMatch(yamlText, /点击.*立即签到/);
+  assert.doesNotMatch(jsText, /from\s+['"]node:/);
+  assert.doesNotMatch(jsText, /require\s*\(/);
+});
+
+test('MITM capture handles multi-header HTTP/2 Cookie, deviceToken, Set-Cookie expiry, dedup notifications, and HUAZHU_CAPTURE=false', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const fakeUserToken = 'fake-user-token-001';
+  const fakeDeviceToken = 'v2:fake/device+token==';
+
+  // 1) HTTP/2 多条 cookie 头（使用 getAll 模拟）访问 sign_header
+  await captureRequest({
+    env: {},
+    storage,
+    notify(n) {
+      notices.push(n);
+    },
+    request: {
+      url: 'https://appgw.huazhu.com/game/sign_header',
+      headers: {
+        getAll(name) {
+          if (name.toLowerCase() === 'cookie') {
+            return [`_hudVID=vid-123`, `userToken=${fakeUserToken}`];
+          }
+          return [];
+        },
+        get(name) {
+          const map = {
+            'user-agent': 'MiniProgram-UA/1.0',
+            'client-platform': 'WX-MP',
+          };
+          return map[name.toLowerCase()] || null;
+        },
+      },
+    },
+  });
+
+  assert.deepEqual(storage.getJSON('huazhu.cookies'), {
+    _hudVID: 'vid-123',
+    userToken: fakeUserToken,
+  });
+  assert.equal(storage.get('huazhu.user_agent'), 'MiniProgram-UA/1.0');
+  assert.equal(storage.get('huazhu.client_platform'), 'WX-MP');
+  assert.equal(storage.get('huazhu.capture_completeness'), 'partial');
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取进行中/);
+  assert.doesNotMatch(notices[0].body, new RegExp(fakeUserToken));
+
+  // 2) 重复仅带 cookie 的请求不重复弹窗
+  await captureRequest({
+    env: {},
+    storage,
+    notify(n) {
+      notices.push(n);
+    },
+    request: {
+      url: 'https://appgw.huazhu.com/game/sign_alert',
+      headers: { Cookie: `_hudVID=vid-123; userToken=${fakeUserToken}` },
+    },
+  });
+  assert.equal(notices.length, 1);
+
+  // 3) 点击签到捕获 /game/sign_in 中的 deviceToken 后升级为 complete
+  await captureRequest({
+    env: {},
+    storage,
+    notify(n) {
+      notices.push(n);
+    },
+    request: {
+      url: `https://appgw.huazhu.com/game/sign_in?date=1797620523&deviceToken=${encodeURIComponent(fakeDeviceToken)}`,
+      headers: { Cookie: `userToken=${fakeUserToken}` },
+    },
+  });
+  assert.equal(storage.get('huazhu.device_token'), fakeDeviceToken);
+  assert.equal(storage.get('huazhu.capture_completeness'), 'complete');
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /抓取完成/);
+  assert.doesNotMatch(notices[1].body, new RegExp(fakeDeviceToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+
+  // 4) Set-Cookie 合并与 Max-Age=0 移除
+  await captureResponseCookie({
+    env: {},
+    storage,
+    notify() {},
+    response: {
+      headers: {
+        'set-cookie': [
+          'acw_tc=new-acw; Path=/',
+          '_hudVID=deleted; Max-Age=0; Path=/',
+        ],
+      },
+    },
+  });
+  const mergedCookies = storage.getJSON('huazhu.cookies');
+  assert.equal(mergedCookies.acw_tc, 'new-acw');
+  assert.equal(mergedCookies._hudVID, undefined);
+
+  // 5) HUAZHU_CAPTURE=false 不更新已保存凭据
+  await captureRequest({
+    env: { HUAZHU_CAPTURE: 'false' },
+    storage,
+    notify() {},
+    request: {
+      url: 'https://appgw.huazhu.com/game/sign_in?date=1797620999&deviceToken=should-not-overwrite',
+      headers: { Cookie: 'userToken=should-not-overwrite' },
+    },
+  });
+  assert.equal(storage.getJSON('huazhu.cookies').userToken, fakeUserToken);
+  assert.equal(storage.get('huazhu.device_token'), fakeDeviceToken);
+});
+
+test('checkin succeeds via sign_header + sign_in and handles already-signed-in idempotency', async () => {
+  const nowMs = Date.parse('2026-12-19T08:00:00+08:00');
+  const fakeUserToken = 'token-checkin-ok';
+  const fakeDeviceToken = 'v2:device-fp-ok';
+  const storage = createStorage({
+    'huazhu.cookies': { _hudVID: 'vid-a', userToken: fakeUserToken },
+    'huazhu.device_token': fakeDeviceToken,
+    'huazhu.user_agent': 'Test-WX-MP-UA',
+    'huazhu.client_platform': 'WX-MP',
+  });
+
+  const calls = [];
+  const notices = [];
+  let already = false;
+
+  const ctx = {
+    env: { HUAZHU_POLICY: 'Direct' },
+    storage,
+    notify(n) {
+      notices.push(n);
+    },
+    http: {
+      async get(url, options) {
+        calls.push({ url, options });
+        if (url.endsWith('/game/sign_header')) {
+          return makeEgernHttpResponse(200, {
+            code: 200,
+            businessCode: '1000',
+            message: '',
+            content: {
+              point: 3,
+              activityPoints: 1,
+              againSignInDays: already ? 1 : 2,
+              signToday: already,
+              memberPoint: already ? 7 : 4,
+              yearSignInCount: already ? 4 : 3,
+            },
+          });
+        }
+        return makeEgernHttpResponse(200, {
+          code: 200,
+          businessCode: '1000',
+          message: '',
+          content: {
+            signResult: true,
+            point: 3,
+            activityPoints: 1,
+            yearSignInCount: 4,
+            riskResult: null,
+          },
+        });
+      },
+    },
+  };
+
+  const res1 = await checkin(ctx, { nowMs });
+  assert.equal(res1.ok, true);
+  assert.equal(res1.status, 'success');
+  assert.equal(res1.point, 3);
+  assert.equal(res1.yearSignInCount, 4);
+  assert.equal(res1.memberPoint, 7);
+  assert.match(res1.message, /今日签到成功，获得 3 积分（年度累计 4 次，当前积分 7）/);
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].url, 'https://appgw.huazhu.com/game/sign_header');
+  assert.equal(calls[0].options.policy, 'Direct');
+  assert.equal(calls[0].options.headers.Origin, 'https://cdn.huazhu.com');
+  assert.equal(calls[0].options.headers.Referer, 'https://cdn.huazhu.com/');
+  assert.equal(calls[0].options.headers['client-platform'], 'WX-MP');
+  assert.equal(calls[0].options.headers['User-Agent'], 'Test-WX-MP-UA');
+  assert.match(calls[0].options.headers.Cookie, new RegExp(`userToken=${fakeUserToken}`));
+
+  const parsedSignIn = new URL(calls[1].url);
+  assert.equal(parsedSignIn.pathname, '/game/sign_in');
+  assert.equal(parsedSignIn.searchParams.get('date'), String(Math.floor(nowMs / 1000)));
+  assert.equal(parsedSignIn.searchParams.get('deviceToken'), fakeDeviceToken);
+  assert.equal(notices.length, 1);
+
+  // 第二次今日已签到：只调 sign_header，跳过 sign_in
+  already = true;
+  const res2 = await checkin(ctx, { nowMs: nowMs + 60_000 });
+  assert.equal(res2.ok, true);
+  assert.equal(res2.status, 'already');
+  assert.equal(calls.length, 3);
+  assert.match(res2.message, /今日已签到，无需重复领取/);
+});
+
+test('checkin handles missing credentials, env fallback, expired session, riskResult, HTTP errors, and enabled switch', async () => {
+  const nowMs = Date.parse('2026-12-19T08:30:00+08:00');
+
+  // 1) 缺失凭据时不发网络请求
+  let netCalled = false;
+  const missingStorage = createStorage();
+  const missingRes = await checkin({
+    env: {},
+    storage: missingStorage,
+    notify() {},
+    http: {
+      async get() {
+        netCalled = true;
+        return makeEgernHttpResponse(200, {});
+      },
+    },
+  }, { nowMs });
+  assert.equal(netCalled, false);
+  assert.equal(missingRes.ok, false);
+  assert.equal(missingRes.status, 'missing');
+
+  // 2) HUAZHU_CHECKIN_ENABLED=false 跳过定时任务，但 checkin-manual 仍执行
+  const skipped = await checkin({
+    env: { HUAZHU_CHECKIN_ENABLED: 'false', HUAZHU_USER_TOKEN: 'env-ut' },
+    storage: createStorage(),
+    http: { async get() { throw new Error('should not call'); } },
+  }, { nowMs });
+  assert.deepEqual(skipped, { skipped: true, reason: 'disabled' });
+
+  const envFallbackCalls = [];
+  const manualWidget = await huazhuMain({
+    env: {
+      MODE: 'checkin-manual',
+      HUAZHU_CHECKIN_ENABLED: 'false',
+      HUAZHU_USER_TOKEN: 'userToken=env-user-token',
+      HUAZHU_DEVICE_TOKEN: 'env-device-token',
+    },
+    storage: createStorage(),
+    notify() {},
+    http: {
+      async get(url, options) {
+        envFallbackCalls.push({ url, options });
+        if (url.endsWith('/game/sign_header')) {
+          return makeEgernHttpResponse(200, { code: 200, content: { signToday: false, memberPoint: 10 } });
+        }
+        return makeEgernHttpResponse(200, {
+          code: 200,
+          content: { signResult: true, point: 2, yearSignInCount: 5, riskResult: null },
+        });
+      },
+    },
+  });
+  assert.equal(manualWidget.type, 'widget');
+  assert.equal(envFallbackCalls.length, 2);
+  assert.equal(envFallbackCalls[0].options.headers.Cookie, 'userToken=env-user-token');
+  assert.equal(new URL(envFallbackCalls[1].url).searchParams.get('deviceToken'), 'env-device-token');
+
+  // 3) HTTP 401 登录态失效
+  const expiredRes = await checkin({
+    env: { HUAZHU_USER_TOKEN: 'expired-token' },
+    storage: createStorage(),
+    notify() {},
+    http: {
+      async get() {
+        return makeEgernHttpResponse(401, { code: 401, message: '未登录' });
+      },
+    },
+  }, { nowMs });
+  assert.equal(expiredRes.ok, false);
+  assert.equal(expiredRes.status, 'expired');
+
+  // 4) riskResult 风控拒绝
+  const riskRes = await checkin({
+    env: { HUAZHU_USER_TOKEN: 'valid-token' },
+    storage: createStorage(),
+    notify() {},
+    http: {
+      async get(url) {
+        if (url.endsWith('/game/sign_header')) {
+          return makeEgernHttpResponse(200, { code: 200, content: { signToday: false } });
+        }
+        return makeEgernHttpResponse(200, {
+          code: 200,
+          content: { signResult: false, riskResult: { block: true } },
+        });
+      },
+    },
+  }, { nowMs });
+  assert.equal(riskRes.ok, false);
+  assert.equal(riskRes.status, 'error');
+  assert.match(riskRes.message, /风控/);
+
+  // 5) HTTP 500 服务端异常
+  const err500 = await checkin({
+    env: { HUAZHU_USER_TOKEN: 'valid-token' },
+    storage: createStorage(),
+    notify() {},
+    http: {
+      async get() {
+        return makeEgernHttpResponse(500, { message: '网关超时' });
+      },
+    },
+  }, { nowMs });
+  assert.equal(err500.ok, false);
+  assert.equal(err500.status, 'error');
+  assert.match(err500.message, /网关超时/);
+});
+
+test('http-checkin and http-status respond cleanly via ctx.respond without credential leaks', async () => {
+  const secretUserToken = 'secret-huazhu-user-token-xyz';
+  const secretDeviceToken = 'v2:secret-huazhu-device-token-abc';
+  const storage = createStorage({
+    'huazhu.cookies': { _hudVID: 'vid-secret', userToken: secretUserToken },
+    'huazhu.device_token': secretDeviceToken,
+  });
+
+  let capturedPayload = null;
+  const htmlRes = await huazhuMain({
+    env: { MODE: 'http-checkin' },
+    storage,
+    request: { url: 'https://appgw.huazhu.com/__egern/checkin', headers: { Accept: 'text/html' } },
+    notify() {},
+    respond(payload) {
+      capturedPayload = payload;
+      return payload;
+    },
+    http: {
+      async get(url) {
+        if (url.endsWith('/game/sign_header')) {
+          return makeEgernHttpResponse(200, { code: 200, content: { signToday: false, memberPoint: 12, yearSignInCount: 8 } });
+        }
+        return makeEgernHttpResponse(200, {
+          code: 200,
+          content: { signResult: true, point: 3, yearSignInCount: 9, riskResult: null },
+        });
+      },
+    },
+  });
+
+  assert.equal(capturedPayload, htmlRes);
+  assert.equal(htmlRes.status, 200);
+  assert.match(htmlRes.headers['Content-Type'], /text\/html/);
+  assert.match(htmlRes.body, /今日签到成功，获得 3 积分/);
+  assert.doesNotMatch(htmlRes.body, new RegExp(secretUserToken));
+  assert.doesNotMatch(htmlRes.body, new RegExp(secretDeviceToken));
+  assert.doesNotMatch(htmlRes.body, /vid-secret/);
+
+  const jsonStatus = await huazhuMain({
+    env: { MODE: 'http-status' },
+    storage,
+    request: { url: 'https://appgw.huazhu.com/__egern/status?format=json', headers: {} },
+    respond(payload) {
+      return payload;
+    },
+  });
+  assert.equal(jsonStatus.status, 200);
+  assert.match(jsonStatus.headers['Content-Type'], /application\/json/);
+  const parsed = JSON.parse(jsonStatus.body);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.hasUserToken, true);
+  assert.equal(parsed.hasDeviceToken, true);
+  assert.equal(parsed.memberPoint, 15);
+  assert.equal(parsed.yearSignInCount, 9);
+  assert.doesNotMatch(jsonStatus.body, new RegExp(secretUserToken));
+  assert.doesNotMatch(jsonStatus.body, new RegExp(secretDeviceToken));
+});
+
+test('status mode builds valid Widget DSL across all 7 families with zero flex and zero credential leaks', async () => {
+  const secretUserToken = 'secret-widget-user-token';
+  const secretDeviceToken = 'v2:secret-widget-device-token';
+  const storage = createStorage({
+    'huazhu.cookies': { userToken: secretUserToken, _hudVID: 'vid-w' },
+    'huazhu.device_token': secretDeviceToken,
+    'huazhu.last_stats': { memberPoint: 15, yearSignInCount: 9 },
+    'huazhu.last_result': {
+      at: '2026-12-19T00:05:00.000Z',
+      date: '2026-12-19',
+      ok: true,
+      status: 'success',
+      message: '今日签到成功，获得 3 积分（年度累计 9 次，当前积分 15）',
+    },
+  });
+
+  function assertNoFlex(node) {
+    assert.equal(node.flex, undefined);
+    if (Array.isArray(node.children)) node.children.forEach(assertNoFlex);
+  }
+
+  const notices = [];
+  for (const widgetFamily of [
+    'systemSmall',
+    'systemMedium',
+    'systemLarge',
+    'systemExtraLarge',
+    'accessoryInline',
+    'accessoryCircular',
+    'accessoryRectangular',
+  ]) {
+    const widget = await huazhuMain({
+      env: { MODE: 'status' },
+      widgetFamily,
+      storage,
+      notify(n) {
+        notices.push(n);
+      },
+    });
+    assert.equal(widget.type, 'widget');
+    assert.equal(widget.url, undefined);
+    assert.ok(!Number.isNaN(Date.parse(widget.refreshAfter)));
+    assertNoFlex(widget);
+    const serialized = JSON.stringify(widget);
+    assert.doesNotMatch(serialized, new RegExp(secretUserToken));
+    assert.doesNotMatch(serialized, new RegExp(secretDeviceToken));
+    assert.doesNotMatch(serialized, /Cookie/);
+    assert.doesNotMatch(serialized, /点击.*立即签到/);
+  }
+  assert.equal(notices.length, 0);
+
+  const nowMs = Date.parse('2026-12-19T09:00:00+08:00');
+  const mediumWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage }, nowMs);
+  const mediumText = JSON.stringify(mediumWidget);
+  assert.match(mediumText, /今日已签/);
+  assert.match(mediumText, /完整（含设备指纹）/);
+  assert.match(mediumText, /15 积分 · 年签 9 天/);
+});

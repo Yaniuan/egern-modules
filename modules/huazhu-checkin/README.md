@@ -1,0 +1,67 @@
+# 华住会每日签到
+
+面向 **华住会微信小程序** 的每日自动签到 Egern 模块。开启 Egern HTTPS MITM 后，在微信小程序打开签到页并手动签到一次，即可自动捕获 `appgw.huazhu.com` 的会话 Cookie（`userToken`）与设备指纹参数（`deviceToken`），随后按每日 Cron 自动检查状态并完成签到：
+
+```text
+GET https://appgw.huazhu.com/game/sign_header
+GET https://appgw.huazhu.com/game/sign_in?date=<unix_sec>&deviceToken=<token>
+```
+
+## 安装
+
+在 Egern **工具 → 模块 → + → 从链接导入（远程）** 添加模块 URL：
+
+```text
+https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.yaml
+```
+
+## 文件
+
+- `huazhu-checkin.yaml`：Egern 模块配置（声明 `appgw.huazhu.com` MITM 域名、`env_schema`、Cron 定时任务、虚拟触发页与桌面小组件）。
+- `huazhu-checkin.js`：登录态与 `deviceToken` 捕获、签到状态预检、自动签到、浏览器控制页与状态小组件脚本。
+
+## 使用步骤
+
+> **关于 Egern 运行机制**：模块声明的 `scriptings` 会直接合入后台运行（不会显示在「工具 → 脚本」列表中）；桌面小组件仅用于展示状态（点击小组件默认跳转到 Egern App）。如需手动补签或查看详细状态，可使用下方提供的 `__egern/*` 网页触发地址。
+
+1. **开启 MITM 并信任证书**：确认 Egern 已开启 HTTPS 解密（MITM），且已在 iOS「设置 → 通用 → 关于本机 → 证书信任设置」中启用 Egern 根证书。模块会自动添加 `appgw.huazhu.com` 到 MITM 主机列表。
+2. **启用模块**：在 Egern 中导入并启用「华住会每日签到」。
+3. **捕获登录态与设备指纹**：
+   - 在 Egern VPN 与 MITM 运行期间，打开 **微信 → 华住会小程序 → 会员/签到页面**。
+   - 仅进入签到页时，模块会先从 `/game/sign_header` 等请求中捕获 `userToken` Cookie（此时通知提示「抓取进行中」）。
+   - **在页面点击一次「签到」** 触发 `/game/sign_in`，即可同步捕获 `deviceToken`（同盾设备指纹参数），通知会变为「抓取完成」。
+4. **查看状态与一键立即签到**：
+   - **方式 A（Safari / 快捷指令直达，推荐）**：在开启 Egern VPN 与 MITM 时，访问以下内置本地触发地址：
+     - 查看登录态、积分统计与最近签到结果：`https://appgw.huazhu.com/__egern/status`（追加 `?format=json` 返回 JSON）
+     - 一键触发立即签到：`https://appgw.huazhu.com/__egern/checkin`（追加 `?format=json` 返回 JSON）
+   - **方式 B（桌面 / 锁屏小组件，仅展示状态）**：在 iOS 桌面或锁屏添加 Egern 小组件并选择 **「华住会签到状态」**，可查看今日是否已签、凭证完整度、当前积分与年度累计签到次数。
+5. **每日自动执行**：默认每天 `08:00` 按设备本地时区通过 `schedule` 执行一次签到。需调整时间时，修改模块参数 `CHECKIN_CRON`（标准 5 字段 Cron，例如 `30 8 * * *`）。
+
+> **重要前提**：Egern 的 `schedule` 定时脚本与 `__egern/*` 虚拟控制页均依赖 **Egern VPN 与 MITM 处于运行状态**。
+
+## 模块环境变量说明（`env_schema`）
+
+| 参数名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `HUAZHU_CAPTURE` | `true` | 访问 `appgw.huazhu.com` 时自动捕获 Cookie（含多段 HTTP/2 Cookie）与 `/game/sign_in` 的 `deviceToken`；关闭后保留已保存凭据但不再覆盖更新。 |
+| `HUAZHU_CAPTURE_NOTIFY` | `true` | 登录态抓取完成或状态变化时发送系统通知。 |
+| `HUAZHU_CHECKIN_ENABLED` | `true` | 控制每日 `schedule` 自动任务是否执行（不影响手动访问 `/__egern/checkin`）。 |
+| `HUAZHU_CHECKIN_NOTIFY` | `true` | 每日自动签到成功、已签或异常时发送系统通知。 |
+| `HUAZHU_USER_TOKEN` | *(留空)* | 可选备用 `userToken`（直接填 token 值或 `userToken=...`）；仅保存在本机模块 Env，作兜底使用。 |
+| `HUAZHU_DEVICE_TOKEN` | *(留空)* | 可选备用 `deviceToken`；仅保存在本机模块 Env，在未通过 MITM 捕获到 `/game/sign_in` 时作兜底。 |
+| `HUAZHU_POLICY` | *(留空)* | 可选，指定请求 `appgw.huazhu.com` 使用的 Egern 策略组名称；留空使用默认策略。 |
+
+## 协议与限制说明
+
+- **协议验证情况**：
+  - `GET https://appgw.huazhu.com/game/sign_header` 返回当前用户今日是否已签（`content.signToday`）、基础积分（`content.point`）、当前积分（`content.memberPoint`）与年度累计签到次数（`content.yearSignInCount`）。若 `signToday === true`，模块直接记录为「今日已签到」而不再重复请求 `sign_in`。
+  - `GET https://appgw.huazhu.com/game/sign_in?date=<unix_sec>&deviceToken=<token>` 执行签到并返回 `content.signResult`、`content.point`、`content.yearSignInCount` 与风控字段 `content.riskResult`。
+- **已知限制**：
+  1. **`userToken` 有效期**：`appgw.huazhu.com` 的登录态由 `userToken` Cookie 维持，且小程序本身无独立的静默续签令牌；若长时间未登录或账号在其他端退出导致服务端判定会话失效（HTTP `401`/`403` 或未登录提示），需重新打开一次华住会小程序签到页以刷新捕获 `userToken`。
+  2. **`deviceToken` 与风控 (`riskResult`)**：抓包样本中的 `deviceToken` 为同盾 SDK 生成的设备指纹参数。多数情况下捕获一次可长期复用；但若服务端返回非空 `riskResult` 或触发安全风控，请重新打开华住会小程序手动签到一次以刷新 `deviceToken`。
+  3. **多段 HTTP/2 Cookie**：微信内嵌 H5 对 `appgw.huazhu.com` 发送请求时可能拆分为多条 `cookie` 请求头，脚本会完整合并保留全部字段，无需手动拼接。
+
+## 排查与安全提示
+
+- **提示「已捕获 userToken 登录态，请点击一次签到」**：说明只访问了 `sign_header` 尚未点击页面签到按钮，请在小程序内点击一次「签到」即可补齐 `deviceToken`。
+- **分享截图 / 反馈问题前**：请勿公开包含 `userToken`、`deviceToken` 或原始 `.har` 抓包文件；如曾通过 iCloud 等目录导出过抓包样本，验证完成后建议及时删除原 `.har` 文件。

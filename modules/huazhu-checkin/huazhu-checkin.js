@@ -1,0 +1,1206 @@
+const API_BASE = 'https://appgw.huazhu.com';
+const SIGN_HEADER_URL = `${API_BASE}/game/sign_header`;
+const SIGN_IN_URL = `${API_BASE}/game/sign_in`;
+const VIRTUAL_STATUS_URL = `${API_BASE}/__egern/status`;
+const VIRTUAL_CHECKIN_URL = `${API_BASE}/__egern/checkin`;
+
+const DEFAULT_USER_AGENT =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.50 NetType/WIFI Language/zh_CN miniProgram/wx286efc12868f2559';
+const DEFAULT_CLIENT_PLATFORM = 'WX-MP';
+const HTTP_TIMEOUT_MS = 15000;
+
+const SETTINGS = {
+  captureEnabled: 'HUAZHU_CAPTURE',
+  captureNotify: 'HUAZHU_CAPTURE_NOTIFY',
+  checkinEnabled: 'HUAZHU_CHECKIN_ENABLED',
+  checkinNotify: 'HUAZHU_CHECKIN_NOTIFY',
+  userTokenEnv: 'HUAZHU_USER_TOKEN',
+  deviceTokenEnv: 'HUAZHU_DEVICE_TOKEN',
+  policy: 'HUAZHU_POLICY',
+};
+
+const KEYS = {
+  cookies: 'huazhu.cookies',
+  deviceToken: 'huazhu.device_token',
+  userAgent: 'huazhu.user_agent',
+  clientPlatform: 'huazhu.client_platform',
+  lastResult: 'huazhu.last_result',
+  lastStats: 'huazhu.last_stats',
+  captureNoticeState: 'huazhu.capture_notice_state',
+  captureCompleteness: 'huazhu.capture_completeness',
+};
+
+function settingEnabled(ctx, name, fallback = true) {
+  const value = ctx?.env?.[name];
+  if (value == null || String(value).trim() === '') return fallback;
+  return !['false', '0', 'no', 'off'].includes(String(value).trim().toLowerCase());
+}
+
+function getEnvString(ctx, name) {
+  const value = ctx?.env?.[name];
+  return typeof value === 'string' ? value.trim() : String(value ?? '').trim();
+}
+
+function getHeader(headers, name) {
+  if (!headers) return null;
+  try {
+    if (typeof headers.getAll === 'function') {
+      const values = headers.getAll(name);
+      if (Array.isArray(values) && values.length > 0) return values;
+    }
+    if (typeof headers.get === 'function') {
+      const value = headers.get(name);
+      if (value) return [value];
+    }
+    const lower = name.toLowerCase();
+    const matchedKey = Object.keys(headers).find((k) => k.toLowerCase() === lower);
+    const value = matchedKey ? headers[matchedKey] : undefined;
+    return value == null ? null : Array.isArray(value) ? value : [String(value)];
+  } catch {
+    return null;
+  }
+}
+
+function firstHeader(headers, name) {
+  const values = getHeader(headers, name);
+  return values && values.length ? String(values[0]) : '';
+}
+
+async function storageGet(ctx, key, fallback = '') {
+  if (!ctx?.storage || typeof ctx.storage.get !== 'function') return fallback;
+  try {
+    const value = await Promise.resolve(ctx.storage.get(key));
+    return value == null ? fallback : String(value);
+  } catch {
+    return fallback;
+  }
+}
+
+async function storageSet(ctx, key, value) {
+  if (!ctx?.storage || typeof ctx.storage.set !== 'function') return;
+  try {
+    await Promise.resolve(ctx.storage.set(key, String(value ?? '')));
+  } catch {
+    // 忽略存储写入异常，避免阻断主流程
+  }
+}
+
+async function readJSON(ctx, key, fallback) {
+  if (!ctx?.storage) return fallback;
+  try {
+    if (typeof ctx.storage.getJSON === 'function') {
+      const value = await Promise.resolve(ctx.storage.getJSON(key));
+      return value == null ? fallback : value;
+    }
+    const raw = await storageGet(ctx, key, '');
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeJSON(ctx, key, value) {
+  if (!ctx?.storage) return;
+  try {
+    if (typeof ctx.storage.setJSON === 'function') {
+      await Promise.resolve(ctx.storage.setJSON(key, value));
+      return;
+    }
+    await storageSet(ctx, key, JSON.stringify(value));
+  } catch {
+    // 忽略存储写入异常
+  }
+}
+
+function isHuazhuURL(url) {
+  return /^https:\/\/appgw\.huazhu\.com(?:\/|$)/i.test(String(url || ''));
+}
+
+function parseCookiePair(value) {
+  const pair = String(value || '').split(';', 1)[0].trim();
+  const separator = pair.indexOf('=');
+  if (separator <= 0) return null;
+  const name = pair.slice(0, separator).trim();
+  const val = pair.slice(separator + 1).trim();
+  if (!name) return null;
+  return { name, value: val };
+}
+
+function parseCookieStringIntoJar(cookieHeaderStr, jar) {
+  if (!cookieHeaderStr) return false;
+  let updated = false;
+  for (const item of String(cookieHeaderStr).split(';')) {
+    const pair = parseCookiePair(item);
+    if (pair) {
+      jar[pair.name] = pair.value;
+      updated = true;
+    }
+  }
+  return updated;
+}
+
+async function mergeCookieHeaders(ctx, cookieHeaders) {
+  if (!Array.isArray(cookieHeaders) || cookieHeaders.length === 0) return false;
+  const jar = await readJSON(ctx, KEYS.cookies, {});
+  let changed = false;
+  for (const headerStr of cookieHeaders) {
+    if (parseCookieStringIntoJar(headerStr, jar)) {
+      changed = true;
+    }
+  }
+  if (changed) {
+    await writeJSON(ctx, KEYS.cookies, jar);
+  }
+  return changed;
+}
+
+async function mergeSetCookies(ctx, setCookieHeaders) {
+  if (!Array.isArray(setCookieHeaders) || setCookieHeaders.length === 0) return;
+  const jar = await readJSON(ctx, KEYS.cookies, {});
+  let changed = false;
+  for (const raw of setCookieHeaders) {
+    const pair = parseCookiePair(raw);
+    if (!pair) continue;
+    const maxAge = String(raw).match(/;\s*max-age\s*=\s*(-?\d+)/i);
+    const expires = String(raw).match(/;\s*expires\s*=\s*([^;]+)/i);
+    const isExpired =
+      (maxAge && Number(maxAge[1]) <= 0) ||
+      (expires && Number.isFinite(Date.parse(expires[1])) && Date.parse(expires[1]) <= Date.now());
+    if (isExpired) {
+      if (Object.prototype.hasOwnProperty.call(jar, pair.name)) {
+        delete jar[pair.name];
+        changed = true;
+      }
+    } else {
+      jar[pair.name] = pair.value;
+      changed = true;
+    }
+  }
+  if (changed) {
+    await writeJSON(ctx, KEYS.cookies, jar);
+  }
+}
+
+function safeNotify(ctx, options) {
+  if (!ctx || typeof ctx.notify !== 'function') return;
+  try {
+    ctx.notify(options);
+  } catch {
+    // 忽略通知接口异常
+  }
+}
+
+async function buildEffectiveAuth(ctx) {
+  const storedJar = await readJSON(ctx, KEYS.cookies, {});
+  const effectiveJar = storedJar && typeof storedJar === 'object' ? { ...storedJar } : {};
+
+  const envToken = getEnvString(ctx, SETTINGS.userTokenEnv);
+  if (envToken) {
+    if (envToken.includes('=')) {
+      const tempJar = {};
+      parseCookieStringIntoJar(envToken, tempJar);
+      Object.assign(effectiveJar, tempJar);
+    } else {
+      effectiveJar.userToken = envToken;
+    }
+  }
+
+  const storedDeviceToken = await storageGet(ctx, KEYS.deviceToken, '');
+  const envDeviceToken = getEnvString(ctx, SETTINGS.deviceTokenEnv);
+  const deviceToken = envDeviceToken || storedDeviceToken;
+
+  const userToken = typeof effectiveJar.userToken === 'string' ? effectiveJar.userToken.trim() : '';
+  const cookieHeader = Object.entries(effectiveJar)
+    .filter(([name, value]) => name && value != null && String(value) !== '')
+    .map(([name, value]) => `${name}=${value}`)
+    .join('; ');
+
+  return {
+    hasUserToken: Boolean(userToken),
+    hasDeviceToken: Boolean(deviceToken),
+    deviceToken,
+    cookieHeader,
+    cookieCount: Object.keys(effectiveJar).length,
+  };
+}
+
+async function notifyCaptureState(ctx) {
+  const auth = await buildEffectiveAuth(ctx);
+  if (!auth.hasUserToken) return;
+
+  const complete = auth.hasDeviceToken;
+  const completeness = complete ? 'complete' : 'partial';
+  await storageSet(ctx, KEYS.captureCompleteness, completeness);
+
+  if (!settingEnabled(ctx, SETTINGS.captureNotify)) return;
+  const prevState = await storageGet(ctx, KEYS.captureNoticeState, '');
+  if (prevState === completeness) return;
+  await storageSet(ctx, KEYS.captureNoticeState, completeness);
+
+  safeNotify(ctx, {
+    title: complete ? '华住会登录态抓取完成' : '华住会登录态抓取进行中',
+    body: complete
+      ? 'userToken 与设备指纹（deviceToken）均已捕获并保存。'
+      : '已捕获 userToken 登录态；请在华住会小程序签到页点击一次「签到」以捕获 deviceToken。',
+    sound: false,
+    duration: complete ? 8 : 10,
+  });
+}
+
+function parseJsonSafe(rawText) {
+  if (typeof rawText !== 'string' || !rawText.trim()) return null;
+  try {
+    return JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+}
+
+async function readBodyTextSafe(msg) {
+  if (!msg) return '';
+  if (typeof msg.text === 'function') {
+    try {
+      return await msg.text();
+    } catch {
+      // fall through
+    }
+  }
+  if (typeof msg.json === 'function') {
+    try {
+      const parsed = await msg.json();
+      return parsed == null ? '' : JSON.stringify(parsed);
+    } catch {
+      return '';
+    }
+  }
+  if (typeof msg.body === 'string') return msg.body;
+  return '';
+}
+
+function extractDeviceTokenFromUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || ''));
+    if (parsed.pathname !== '/game/sign_in') return '';
+    const token = parsed.searchParams.get('deviceToken');
+    return typeof token === 'string' ? token.trim() : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * 捕获 appgw.huazhu.com 请求中的多段 HTTP/2 Cookie、客户端头与 /game/sign_in 的 deviceToken。
+ */
+export async function captureRequest(ctx) {
+  if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
+  const request = ctx?.request;
+  if (!request || !isHuazhuURL(request.url)) return;
+
+  const cookieHeaders = getHeader(request.headers, 'cookie') || [];
+  await mergeCookieHeaders(ctx, cookieHeaders);
+
+  const userAgent = firstHeader(request.headers, 'user-agent').trim();
+  if (userAgent) {
+    await storageSet(ctx, KEYS.userAgent, userAgent);
+  }
+  const clientPlatform = firstHeader(request.headers, 'client-platform').trim();
+  if (clientPlatform) {
+    await storageSet(ctx, KEYS.clientPlatform, clientPlatform);
+  }
+
+  const deviceToken = extractDeviceTokenFromUrl(request.url);
+  if (deviceToken) {
+    await storageSet(ctx, KEYS.deviceToken, deviceToken);
+  }
+
+  await notifyCaptureState(ctx);
+}
+
+/**
+ * 合并响应 Set-Cookie（含过期移除），确保会话 Cookie 与本地同步。
+ */
+export async function captureResponseCookie(ctx) {
+  if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
+  const response = ctx?.response;
+  if (!response) return;
+  await mergeSetCookies(ctx, getHeader(response.headers, 'set-cookie'));
+  await notifyCaptureState(ctx);
+}
+
+function isHttpSuccess(response) {
+  const status = Number(response?.status);
+  return Number.isFinite(status) && status >= 200 && status < 300;
+}
+
+function sanitizeMessage(rawMsg, fallback = '未知错误') {
+  const text = String(rawMsg || '').trim();
+  if (!text) return fallback;
+  // 防止意外回显较长令牌或 cookie 片段
+  return text.replace(/userToken\s*=\s*[^;\s]+/gi, 'userToken=***').slice(0, 120);
+}
+
+function isAuthExpiredError(status, parsed) {
+  if (status === 401 || status === 403) return true;
+  const code = Number(parsed?.code);
+  if (code === 401 || code === 403 || code === 40001) return true;
+  const msg = `${parsed?.message || ''} ${parsed?.responseDes || ''}`;
+  return /未登录|登录.*过期|登录.*失效|token.*失效|请先登录|unauthorized/i.test(msg);
+}
+
+function isAlreadySignedMessage(parsed) {
+  const msg = `${parsed?.message || ''} ${parsed?.responseDes || ''}`;
+  return /已签到|重复签到|请勿重复/i.test(msg);
+}
+
+function formatUtc8(ms) {
+  if (!Number.isFinite(ms)) return '--';
+  const d = new Date(ms + 8 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+async function buildApiHeaders(ctx, cookieHeader) {
+  const userAgent = (await storageGet(ctx, KEYS.userAgent, '')) || DEFAULT_USER_AGENT;
+  const clientPlatform = (await storageGet(ctx, KEYS.clientPlatform, '')) || DEFAULT_CLIENT_PLATFORM;
+  const headers = {
+    Accept: 'application/json, text/plain, */*',
+    'Accept-Language': 'zh-CN,zh-Hans;q=0.9',
+    Origin: 'https://cdn.huazhu.com',
+    Referer: 'https://cdn.huazhu.com/',
+    'client-platform': clientPlatform,
+    'User-Agent': userAgent,
+  };
+  if (cookieHeader) {
+    headers.Cookie = cookieHeader;
+  }
+  return headers;
+}
+
+function buildHttpOptions(ctx, headers) {
+  const options = {
+    headers,
+    timeout: HTTP_TIMEOUT_MS,
+  };
+  const policy = getEnvString(ctx, SETTINGS.policy);
+  if (policy) options.policy = policy;
+  return options;
+}
+
+function extractStats(content, prevStats = {}) {
+  if (!content || typeof content !== 'object') return prevStats || {};
+  const next = { ...(prevStats || {}) };
+  if (content.point != null) next.point = Number(content.point);
+  if (content.activityPoints != null) next.activityPoints = Number(content.activityPoints);
+  if (content.againSignInDays != null) next.againSignInDays = Number(content.againSignInDays);
+  if (content.yearSignInCount != null) next.yearSignInCount = Number(content.yearSignInCount);
+  if (content.memberPoint != null) {
+    next.memberPoint = Number(content.memberPoint);
+  } else if (content.signResult === true && Number.isFinite(prevStats?.memberPoint) && Number.isFinite(Number(content.point))) {
+    next.memberPoint = Number(prevStats.memberPoint) + Number(content.point);
+  }
+  return next;
+}
+
+async function recordAndNotify(ctx, record, { manual, notifyTitle }) {
+  await writeJSON(ctx, KEYS.lastResult, record);
+  if (manual || settingEnabled(ctx, SETTINGS.checkinNotify)) {
+    safeNotify(ctx, {
+      title: notifyTitle || '华住会每日签到',
+      body: record.message,
+      sound: record.ok === false,
+      duration: record.ok === false ? 8 : 5,
+    });
+  }
+  return record;
+}
+
+/**
+ * 执行华住会签到流程：先请求 /game/sign_header 检查今日状态，未签时再请求 /game/sign_in。
+ */
+export async function checkin(ctx, options = {}) {
+  const { manual = false, nowMs = Date.now() } = options;
+  if (!manual && !settingEnabled(ctx, SETTINGS.checkinEnabled)) {
+    return { skipped: true, reason: 'disabled' };
+  }
+
+  const dateStr = formatUtc8(nowMs).slice(0, 10);
+  const atIso = new Date(nowMs).toISOString();
+
+  const auth = await buildEffectiveAuth(ctx);
+  if (!auth.hasUserToken) {
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: false,
+        status: 'missing',
+        message: '未捕获到华住会登录态，请开启 MITM 后打开华住会微信小程序签到页并点击签到一次',
+      },
+      { manual, notifyTitle: '华住会每日签到 · 缺少登录态' },
+    );
+  }
+
+  if (!ctx?.http || typeof ctx.http.get !== 'function') {
+    throw new Error('缺少 ctx.http.get 运行环境');
+  }
+
+  const headers = await buildApiHeaders(ctx, auth.cookieHeader);
+  const httpOptions = buildHttpOptions(ctx, headers);
+  let stats = await readJSON(ctx, KEYS.lastStats, {});
+
+  // Step 1: 预检今日签到状态
+  const headerResp = await ctx.http.get(SIGN_HEADER_URL, httpOptions);
+  await mergeSetCookies(ctx, getHeader(headerResp?.headers, 'set-cookie'));
+  const headerStatus = Number(headerResp?.status);
+  const headerRaw = await readBodyTextSafe(headerResp);
+  const headerJson = parseJsonSafe(headerRaw);
+
+  if (isAuthExpiredError(headerStatus, headerJson)) {
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: false,
+        status: 'expired',
+        message: '华住会登录态已过期，请重新打开华住会微信小程序签到页刷新登录态',
+      },
+      { manual, notifyTitle: '华住会每日签到 · 登录态已过期' },
+    );
+  }
+
+  if (!isHttpSuccess(headerResp)) {
+    const errMsg = sanitizeMessage(headerJson?.message || headerJson?.responseDes || `HTTP ${headerStatus || '异常'}`);
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: false,
+        status: 'error',
+        message: `查询签到状态失败：${errMsg}`,
+      },
+      { manual, notifyTitle: '华住会每日签到失败' },
+    );
+  }
+
+  if (!headerJson || typeof headerJson !== 'object') {
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: false,
+        status: 'error',
+        message: '华住会签到状态接口返回非 JSON 数据',
+      },
+      { manual, notifyTitle: '华住会每日签到失败' },
+    );
+  }
+
+  if (headerJson.code !== 200) {
+    if (isAlreadySignedMessage(headerJson)) {
+      return recordAndNotify(
+        ctx,
+        {
+          at: atIso,
+          date: dateStr,
+          ok: true,
+          status: 'already',
+          alreadySignedIn: true,
+          message: '今日已签到，无需重复领取',
+        },
+        { manual, notifyTitle: '华住会每日签到' },
+      );
+    }
+    const errMsg = sanitizeMessage(headerJson.message || headerJson.responseDes || `业务错误 (${headerJson.code})`);
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: false,
+        status: 'error',
+        message: `查询签到状态失败：${errMsg}`,
+      },
+      { manual, notifyTitle: '华住会每日签到失败' },
+    );
+  }
+
+  const headerContent = headerJson.content;
+  if (headerContent && typeof headerContent === 'object') {
+    stats = extractStats(headerContent, stats);
+    await writeJSON(ctx, KEYS.lastStats, stats);
+
+    if (headerContent.signToday === true) {
+      const extraParts = [];
+      if (Number.isFinite(stats.memberPoint)) extraParts.push(`当前积分 ${stats.memberPoint}`);
+      if (Number.isFinite(stats.yearSignInCount)) extraParts.push(`年度累计 ${stats.yearSignInCount} 次`);
+      const suffix = extraParts.length ? `（${extraParts.join('，')}）` : '';
+      return recordAndNotify(
+        ctx,
+        {
+          at: atIso,
+          date: dateStr,
+          ok: true,
+          status: 'already',
+          alreadySignedIn: true,
+          point: Number.isFinite(stats.point) ? stats.point : null,
+          memberPoint: Number.isFinite(stats.memberPoint) ? stats.memberPoint : null,
+          yearSignInCount: Number.isFinite(stats.yearSignInCount) ? stats.yearSignInCount : null,
+          message: `今日已签到，无需重复领取${suffix}`,
+        },
+        { manual, notifyTitle: '华住会每日签到' },
+      );
+    }
+  }
+
+  // Step 2: 发起签到请求
+  const unixSec = Math.floor(nowMs / 1000);
+  const queryParts = [`date=${encodeURIComponent(String(unixSec))}`];
+  if (auth.deviceToken) {
+    queryParts.push(`deviceToken=${encodeURIComponent(auth.deviceToken)}`);
+  }
+  const signInUrl = `${SIGN_IN_URL}?${queryParts.join('&')}`;
+
+  const signResp = await ctx.http.get(signInUrl, httpOptions);
+  await mergeSetCookies(ctx, getHeader(signResp?.headers, 'set-cookie'));
+  const signStatus = Number(signResp?.status);
+  const signRaw = await readBodyTextSafe(signResp);
+  const signJson = parseJsonSafe(signRaw);
+
+  if (isAuthExpiredError(signStatus, signJson)) {
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: false,
+        status: 'expired',
+        message: '华住会登录态已过期，请重新打开华住会微信小程序签到页刷新登录态',
+      },
+      { manual, notifyTitle: '华住会每日签到 · 登录态已过期' },
+    );
+  }
+
+  if (!isHttpSuccess(signResp)) {
+    const errMsg = sanitizeMessage(signJson?.message || signJson?.responseDes || `HTTP ${signStatus || '异常'}`);
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: false,
+        status: 'error',
+        message: `签到失败：${errMsg}`,
+      },
+      { manual, notifyTitle: '华住会每日签到失败' },
+    );
+  }
+
+  if (!signJson || typeof signJson !== 'object') {
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: false,
+        status: 'error',
+        message: '华住会签到接口返回非 JSON 数据',
+      },
+      { manual, notifyTitle: '华住会每日签到失败' },
+    );
+  }
+
+  if (signJson.code !== 200) {
+    if (isAlreadySignedMessage(signJson)) {
+      return recordAndNotify(
+        ctx,
+        {
+          at: atIso,
+          date: dateStr,
+          ok: true,
+          status: 'already',
+          alreadySignedIn: true,
+          message: '今日已签到，无需重复领取',
+        },
+        { manual, notifyTitle: '华住会每日签到' },
+      );
+    }
+    const errMsg = sanitizeMessage(signJson.message || signJson.responseDes || `业务错误 (${signJson.code})`);
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: false,
+        status: 'error',
+        message: `签到失败：${errMsg}`,
+      },
+      { manual, notifyTitle: '华住会每日签到失败' },
+    );
+  }
+
+  const signContent = signJson.content;
+  if (signContent && typeof signContent === 'object' && signContent.signResult === true) {
+    stats = extractStats({ ...signContent, signResult: true }, stats);
+    await writeJSON(ctx, KEYS.lastStats, stats);
+
+    const pointText = Number.isFinite(stats.point) ? `，获得 ${stats.point} 积分` : '';
+    const detailParts = [];
+    if (Number.isFinite(stats.yearSignInCount)) detailParts.push(`年度累计 ${stats.yearSignInCount} 次`);
+    if (Number.isFinite(stats.memberPoint)) detailParts.push(`当前积分 ${stats.memberPoint}`);
+    const detailText = detailParts.length ? `（${detailParts.join('，')}）` : '';
+
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: true,
+        status: 'success',
+        point: Number.isFinite(stats.point) ? stats.point : null,
+        activityPoints: Number.isFinite(stats.activityPoints) ? stats.activityPoints : null,
+        memberPoint: Number.isFinite(stats.memberPoint) ? stats.memberPoint : null,
+        yearSignInCount: Number.isFinite(stats.yearSignInCount) ? stats.yearSignInCount : null,
+        message: `今日签到成功${pointText}${detailText}`,
+      },
+      { manual, notifyTitle: '华住会每日签到' },
+    );
+  }
+
+  if (isAlreadySignedMessage(signJson)) {
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: true,
+        status: 'already',
+        alreadySignedIn: true,
+        message: '今日已签到，无需重复领取',
+      },
+      { manual, notifyTitle: '华住会每日签到' },
+    );
+  }
+
+  if (signContent && signContent.riskResult != null) {
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: false,
+        status: 'error',
+        message: '华住会签到触发风控校验，请打开华住会微信小程序手动完成一次签到（并更新 deviceToken）',
+      },
+      { manual, notifyTitle: '华住会每日签到 · 风控提示' },
+    );
+  }
+
+  const fallbackErr = sanitizeMessage(signJson.message || signJson.responseDes || '签到未成功（signResult 为 false）');
+  return recordAndNotify(
+    ctx,
+    {
+      at: atIso,
+      date: dateStr,
+      ok: false,
+      status: 'error',
+      message: fallbackErr,
+    },
+    { manual, notifyTitle: '华住会每日签到失败' },
+  );
+}
+
+async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null) {
+  const auth = await buildEffectiveAuth(ctx);
+  const lastResult = overrideResult || (await readJSON(ctx, KEYS.lastResult, null));
+  const stats = await readJSON(ctx, KEYS.lastStats, {});
+
+  const todayDate = formatUtc8(nowMs).slice(0, 10);
+  const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
+  const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
+  const checkedInToday = Boolean(lastResult?.ok && lastDate === todayDate);
+  const todayFailed = Boolean(lastResult && lastResult.ok === false && lastDate === todayDate);
+
+  let badgeLabel = '待签到';
+  let badgeTone = 'warn';
+  if (checkedInToday) {
+    badgeLabel = '今日已签';
+    badgeTone = 'ok';
+  } else if (todayFailed) {
+    badgeLabel = lastResult?.status === 'expired' ? '登录失效' : '签到异常';
+    badgeTone = 'error';
+  } else if (!auth.hasUserToken) {
+    badgeLabel = '未登录';
+    badgeTone = 'error';
+  }
+
+  const authStatus = auth.hasUserToken && auth.hasDeviceToken
+    ? '完整（含设备指纹）'
+    : auth.hasUserToken
+      ? '已捕获登录态（缺少 deviceToken）'
+      : '未捕获';
+
+  const authShortStatus = auth.hasUserToken && auth.hasDeviceToken
+    ? '完整（含设备指纹）'
+    : auth.hasUserToken
+      ? '已捕获登录态'
+      : '未捕获';
+
+  const authTone = auth.hasUserToken && auth.hasDeviceToken
+    ? 'ok'
+    : auth.hasUserToken
+      ? 'warn'
+      : 'error';
+
+  const lastTimeShort = Number.isFinite(lastAtMs)
+    ? (lastDate === todayDate ? formatUtc8(lastAtMs).slice(11) : formatUtc8(lastAtMs).slice(5))
+    : '--';
+
+  const todayStatusText = checkedInToday
+    ? (lastResult?.message || '今日已签到')
+    : todayFailed
+      ? (lastResult?.message || '今日签到异常')
+      : '今日尚未签到';
+
+  const lastSummary = lastResult?.message
+    ? `${lastResult.message} (${formatUtc8(lastAtMs || nowMs)})`
+    : '暂无签到记录';
+
+  const pointSummaryParts = [];
+  if (Number.isFinite(stats?.memberPoint)) pointSummaryParts.push(`${stats.memberPoint} 积分`);
+  if (Number.isFinite(stats?.yearSignInCount)) pointSummaryParts.push(`年签 ${stats.yearSignInCount} 天`);
+  const statsSummary = pointSummaryParts.length ? pointSummaryParts.join(' · ') : '暂无积分统计';
+
+  return {
+    hasUserToken: auth.hasUserToken,
+    hasDeviceToken: auth.hasDeviceToken,
+    cookieCount: auth.cookieCount,
+    checkedInToday,
+    todayFailed,
+    badgeLabel,
+    badgeTone,
+    authStatus,
+    authShortStatus,
+    authTone,
+    statsSummary,
+    memberPoint: Number.isFinite(stats?.memberPoint) ? stats.memberPoint : null,
+    yearSignInCount: Number.isFinite(stats?.yearSignInCount) ? stats.yearSignInCount : null,
+    lastResult: lastResult || null,
+    lastTimeShort,
+    todayStatusText,
+    lastSummary,
+  };
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderHtmlPage(title, statusData, actionResult = null) {
+  const banner = actionResult
+    ? `<div class="banner ${actionResult.ok ? 'ok' : 'error'}">${escapeHtml(actionResult.message)}</div>`
+    : '';
+  const toneClass = statusData.authTone;
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${escapeHtml(title)}</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7fb; --card:#ffffff; --fg:#111827; --muted:#6b7280; --bd:#e5e7eb; --accent:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111318; --card:#1b1f27; --fg:#f3f4f6; --muted:#9ca3af; --bd:#2b313d; --accent:#60a5fa; } }
+  body { margin:0; padding:20px 16px; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:var(--bg); color:var(--fg); }
+  .wrap { max-width:480px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:14px; padding:18px; }
+  h1 { font-size:18px; margin:0 0 12px; }
+  .banner { padding:10px 12px; border-radius:10px; font-size:14px; font-weight:600; margin-bottom:14px; }
+  .banner.ok, .ok { color:#15803d; }
+  .banner.ok { background:rgba(21,128,61,.12); }
+  .warn { color:#b45309; }
+  .banner.error, .error { color:#b91c1c; }
+  .banner.error { background:rgba(185,28,28,.12); }
+  .row { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--bd); font-size:14px; }
+  .row:last-of-type { border-bottom:none; }
+  .k { color:var(--muted); flex-shrink:0; }
+  .v { text-align:right; font-weight:500; word-break:break-word; }
+  .actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }
+  a.btn { flex:1; min-width:110px; text-align:center; padding:10px 12px; border-radius:10px; text-decoration:none; font-size:14px; font-weight:600; background:var(--accent); color:#fff; }
+  a.btn.sec { background:transparent; color:var(--fg); border:1px solid var(--bd); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>${escapeHtml(title)}</h1>
+    ${banner}
+    <div class="row"><span class="k">登录态</span><span class="v ${toneClass}">${escapeHtml(statusData.authStatus)}</span></div>
+    <div class="row"><span class="k">积分统计</span><span class="v">${escapeHtml(statusData.statsSummary)}</span></div>
+    <div class="row"><span class="k">Cookie</span><span class="v">${statusData.cookieCount} 项</span></div>
+    <div class="row"><span class="k">最近结果</span><span class="v">${escapeHtml(statusData.lastSummary)}</span></div>
+    <div class="actions">
+      <a class="btn" href="${VIRTUAL_CHECKIN_URL}">立即签到</a>
+      <a class="btn sec" href="${VIRTUAL_STATUS_URL}">刷新状态</a>
+    </div>
+  </div>
+</div>
+</body>
+</html>`;
+}
+
+function wantsJsonResponse(ctx) {
+  const url = String(ctx?.request?.url || '');
+  if (/[?&]format=json(?:&|$)/i.test(url)) return true;
+  const accept = firstHeader(ctx?.request?.headers, 'accept');
+  return /application\/json/i.test(accept) && !/text\/html/i.test(accept);
+}
+
+function sendSyntheticResponse(ctx, { status = 200, headers = {}, body = '' }) {
+  const payload = { status, headers, body };
+  if (ctx && typeof ctx.respond === 'function') {
+    return ctx.respond(payload);
+  }
+  return { response: payload };
+}
+
+const WIDGET_TONES = {
+  ok: {
+    bg: { light: '#E7F6EC', dark: '#163522' },
+    fg: { light: '#15803D', dark: '#4ADE80' },
+  },
+  warn: {
+    bg: { light: '#FEF3C7', dark: '#3D2B10' },
+    fg: { light: '#B45309', dark: '#FBBF24' },
+  },
+  error: {
+    bg: { light: '#FEE2E2', dark: '#451A1A' },
+    fg: { light: '#B91C1C', dark: '#F87171' },
+  },
+};
+
+function makeWidgetText(text, font, textColor, extra = {}) {
+  return {
+    type: 'text',
+    text: String(text),
+    font,
+    textColor,
+    maxLines: 1,
+    minScale: 0.72,
+    ...extra,
+  };
+}
+
+function makeWidgetRow(label, value, valueColor, valueFont = { size: 12, weight: 'medium' }) {
+  return {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    gap: 8,
+    children: [
+      makeWidgetText(label, { size: 12 }, { light: '#6B7280', dark: '#9CA3AF' }),
+      { type: 'spacer' },
+      makeWidgetText(value, valueFont, valueColor, { textAlign: 'right' }),
+    ],
+  };
+}
+
+export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult = null) {
+  const family = ctx?.widgetFamily || 'systemMedium';
+  const snap = await getStatusSnapshot(ctx, nowMs, overrideResult);
+  const badgeTone = WIDGET_TONES[snap.badgeTone] || WIDGET_TONES.warn;
+  const authTone = WIDGET_TONES[snap.authTone] || WIDGET_TONES.error;
+  const refreshAfter = new Date(nowMs + 30 * 60 * 1000).toISOString();
+  const primaryFg = { light: '#111827', dark: '#F3F4F6' };
+  const secondaryFg = { light: '#6B7280', dark: '#9CA3AF' };
+  const mutedFg = { light: '#9CA3AF', dark: '#6B7280' };
+  const accentFg = { light: '#2563EB', dark: '#60A5FA' };
+
+  if (family === 'accessoryInline') {
+    return {
+      type: 'widget',
+      refreshAfter,
+      children: [
+        makeWidgetText(`华住会 · ${snap.badgeLabel}`, { size: 'caption1', weight: 'medium' }, primaryFg),
+      ],
+    };
+  }
+
+  if (family === 'accessoryCircular') {
+    return {
+      type: 'widget',
+      refreshAfter,
+      padding: 4,
+      children: [
+        {
+          type: 'stack',
+          direction: 'column',
+          alignItems: 'center',
+          gap: 1,
+          children: [
+            makeWidgetText('华住会', { size: 10, weight: 'bold' }, accentFg),
+            makeWidgetText(snap.badgeLabel, { size: 10, weight: 'semibold' }, badgeTone.fg, { minScale: 0.6 }),
+          ],
+        },
+      ],
+    };
+  }
+
+  if (family === 'accessoryRectangular') {
+    return {
+      type: 'widget',
+      refreshAfter,
+      padding: 6,
+      gap: 3,
+      children: [
+        {
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          gap: 4,
+          children: [
+            makeWidgetText('华住会每日签到', { size: 11, weight: 'bold' }, primaryFg),
+            { type: 'spacer' },
+            makeWidgetText(snap.badgeLabel, { size: 10, weight: 'semibold' }, badgeTone.fg),
+          ],
+        },
+        makeWidgetText(`状态：${snap.todayStatusText}`, { size: 10 }, primaryFg),
+        makeWidgetText(`凭证：${snap.authShortStatus}`, { size: 10 }, secondaryFg),
+      ],
+    };
+  }
+
+  const isSmall = family === 'systemSmall';
+  const isLarge = family === 'systemLarge' || family === 'systemExtraLarge';
+  const cardBg = { light: '#FFFFFF', dark: '#1E2229' };
+  const widgetBg = { light: '#F6F7FB', dark: '#14161A' };
+
+  const header = {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    gap: isSmall ? 5 : 6,
+    children: [
+      {
+        type: 'image',
+        src: 'sf-symbol:building.2.crop.circle.fill',
+        color: accentFg,
+        width: isSmall ? 13 : (isLarge ? 16 : 14),
+        height: isSmall ? 13 : (isLarge ? 16 : 14),
+      },
+      makeWidgetText(
+        isSmall ? '华住会签到' : '华住会每日签到',
+        { size: isSmall ? 12 : (isLarge ? 15 : 13.5), weight: 'bold' },
+        primaryFg,
+      ),
+      { type: 'spacer' },
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        padding: isLarge ? [3, 8, 3, 8] : [2, 6, 2, 6],
+        borderRadius: 999,
+        backgroundColor: badgeTone.bg,
+        children: [
+          makeWidgetText(snap.badgeLabel, { size: isLarge ? 11 : 10, weight: 'semibold' }, badgeTone.fg),
+        ],
+      },
+    ],
+  };
+
+  let body;
+  if (isSmall) {
+    body = {
+      type: 'stack',
+      direction: 'column',
+      gap: 6,
+      padding: [8, 9, 8, 9],
+      borderRadius: 10,
+      backgroundColor: cardBg,
+      children: [
+        makeWidgetText(snap.todayStatusText, { size: 12, weight: 'semibold' }, badgeTone.fg, { maxLines: 2 }),
+        makeWidgetText(`凭证：${snap.authShortStatus}`, { size: 10.5 }, authTone.fg),
+        makeWidgetText(snap.statsSummary, { size: 10, family: 'Menlo' }, secondaryFg),
+      ],
+    };
+  } else {
+    const rows = [
+      makeWidgetRow('今日状态', snap.todayStatusText, snap.checkedInToday ? badgeTone.fg : primaryFg, { size: isLarge ? 13 : 12, weight: 'semibold' }),
+      makeWidgetRow('登录凭证', snap.authShortStatus, authTone.fg, { size: isLarge ? 13 : 12, weight: 'semibold' }),
+      makeWidgetRow('积分与年签', snap.statsSummary, primaryFg, { size: isLarge ? 12.5 : 11.5, weight: 'medium', family: 'Menlo' }),
+    ];
+    if (isLarge) {
+      rows.push(makeWidgetRow('最近执行', snap.lastSummary, secondaryFg, { size: 12, weight: 'regular' }));
+    }
+    body = {
+      type: 'stack',
+      direction: 'column',
+      gap: isLarge ? 10 : 7,
+      padding: isLarge ? [12, 14, 12, 14] : [8, 12, 8, 12],
+      borderRadius: 12,
+      backgroundColor: cardBg,
+      children: rows,
+    };
+  }
+
+  const footer = isSmall
+    ? {
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      children: [
+        makeWidgetText('每日自动签到', { size: 10 }, mutedFg),
+        { type: 'spacer' },
+        makeWidgetText(snap.lastTimeShort, { size: 10, family: 'Menlo' }, mutedFg),
+      ],
+    }
+    : {
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      children: [
+        makeWidgetText('每日定时自动签到 · MITM 捕获', { size: isLarge ? 11 : 10 }, mutedFg),
+        { type: 'spacer' },
+        makeWidgetText(`刷新 ${formatUtc8(nowMs).slice(11)}`, { size: isLarge ? 11 : 10, family: 'Menlo' }, mutedFg, { textAlign: 'right' }),
+      ],
+    };
+
+  return {
+    type: 'widget',
+    refreshAfter,
+    padding: isSmall ? [10, 11, 10, 11] : (isLarge ? 14 : [10, 14, 10, 14]),
+    gap: isSmall ? 5 : (isLarge ? 10 : 6),
+    backgroundColor: widgetBg,
+    children: [header, body, { type: 'spacer' }, footer],
+  };
+}
+
+export default async function (ctx = {}) {
+  const mode = ctx?.env?.MODE;
+  if (mode === 'notification-test') {
+    safeNotify(ctx, {
+      title: '华住会通知测试',
+      body: 'Egern 通知脚本已成功运行。',
+      sound: false,
+      duration: 8,
+    });
+    return {
+      type: 'widget',
+      children: [
+        {
+          type: 'text',
+          text: '通知测试已发送',
+          font: { size: 'body', weight: 'semibold' },
+          textColor: '#24352A',
+        },
+      ],
+      backgroundColor: '#E8F3EC',
+      padding: 16,
+    };
+  }
+
+  if (mode === 'http-status') {
+    const snap = await getStatusSnapshot(ctx);
+    if (wantsJsonResponse(ctx)) {
+      return sendSyntheticResponse(ctx, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ ok: true, ...snap }),
+      });
+    }
+    return sendSyntheticResponse(ctx, {
+      status: 200,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      body: renderHtmlPage('华住会每日签到 · 状态', snap),
+    });
+  }
+
+  if (mode === 'http-checkin') {
+    let actionResult;
+    try {
+      actionResult = await checkin(ctx, { manual: true });
+    } catch (error) {
+      const message = sanitizeMessage(error instanceof Error ? error.message : String(error));
+      actionResult = {
+        at: new Date().toISOString(),
+        date: formatUtc8(Date.now()).slice(0, 10),
+        ok: false,
+        status: 'error',
+        message,
+      };
+      await writeJSON(ctx, KEYS.lastResult, actionResult);
+      safeNotify(ctx, {
+        title: '华住会每日签到失败',
+        body: message,
+        sound: true,
+        duration: 8,
+      });
+    }
+    const snap = await getStatusSnapshot(ctx, Date.now(), actionResult);
+    if (wantsJsonResponse(ctx)) {
+      return sendSyntheticResponse(ctx, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ ok: Boolean(actionResult.ok), result: actionResult, status: snap }),
+      });
+    }
+    return sendSyntheticResponse(ctx, {
+      status: 200,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      body: renderHtmlPage('华住会每日签到 · 结果', snap, actionResult),
+    });
+  }
+
+  if (mode === 'status') {
+    return buildStatusWidget(ctx);
+  }
+
+  try {
+    switch (mode) {
+      case 'capture-request':
+        await captureRequest(ctx);
+        return;
+      case 'capture-response-cookie':
+        await captureResponseCookie(ctx);
+        return;
+      case 'checkin-manual': {
+        const res = await checkin(ctx, { manual: true });
+        return buildStatusWidget(ctx, Date.now(), res);
+      }
+      case 'checkin':
+      default:
+        return await checkin(ctx, { manual: false });
+    }
+  } catch (error) {
+    const message = sanitizeMessage(error instanceof Error ? error.message : String(error));
+    const isCheckin = !mode || mode === 'checkin' || mode === 'checkin-manual';
+    if (isCheckin) {
+      const errRecord = {
+        at: new Date().toISOString(),
+        date: formatUtc8(Date.now()).slice(0, 10),
+        ok: false,
+        status: 'error',
+        message,
+      };
+      await writeJSON(ctx, KEYS.lastResult, errRecord);
+      if (mode === 'checkin-manual' || settingEnabled(ctx, SETTINGS.checkinNotify)) {
+        safeNotify(ctx, {
+          title: '华住会每日签到失败',
+          body: message,
+          sound: true,
+          duration: 8,
+        });
+      }
+      if (mode === 'checkin-manual') {
+        return buildStatusWidget(ctx, Date.now(), errRecord);
+      }
+    }
+    throw error;
+  }
+}

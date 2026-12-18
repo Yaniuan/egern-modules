@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node --check modules/exchange-rate/exchange-rate.js && node --check modules/hetune-checkin/hetune-checkin.js && node --check modules/yjb-fund/yjb-fund.js",
-    "test": "node --test tests/exchange-rate.test.mjs tests/hetune-checkin.test.mjs && node tests/yjb-fund.test.mjs"
+    "check": "node --check modules/exchange-rate/exchange-rate.js && node --check modules/hetune-checkin/hetune-checkin.js && node --check modules/huazhu-checkin/huazhu-checkin.js && node --check modules/yjb-fund/yjb-fund.js",
+    "test": "node --test tests/exchange-rate.test.mjs tests/hetune-checkin.test.mjs tests/huazhu-checkin.test.mjs && node tests/yjb-fund.test.mjs"
   }
 }

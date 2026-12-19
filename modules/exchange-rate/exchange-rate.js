@@ -6,6 +6,16 @@ const MAX_REFRESH_MINUTES = 1440;
 const FALLBACK_RETRY_MINUTES = 5;
 const HTTP_TIMEOUT_MS = 6000;
 const CACHE_KEY_PREFIX = 'egern_fx_cache_v1_';
+const HISTORY_KEY_PREFIX = 'egern_fx_history_v1_';
+const ALERT_STATE_KEY = 'egern_fx_alert_state_v1';
+const DEFAULT_ALERT_LOOKBACK_DAYS = 30;
+const MIN_ALERT_LOOKBACK_DAYS = 2;
+const MAX_ALERT_LOOKBACK_DAYS = 365;
+const HISTORY_MAX_DAYS = 400;
+const ALERT_STATE_MAX_ENTRIES = 200;
+const EXTREME_EPSILON = 1e-12;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FRANKFURTER_SERIES_BASE_URL = 'https://api.frankfurter.dev/v1';
 
 export const CURRENCY_META = {
   CNY: { name: '人民币', symbol: '¥' },
@@ -214,6 +224,35 @@ export function parseConfig(env = {}) {
   const widgetTitle = String(safeEnv.WIDGET_TITLE ?? '').trim() || '实时汇率';
   const policy = String(safeEnv.POLICY ?? '').trim();
 
+  const rawAlertEnabled = String(safeEnv.ALERT_ENABLED ?? '').trim().toLowerCase();
+  const alertEnabled = !['false', '0', 'no', 'off'].includes(rawAlertEnabled);
+
+  const alertLookbackDays = clampInt(
+    safeEnv.ALERT_LOOKBACK_DAYS,
+    MIN_ALERT_LOOKBACK_DAYS,
+    MAX_ALERT_LOOKBACK_DAYS,
+    DEFAULT_ALERT_LOOKBACK_DAYS,
+  );
+
+  const rawAlertCurrencies = String(safeEnv.ALERT_CURRENCIES ?? '').trim();
+  let alertCurrencies = [];
+  if (rawAlertCurrencies) {
+    const alertSeen = new Set([baseCurrency]);
+    for (const token of rawAlertCurrencies.split(/[\s,，;/|]+/)) {
+      const code = token.trim().toUpperCase();
+      if (isValidCurrencyCode(code) && !alertSeen.has(code)) {
+        alertSeen.add(code);
+        alertCurrencies.push(code);
+      }
+    }
+  }
+  if (alertCurrencies.length === 0) {
+    alertCurrencies = [...parsedCurrencies];
+  }
+
+  const rawAlertTypes = String(safeEnv.ALERT_TYPES ?? '').trim().toLowerCase();
+  const alertTypes = rawAlertTypes === 'high' || rawAlertTypes === 'low' ? rawAlertTypes : 'both';
+
   return {
     baseCurrency,
     currencies: parsedCurrencies,
@@ -221,6 +260,10 @@ export function parseConfig(env = {}) {
     refreshMinutes,
     widgetTitle,
     policy,
+    alertEnabled,
+    alertLookbackDays,
+    alertCurrencies,
+    alertTypes,
   };
 }
 
@@ -419,6 +462,524 @@ function hasAllCurrencies(rates, currencies) {
   return countMatchedCurrencies(rates, currencies) === currencies.length;
 }
 
+export function isValidIsoDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y
+    && dt.getUTCMonth() === m - 1
+    && dt.getUTCDate() === d
+  );
+}
+
+export function shiftIsoDate(isoDate, deltaDays) {
+  if (!isValidIsoDate(isoDate) || !Number.isFinite(deltaDays)) return '';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + Math.trunc(deltaDays)));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+export function diffIsoDays(dateA, dateB) {
+  if (!isValidIsoDate(dateA) || !isValidIsoDate(dateB)) return NaN;
+  const [ay, am, ad] = dateA.split('-').map(Number);
+  const [by, bm, bd] = dateB.split('-').map(Number);
+  return Math.round((Date.UTC(ay, am - 1, ad) - Date.UTC(by, bm - 1, bd)) / DAY_MS);
+}
+
+/**
+ * 解析 Frankfurter 时间序列接口响应（按日期升序返回有效条目）。
+ */
+export function parseFrankfurterSeries(payload, baseCurrency) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Frankfurter 时间序列响应格式错误');
+  }
+  const expectedBase = String(baseCurrency || DEFAULT_BASE_CURRENCY).trim().toUpperCase();
+  if (payload.base && String(payload.base).trim().toUpperCase() !== expectedBase) {
+    throw new Error(`Frankfurter 基准货币不匹配: 期望 ${expectedBase}，实际 ${payload.base}`);
+  }
+  const rawRatesByDate = payload.rates;
+  if (!rawRatesByDate || typeof rawRatesByDate !== 'object' || Array.isArray(rawRatesByDate)) {
+    throw new Error('Frankfurter 时间序列缺少 rates 对象');
+  }
+  const entries = [];
+  for (const [rawDate, rawMap] of Object.entries(rawRatesByDate)) {
+    const date = String(rawDate).trim();
+    if (!isValidIsoDate(date)) continue;
+    const rates = normalizeRateMap(rawMap);
+    if (!rates) continue;
+    entries.push({ date, rates });
+  }
+  entries.sort((a, b) => a.date.localeCompare(b.date));
+  return entries;
+}
+
+export async function fetchFrankfurterHistory(ctx, config, startDate, endDate, currencies) {
+  if (!ctx || !ctx.http || typeof ctx.http.get !== 'function') {
+    return null;
+  }
+  if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate) || !Array.isArray(currencies) || currencies.length === 0) {
+    return null;
+  }
+  const base = encodeURIComponent(config.baseCurrency);
+  const symbols = encodeURIComponent(currencies.join(','));
+  const url = `${FRANKFURTER_SERIES_BASE_URL}/${startDate}..${endDate}?base=${base}&symbols=${symbols}`;
+  const options = {
+    headers: {
+      Accept: 'application/json',
+      'User-Agent': 'Egern-ExchangeRate-Widget/1.0',
+    },
+    timeout: HTTP_TIMEOUT_MS,
+  };
+  if (config.policy) {
+    options.policy = config.policy;
+  }
+
+  try {
+    const response = await withTimeout(
+      ctx.http.get(url, options),
+      HTTP_TIMEOUT_MS,
+      'Frankfurter History',
+    );
+    if (!response || typeof response.status !== 'number' || response.status < 200 || response.status >= 300) {
+      return null;
+    }
+    const payload = await withTimeout(
+      response.json(),
+      HTTP_TIMEOUT_MS,
+      'Frankfurter History JSON',
+    );
+    const series = parseFrankfurterSeries(payload, config.baseCurrency);
+    if (series.length === 0) return null;
+    return {
+      sourceId: 'frankfurter',
+      sourceName: 'Frankfurter (ECB)',
+      sourceShortName: 'Frankfurter',
+      series,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function readLocalHistory(ctx, baseCurrency) {
+  if (!ctx?.storage || typeof ctx.storage.getJSON !== 'function') return [];
+  const key = `${HISTORY_KEY_PREFIX}${String(baseCurrency || DEFAULT_BASE_CURRENCY).toUpperCase()}`;
+  try {
+    const raw = await ctx.storage.getJSON(key);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+    const entries = [];
+    for (const [rawDate, rawMap] of Object.entries(raw)) {
+      const date = String(rawDate).trim();
+      if (!isValidIsoDate(date)) continue;
+      const rates = normalizeRateMap(rawMap);
+      if (!rates) continue;
+      entries.push({ date, rates });
+    }
+    entries.sort((a, b) => a.date.localeCompare(b.date));
+    return entries;
+  } catch {
+    return [];
+  }
+}
+
+export async function recordLocalHistory(ctx, baseCurrency, dateStr, rates) {
+  if (!ctx?.storage || typeof ctx.storage.getJSON !== 'function' || typeof ctx.storage.setJSON !== 'function') {
+    return;
+  }
+  const date = String(dateStr || '').trim();
+  const normalizedRates = normalizeRateMap(rates);
+  if (!isValidIsoDate(date) || !normalizedRates) return;
+
+  const key = `${HISTORY_KEY_PREFIX}${String(baseCurrency || DEFAULT_BASE_CURRENCY).toUpperCase()}`;
+  try {
+    const existing = await ctx.storage.getJSON(key);
+    const history = existing && typeof existing === 'object' && !Array.isArray(existing) ? { ...existing } : {};
+    const prevDay = normalizeRateMap(history[date]) || {};
+    history[date] = { ...prevDay, ...normalizedRates };
+
+    const validDates = Object.keys(history).filter(isValidIsoDate).sort();
+    const latestDate = validDates[validDates.length - 1];
+    const cutoffDate = latestDate ? shiftIsoDate(latestDate, -(HISTORY_MAX_DAYS - 1)) : '';
+    const keptDates = validDates
+      .filter((d) => !cutoffDate || d >= cutoffDate)
+      .slice(-HISTORY_MAX_DAYS);
+
+    const pruned = {};
+    for (const d of keptDates) {
+      const cleanMap = normalizeRateMap(history[d]);
+      if (cleanMap) pruned[d] = cleanMap;
+    }
+    await ctx.storage.setJSON(key, pruned);
+  } catch {
+    // 忽略历史写入异常，避免影响主流程
+  }
+}
+
+/**
+ * 评估单个币种在当前展示方向下是否创近 N 天新高或新低。
+ * 历史数据缺失、无效或覆盖窗口不足时严格返回 status: 'unknown'，绝不臆造极值。
+ */
+export function evaluateCurrencyExtreme({
+  code,
+  displayMode = 'to_base',
+  lookbackDays = DEFAULT_ALERT_LOOKBACK_DAYS,
+  series = [],
+  source = 'local',
+}) {
+  const safeCode = String(code || '').trim().toUpperCase();
+  const safeDays = clampInt(lookbackDays, MIN_ALERT_LOOKBACK_DAYS, MAX_ALERT_LOOKBACK_DAYS, DEFAULT_ALERT_LOOKBACK_DAYS);
+  const baseResult = {
+    code: safeCode,
+    status: 'unknown',
+    reason: '',
+    source,
+    displayMode: displayMode === 'from_base' ? 'from_base' : 'to_base',
+    lookbackDays: safeDays,
+    currentDate: '',
+    currentValue: null,
+    prevMax: null,
+    prevMaxDate: '',
+    prevMin: null,
+    prevMinDate: '',
+    windowStartDate: '',
+    earliestDate: '',
+    sampleCount: 0,
+  };
+
+  if (!isValidCurrencyCode(safeCode) || !Array.isArray(series) || series.length === 0) {
+    return { ...baseResult, reason: 'no_data' };
+  }
+
+  // 按日期去重（同日保留最后一条有效记录）并升序排列
+  const byDate = new Map();
+  for (const item of series) {
+    if (!item || typeof item !== 'object' || !isValidIsoDate(item.date)) continue;
+    const rawRate = item.rates ? item.rates[safeCode] : null;
+    const displayRate = computeDisplayRate(rawRate, baseResult.displayMode);
+    if (!Number.isFinite(displayRate) || displayRate <= 0) continue;
+    byDate.set(item.date, displayRate);
+  }
+
+  const points = [...byDate.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([date, value]) => ({ date, value }));
+
+  if (points.length === 0) {
+    return { ...baseResult, reason: 'no_data' };
+  }
+
+  const current = points[points.length - 1];
+  const windowStartDate = shiftIsoDate(current.date, -(safeDays - 1));
+  const baselinePoints = points.filter((p) => p.date >= windowStartDate && p.date < current.date);
+
+  const minPriorCount = source === 'frankfurter'
+    ? (safeDays >= 7 ? 2 : 1)
+    : Math.min(safeDays - 1, 2);
+  const maxStartLagDays = source === 'frankfurter' ? 4 : 1;
+  const maxAllowedEarliest = shiftIsoDate(windowStartDate, maxStartLagDays);
+
+  if (baselinePoints.length < minPriorCount) {
+    return {
+      ...baseResult,
+      reason: 'insufficient_points',
+      currentDate: current.date,
+      currentValue: current.value,
+      windowStartDate,
+      earliestDate: baselinePoints[0]?.date || current.date,
+      sampleCount: baselinePoints.length + 1,
+    };
+  }
+
+  if (baselinePoints[0].date > maxAllowedEarliest) {
+    return {
+      ...baseResult,
+      reason: 'insufficient_coverage',
+      currentDate: current.date,
+      currentValue: current.value,
+      windowStartDate,
+      earliestDate: baselinePoints[0].date,
+      sampleCount: baselinePoints.length + 1,
+    };
+  }
+
+  let prevMax = baselinePoints[0];
+  let prevMin = baselinePoints[0];
+  for (let i = 1; i < baselinePoints.length; i += 1) {
+    const pt = baselinePoints[i];
+    if (pt.value > prevMax.value) prevMax = pt;
+    if (pt.value < prevMin.value) prevMin = pt;
+  }
+
+  let status = 'normal';
+  if (current.value > prevMax.value + EXTREME_EPSILON) {
+    status = 'high';
+  } else if (current.value < prevMin.value - EXTREME_EPSILON) {
+    status = 'low';
+  }
+
+  return {
+    ...baseResult,
+    status,
+    reason: '',
+    currentDate: current.date,
+    currentValue: current.value,
+    prevMax: prevMax.value,
+    prevMaxDate: prevMax.date,
+    prevMin: prevMin.value,
+    prevMinDate: prevMin.date,
+    windowStartDate,
+    earliestDate: baselinePoints[0].date,
+    sampleCount: baselinePoints.length + 1,
+  };
+}
+
+async function readAlertState(ctx) {
+  if (!ctx?.storage || typeof ctx.storage.getJSON !== 'function') return { keys: [] };
+  try {
+    const state = await ctx.storage.getJSON(ALERT_STATE_KEY);
+    if (!state || !Array.isArray(state.keys)) return { keys: [] };
+    return { keys: state.keys.filter((k) => typeof k === 'string') };
+  } catch {
+    return { keys: [] };
+  }
+}
+
+async function writeAlertState(ctx, keys) {
+  if (!ctx?.storage || typeof ctx.storage.setJSON !== 'function') return;
+  try {
+    await ctx.storage.setJSON(ALERT_STATE_KEY, {
+      keys: keys.slice(-ALERT_STATE_MAX_ENTRIES),
+    });
+  } catch {
+    // 忽略去重状态写入异常
+  }
+}
+
+function safeNotify(ctx, options) {
+  if (!ctx || typeof ctx.notify !== 'function') return false;
+  try {
+    ctx.notify(options);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function formatExtremeLine(result, baseCurrency) {
+  const pairText = result.displayMode === 'from_base'
+    ? `1 ${baseCurrency} = ${formatRate(result.currentValue)} ${result.code}`
+    : `1 ${result.code} = ${formatRate(result.currentValue)} ${baseCurrency}`;
+  const label = result.status === 'high'
+    ? `近${result.lookbackDays}天新高`
+    : `近${result.lookbackDays}天新低`;
+  const refText = result.status === 'high'
+    ? `前高 ${formatRate(result.prevMax)} (${result.prevMaxDate})`
+    : `前低 ${formatRate(result.prevMin)} (${result.prevMinDate})`;
+  const sourceLabel = result.source === 'frankfurter' ? 'ECB' : '本地积累';
+  return `${result.code} ${label}：${pairText} | ${refText} | ${sourceLabel} ${result.earliestDate}~${result.currentDate}`;
+}
+
+/**
+ * 执行近 N 天汇率新高/新低检查并发送去重通知。
+ */
+export async function runAlertCheck(ctx = {}, options = {}) {
+  const { manual = false, nowMs = Date.now(), providers = PROVIDERS } = options;
+  const config = parseConfig(ctx.env || {});
+  if (!manual && !config.alertEnabled) {
+    return { skipped: true, reason: 'disabled', config, results: [], triggered: [], notified: false };
+  }
+
+  const todayDate = formatUtc8DateTime(nowMs, true).slice(0, 10);
+  const startDate = shiftIsoDate(todayDate, -(config.alertLookbackDays + 5));
+  const frankHistory = await fetchFrankfurterHistory(
+    ctx,
+    config,
+    startDate,
+    todayDate,
+    config.alertCurrencies,
+  );
+
+  const results = [];
+  const fallbackCurrencies = [];
+
+  for (const code of config.alertCurrencies) {
+    const hasFrankPoints = Boolean(
+      frankHistory?.series?.some((entry) => Number.isFinite(entry.rates?.[code]) && entry.rates[code] > 0),
+    );
+    if (hasFrankPoints) {
+      results.push(
+        evaluateCurrencyExtreme({
+          code,
+          displayMode: config.displayMode,
+          lookbackDays: config.alertLookbackDays,
+          series: frankHistory.series,
+          source: 'frankfurter',
+        }),
+      );
+    } else {
+      fallbackCurrencies.push(code);
+    }
+  }
+
+  if (fallbackCurrencies.length > 0) {
+    // 为非 ECB 覆盖或 Frankfurter 不可用的币种拉取实时汇率并记录本地日快照
+    await loadRates(ctx, { ...config, currencies: fallbackCurrencies }, nowMs, providers);
+    const localSeries = await readLocalHistory(ctx, config.baseCurrency);
+    for (const code of fallbackCurrencies) {
+      results.push(
+        evaluateCurrencyExtreme({
+          code,
+          displayMode: config.displayMode,
+          lookbackDays: config.alertLookbackDays,
+          series: localSeries,
+          source: 'local',
+        }),
+      );
+    }
+  }
+
+  const triggered = results.filter((r) => {
+    if (r.status !== 'high' && r.status !== 'low') return false;
+    if (config.alertTypes === 'high') return r.status === 'high';
+    if (config.alertTypes === 'low') return r.status === 'low';
+    return true;
+  });
+
+  const alertState = await readAlertState(ctx);
+  const seenKeys = new Set(alertState.keys);
+  const newAlerts = [];
+  const nextKeys = [...alertState.keys];
+
+  for (const item of triggered) {
+    const key = `${config.baseCurrency}|${config.displayMode}|${config.alertLookbackDays}|${item.code}|${item.currentDate}|${item.status}`;
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      nextKeys.push(key);
+      newAlerts.push(item);
+    }
+  }
+
+  let notified = false;
+  if (newAlerts.length > 0) {
+    const body = newAlerts.map((item) => formatExtremeLine(item, config.baseCurrency)).join('\n');
+    notified = safeNotify(ctx, {
+      title: `汇率极值提醒（近${config.alertLookbackDays}天）`,
+      body,
+      sound: true,
+      duration: 8,
+    });
+    await writeAlertState(ctx, nextKeys);
+  }
+
+  return {
+    skipped: false,
+    reason: '',
+    checkedAt: new Date(nowMs).toISOString(),
+    config,
+    results,
+    triggered,
+    newAlerts,
+    notified,
+  };
+}
+
+function renderAlertSummaryWidget(report, nowMs = Date.now()) {
+  const config = report.config || parseConfig({});
+  const triggeredCount = report.triggered?.length || 0;
+  const normalCount = report.results.filter((r) => r.status === 'normal').length;
+  const unknownCount = report.results.filter((r) => r.status === 'unknown').length;
+  const badgeLabel = report.skipped
+    ? '已关闭'
+    : triggeredCount > 0
+      ? `触发 ${triggeredCount} 项`
+      : unknownCount === report.results.length
+        ? '历史不足'
+        : '无极值';
+  const badgeTone = report.skipped
+    ? PALETTE.status.cache_stale
+    : triggeredCount > 0
+      ? PALETTE.status.live
+      : unknownCount > 0
+        ? PALETTE.status.cache_stale
+        : PALETTE.status.cache_fresh;
+
+  const lines = report.skipped
+    ? [makeText('已关闭定时提醒检查', { size: 12 }, PALETTE.secondary)]
+    : report.triggered.length > 0
+      ? report.triggered.slice(0, 4).map((r) => (
+        makeText(
+          `${r.code} ${r.status === 'high' ? '新高' : '新低'} · ${formatRate(r.currentValue)} (${r.currentDate})`,
+          { size: 11.5, family: 'Menlo', weight: 'semibold' },
+          PALETTE.primary,
+        )
+      ))
+      : [
+        makeText(
+          `正常 ${normalCount} · 覆盖不足/未知 ${unknownCount}`,
+          { size: 12, weight: 'medium' },
+          PALETTE.secondary,
+        ),
+      ];
+
+  return {
+    type: 'widget',
+    padding: [10, 14, 10, 14],
+    gap: 6,
+    backgroundColor: PALETTE.widgetBg,
+    refreshAfter: new Date(nowMs + 60 * 60 * 1000).toISOString(),
+    children: [
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 6,
+        children: [
+          makeText(`汇率极值检查 · 近${config.alertLookbackDays}天`, { size: 13, weight: 'bold' }, PALETTE.primary),
+          { type: 'spacer' },
+          {
+            type: 'stack',
+            direction: 'row',
+            alignItems: 'center',
+            padding: [2, 6, 2, 6],
+            borderRadius: 999,
+            backgroundColor: badgeTone.bg,
+            children: [
+              makeText(badgeLabel, { size: 10, weight: 'semibold' }, badgeTone.fg),
+            ],
+          },
+        ],
+      },
+      {
+        type: 'stack',
+        direction: 'column',
+        gap: 4,
+        padding: [8, 12, 8, 12],
+        borderRadius: 10,
+        backgroundColor: PALETTE.cardBg,
+        children: lines,
+      },
+      { type: 'spacer' },
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        children: [
+          makeText(
+            report.notified ? '已发送极值通知' : (triggeredCount > 0 ? '今日已提醒（已去重）' : '未触发通知'),
+            { size: 10 },
+            PALETTE.muted,
+          ),
+          { type: 'spacer' },
+          makeText(formatUtc8DateTime(nowMs, false), { size: 10, family: 'Menlo' }, PALETTE.muted),
+        ],
+      },
+    ],
+  };
+}
+
 /**
  * 结合 TTL 缓存与多源回退加载汇率数据。
  */
@@ -464,6 +1025,10 @@ export async function loadRates(ctx, config, nowMs = Date.now(), providers = PRO
       fetchedAt: nowMs,
     };
     await writeCache(ctx, cacheKey, record);
+    const snapshotDate = isValidIsoDate(live.rateDate)
+      ? live.rateDate
+      : formatUtc8DateTime(nowMs, true).slice(0, 10);
+    await recordLocalHistory(ctx, config.baseCurrency, snapshotDate, live.rates);
 
     return {
       status: live.isFallback ? 'live_fallback' : 'live',
@@ -1149,8 +1714,16 @@ export function renderWidget(result, config, widgetFamily = 'systemMedium') {
 }
 
 export default async function (ctx = {}) {
-  const config = parseConfig(ctx.env || {});
+  const mode = ctx?.env?.MODE;
   const nowMs = Date.now();
+  if (mode === 'alert-check') {
+    return runAlertCheck(ctx, { manual: false, nowMs });
+  }
+  if (mode === 'alert-manual') {
+    const report = await runAlertCheck(ctx, { manual: true, nowMs });
+    return renderAlertSummaryWidget(report, nowMs);
+  }
+  const config = parseConfig(ctx.env || {});
   const result = await loadRates(ctx, config, nowMs);
   const family = ctx.widgetFamily || 'systemMedium';
   return renderWidget(result, config, family);

@@ -42,7 +42,7 @@ egern-modules/
 
 | 模块名称 | 标识 (`slug`) | 类型 | 功能简介 | 远程导入链接（在 Egern 中单独添加） | 详细文档 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **实时汇率** | `exchange-rate` | 小组件 (`generic` + `widgets`) | 多免费免密钥数据源实时汇率看板，支持自适应尺寸/列数、等宽对齐、自定义基准货币与离线缓存回退 | [`exchange-rate.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.yaml) | [查看文档](./modules/exchange-rate/README.md) |
+| **实时汇率** | `exchange-rate` | 小组件 + 定时提醒 (`generic` + `schedule` + `widgets`) | 多免费免密钥数据源实时汇率看板，支持自适应尺寸/列数、等宽对齐、自定义基准货币、离线缓存回退与近 N 天新高/新低提醒 | [`exchange-rate.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.yaml) | [查看文档](./modules/exchange-rate/README.md) |
 | **河图每日签到** | `hetune-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获 `hetune.top` 登录 Cookie、Bearer 访问令牌与刷新令牌，并按 Cron 每日自动执行签到 | [`hetune-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-checkin/hetune-checkin.yaml) | [查看文档](./modules/hetune-checkin/README.md) |
 | **华住会每日签到** | `huazhu-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获华住会微信小程序 `appgw.huazhu.com` 的 `userToken` Cookie 与 `deviceToken`，支持预检、每日 Cron 自动签到、网页控制页与状态小组件 | [`huazhu-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.yaml) | [查看文档](./modules/huazhu-checkin/README.md) |
 | **养基宝持仓** | `yjb-fund` | 小组件 (`generic` + `widgets`) | 在桌面/锁屏小组件展示养基宝全部可用基金持仓、当日涨幅金额与涨跌幅、开休市状态及 Token 鉴权状态 | [`yjb-fund.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.yaml) | [查看文档](./modules/yjb-fund/README.md) |
@@ -60,7 +60,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-ra
 ```
 
 - 适用场景：桌面 / 锁屏快速查看人民币、美元、港币、欧元、日元、英镑等常用货币兑换比例。
-- 主要功能：内置 4 个免费免密钥汇率接口（`ExchangeRate-API`、`Currency-API jsDelivr`、`Frankfurter ECB`、`Currency-API CF Pages`）自动故障切换、按币种数量自适应排版与 `Menlo` 等宽列对齐、TTL 本地缓存及离线缓存兜底。
+- 主要功能：内置 4 个免费免密钥汇率接口（`ExchangeRate-API`、`Currency-API jsDelivr`、`Frankfurter ECB`、`Currency-API CF Pages`）自动故障切换、按币种数量自适应排版与 `Menlo` 等宽列对齐、TTL 本地缓存及离线缓存兜底，以及基于 Frankfurter 时间序列与本机日快照的**近 N 天新高/新低提醒**（历史覆盖不足时不误报）。
 - 完整参数与数据来源限制见：[modules/exchange-rate/README.md](./modules/exchange-rate/README.md)
 
 ### 2. 河图每日签到 (`hetune-checkin`)

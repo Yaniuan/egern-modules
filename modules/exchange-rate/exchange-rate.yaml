@@ -4,6 +4,9 @@ author: Yaniuan
 homepage: https://github.com/Yaniuan/egern-modules
 manual: https://github.com/Yaniuan/egern-modules/blob/main/modules/exchange-rate/README.md
 icon: dollarsign.arrow.circlepath
+compat_arguments:
+  ALERT_CRON: "0 9 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，控制汇率新高/新低提醒检查时间，默认每天 09:00 按设备时区执行。"
 
 env_schema:
   BASE_CURRENCY:
@@ -32,13 +35,50 @@ env_schema:
   POLICY:
     name: 请求策略组（可选）
     description: 填写 Egern 中已有的策略组名称；留空时使用默认直连/代理策略。
+  ALERT_ENABLED:
+    name: 启用新高/新低提醒
+    description: 控制每日定时检查近 N 天汇率极值并发送通知；关闭后不影响手动运行提醒检查脚本。
+    default_value: "true"
+    options:
+      - "true"
+      - "false"
+  ALERT_LOOKBACK_DAYS:
+    name: 极值回看窗口 N（天）
+    description: 按自然日回看近 N 天（含当前数据日期，2-365 整数），默认 30 天。历史数据覆盖不足时不会发送提醒。
+    default_value: "30"
+  ALERT_CURRENCIES:
+    name: 提醒币种列表（可选）
+    description: 英文逗号分隔的 3 位货币代码；留空时默认检查 CURRENCIES 中的全部展示货币。
+  ALERT_TYPES:
+    name: 提醒极值类型
+    description: 按当前 DISPLAY_MODE 换算方向判断新高/新低：both 两者都提醒，high 仅新高，low 仅新低。
+    default_value: "both"
+    options:
+      - "both"
+      - "high"
+      - "low"
 
 scriptings:
   - generic:
       name: exchange-rate
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261214-5
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261219-1
       update_interval: 86400
       timeout: 20
+  - schedule:
+      name: exchange-rate-alert
+      cron: "{{{ALERT_CRON}}}"
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261219-1
+      update_interval: 86400
+      env:
+        MODE: "alert-check"
+      timeout: 25
+  - generic:
+      name: exchange-rate-alert-manual
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261219-1
+      update_interval: 86400
+      env:
+        MODE: "alert-manual"
+      timeout: 25
 
 widgets:
   - name: 实时汇率

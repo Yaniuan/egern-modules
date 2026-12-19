@@ -10,6 +10,7 @@
 - **灵活自定义配置**：通过 `env_schema` 在 Egern App 内直接图形化配置基准货币、展示币种列表、换算方向、刷新间隔与策略组。
 - **简洁中文多尺寸界面**：适配 `systemSmall`、`systemMedium`、`systemLarge`、`systemExtraLarge` 及锁屏 `accessoryInline` / `accessoryCircular` / `accessoryRectangular` 小组件，支持浅色/深色模式自适应。
 - **智能缓存与状态提示**：使用 `ctx.storage` 本地缓存汇率数据并在 `refreshAfter` 控制下定时刷新；所有接口异常时回退上次成功缓存，并在界面明确标注 **`本地缓存`** / **`离线缓存`** / **`备用源`** 状态。
+- **近 N 天汇率新高/新低提醒**：定时检查目标币种是否突破近 `N` 天（默认 30 天）历史极值并发送去重通知；优先使用 Frankfurter (ECB) 带日期时间序列同源比对，非 ECB 币种自动回退至本机累计日快照，历史覆盖不足时严格视为未知且不误报。
 
 ---
 
@@ -41,6 +42,11 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-ra
 | `REFRESH_MINUTES` | `60` | `5`–`1440` 整数 | 缓存有效期与建议刷新间隔（分钟）。受 iOS WidgetKit 调度预算限制，实际后台刷新时间由系统统筹安排。 |
 | `WIDGET_TITLE` | `实时汇率` | 任意文本 | 小组件顶部标题。 |
 | `POLICY` | *(留空)* | Egern 策略组名 | 为汇率 API 请求指定代理/分流策略组，留空则沿用默认路由。 |
+| `ALERT_CRON` | `0 9 * * *` | 标准 5 字段 Cron（模块参数 `compat_arguments`） | 极值提醒定时检查时间，默认每天 `09:00` 按设备时区执行。 |
+| `ALERT_ENABLED` | `true` | `true` / `false` | 控制每日定时检查近 N 天汇率极值并发送通知；关闭后不影响手动运行 `exchange-rate-alert-manual`。 |
+| `ALERT_LOOKBACK_DAYS` | `30` | `2`–`365` 整数 | 自然日回看窗口 `N`（含当前数据日期），默认 30 天。 |
+| `ALERT_CURRENCIES` | *(留空)* | 英文逗号分隔货币代码 | 指定参与极值检查的币种；留空时默认与 `CURRENCIES` 相同。 |
+| `ALERT_TYPES` | `both` | `both` / `high` / `low` | 按当前 `DISPLAY_MODE` 换算方向判断：`both` 新高与新低都提醒，`high` 仅新高，`low` 仅新低。 |
 
 ---
 
@@ -86,3 +92,20 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-ra
 - **本地缓存**（青色）：命中 `REFRESH_MINUTES` 有效期内的本地缓存，未发起外部请求。
 - **离线缓存**（琥珀色）：所有数据源本次均请求失败，已自动回退展示上次成功数据，并在 5 分钟后重试。
 - **请求失败**（红色）：首次运行或无历史缓存且全部接口不可用，5 分钟后自动重试。
+
+---
+
+## 近 N 天汇率新高/新低提醒说明
+
+1. **方向与极值口径**：严格基于当前 `DISPLAY_MODE` 的展示汇率判断（`to_base` 下 `1 USD = X CNY`，`X` 创新高表示美元兑人民币走强；`from_base` 下 `1 CNY = X JPY`，`X` 创新高表示人民币兑日元走强）。仅在严格突破前高/前低时触发提醒，**持平不提醒**。
+2. **数据来源与同源比较（避免跨源价差误报）**：
+   - **主历史源（ECB / Frankfurter）**：单次请求 `https://api.frankfurter.dev/v1/{start}..{end}?base={BASE}&symbols=...` 获取真实带日期的工作日时间序列，并在**同一序列内**比较最新日期与窗口内先前日期。
+   - **备用历史源（本机累计日快照）**：对 ECB 未覆盖的币种（如 `TWD`、`MOP`、`VND`、`AED`、`SAR`、`RUB`）或 Frankfurter 不可用时，模块会在每次拉取实时汇率时将日快照写入 `egern_fx_history_v1_{BASE}`（最多保留 400 天），用于后续极值评估。
+3. **回看窗口与覆盖不足保护**：
+   - 回看窗口为自然日 `[currentDate - (N - 1), currentDate]`，基准极值严格取 `currentDate` 之前的窗口内日期。
+   - **覆盖不足视为未知、不提醒**：
+     - Frankfurter（工作日数据）：窗口内需至少有先前 2 个数据点（`N < 7` 时至少 1 个），且最早基准日期不得晚于窗口起点后 4 天（兼容周末/节假日）；
+     - 本地累计快照：窗口内需至少有先前 `min(N - 1, 2)` 个数据点，且最早基准日期不得晚于窗口起点后 1 天。
+4. **通知去重与运行前提**：
+   - 通过 `egern_fx_alert_state_v1` 按 `基准|方向|N|币种|数据日期|极值类型` 去重，周末/节假日同一数据日期不会重复推送；通知正文包含币种与换算方向、前高/前低及日期、数据源和实际覆盖范围。
+   - `schedule` 定时检查（`exchange-rate-alert`）依赖 Egern 在设定时间点处于运行状态；也可随时手动运行 `exchange-rate-alert-manual` 查看检查摘要。

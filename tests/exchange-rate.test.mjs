@@ -15,6 +15,14 @@ import widgetMain, {
   resolveLayoutMetrics,
   buildAlignedRatioText,
   renderWidget,
+  isValidIsoDate,
+  shiftIsoDate,
+  diffIsoDays,
+  parseFrankfurterSeries,
+  recordLocalHistory,
+  readLocalHistory,
+  evaluateCurrencyExtreme,
+  runAlertCheck,
 } from '../modules/exchange-rate/exchange-rate.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -89,12 +97,29 @@ test('module YAML contains valid Egern module fields and consistent script bindi
   assert.match(yamlText, /^\s+CURRENCIES:/m);
   assert.match(yamlText, /^\s+DISPLAY_MODE:/m);
   assert.match(yamlText, /^\s+REFRESH_MINUTES:/m);
+  assert.match(yamlText, /^compat_arguments:/m);
+  assert.match(yamlText, /^\s+ALERT_CRON:\s*"0 9 \* \* \*"$/m);
+  assert.match(yamlText, /^\s+ALERT_ENABLED:/m);
+  assert.match(yamlText, /^\s+ALERT_LOOKBACK_DAYS:/m);
+  assert.match(yamlText, /^\s+ALERT_CURRENCIES:/m);
+  assert.match(yamlText, /^\s+ALERT_TYPES:/m);
   assert.match(yamlText, /^scriptings:/m);
   assert.match(yamlText, /^\s+-\s+generic:/m);
+  assert.match(yamlText, /^\s+-\s+schedule:/m);
+  assert.match(yamlText, /MODE:\s*"alert-check"/);
+  assert.match(yamlText, /MODE:\s*"alert-manual"/);
   assert.match(
     yamlText,
     /script_url:\s*https:\/\/raw\.githubusercontent\.com\/Yaniuan\/egern-modules\/main\/modules\/exchange-rate\/exchange-rate\.js(\?v=[^\s]+)?/,
   );
+  const scriptUrls = [...yamlText.matchAll(/script_url:\s*([^\s]+)/g)].map((m) => m[1]);
+  assert.equal(scriptUrls.length, 3);
+  for (const url of scriptUrls) {
+    assert.match(
+      url,
+      /^https:\/\/raw\.githubusercontent\.com\/Yaniuan\/egern-modules\/main\/modules\/exchange-rate\/exchange-rate\.js(\?v=[^\s]+)?$/,
+    );
+  }
   assert.match(yamlText, /^widgets:/m);
 
   const scriptNameInScripting = yamlText.match(/scriptings:\s*\n\s*-\s*generic:\s*\n\s*name:\s*([^\n]+)/)?.[1]?.trim();
@@ -499,4 +524,298 @@ test('live smoke test: fetches real rates from free APIs and renders widget', as
   const usdToCny = 1 / cached.rates.USD;
   assert.ok(usdToCny > 5 && usdToCny < 10, `unexpected USD->CNY rate: ${usdToCny}`);
   assert.ok(PROVIDERS.some((p) => p.id === cached.sourceId));
+});
+
+test('date helpers and parseFrankfurterSeries validate dates, base currency, and rates', () => {
+  assert.equal(isValidIsoDate('2026-12-19'), true);
+  assert.equal(isValidIsoDate('2026-02-30'), false);
+  assert.equal(isValidIsoDate('2026-13-01'), false);
+  assert.equal(isValidIsoDate('not-a-date'), false);
+  assert.equal(shiftIsoDate('2026-12-01', -1), '2026-11-30');
+  assert.equal(diffIsoDays('2026-12-19', '2026-12-10'), 9);
+
+  const parsed = parseFrankfurterSeries({
+    amount: 1,
+    base: 'CNY',
+    rates: {
+      '2026-12-03': { USD: 0.149 },
+      '2026-02-30': { USD: 0.15 },
+      '2026-12-01': { USD: 0.151, HKD: -1 },
+      '2026-12-02': { usd: 0.15, BAD1: 1, EUR: 0 },
+    },
+  }, 'CNY');
+  assert.equal(parsed.length, 3);
+  assert.deepEqual(parsed.map((x) => x.date), ['2026-12-01', '2026-12-02', '2026-12-03']);
+  assert.deepEqual(parsed[0].rates, { USD: 0.151 });
+  assert.deepEqual(parsed[1].rates, { USD: 0.15 });
+
+  assert.throws(() => parseFrankfurterSeries({ base: 'USD', rates: { '2026-12-01': { CNY: 7 } } }, 'CNY'));
+});
+
+test('parseConfig parses alert options with safe defaults and bounds', () => {
+  const def = parseConfig({});
+  assert.equal(def.alertEnabled, true);
+  assert.equal(def.alertLookbackDays, 30);
+  assert.deepEqual(def.alertCurrencies, ['USD', 'HKD', 'EUR', 'JPY', 'GBP']);
+  assert.equal(def.alertTypes, 'both');
+
+  const custom = parseConfig({
+    BASE_CURRENCY: 'CNY',
+    CURRENCIES: 'USD,HKD,EUR',
+    ALERT_ENABLED: 'false',
+    ALERT_LOOKBACK_DAYS: '1',
+    ALERT_CURRENCIES: 'jpy, cny, usd; invalid jpy',
+    ALERT_TYPES: 'high',
+  });
+  assert.equal(custom.alertEnabled, false);
+  assert.equal(custom.alertLookbackDays, 2);
+  assert.deepEqual(custom.alertCurrencies, ['JPY', 'USD']);
+  assert.equal(custom.alertTypes, 'high');
+
+  const over = parseConfig({ ALERT_LOOKBACK_DAYS: '999', ALERT_TYPES: 'LOW' });
+  assert.equal(over.alertLookbackDays, 365);
+  assert.equal(over.alertTypes, 'low');
+});
+
+test('evaluateCurrencyExtreme handles high/low, direction inversion, window boundaries, ties, and insufficient coverage', () => {
+  // 7-day window ending 2026-12-10 => [2026-12-04, 2026-12-10]
+  // Note: 2026-12-03 is OUTSIDE the 7-day window!
+  const series = [
+    { date: '2026-12-03', rates: { USD: 0.10 } }, // to_base = 10.0 (outside window, should be ignored)
+    { date: '2026-12-04', rates: { USD: 0.15 } }, // to_base = 6.6667
+    { date: '2026-12-05', rates: { USD: 0.145 } }, // to_base = 6.8966 (prev high in window)
+    { date: '2026-12-08', rates: { USD: 0.148 } }, // to_base = 6.7568
+    { date: '2026-12-10', rates: { USD: 0.14 } }, // to_base = 7.1429 (new 7-day high!)
+  ];
+
+  // to_base: 1 USD = X CNY -> X hits 7-day high
+  const highToBase = evaluateCurrencyExtreme({
+    code: 'USD',
+    displayMode: 'to_base',
+    lookbackDays: 7,
+    series,
+    source: 'frankfurter',
+  });
+  assert.equal(highToBase.status, 'high');
+  assert.equal(highToBase.currentDate, '2026-12-10');
+  assert.equal(highToBase.prevMaxDate, '2026-12-05');
+  assert.equal(highToBase.earliestDate, '2026-12-04');
+
+  // from_base: 1 CNY = X USD -> inverted, X hits 7-day low
+  const lowFromBase = evaluateCurrencyExtreme({
+    code: 'USD',
+    displayMode: 'from_base',
+    lookbackDays: 7,
+    series,
+    source: 'frankfurter',
+  });
+  assert.equal(lowFromBase.status, 'low');
+  assert.equal(lowFromBase.prevMinDate, '2026-12-05');
+
+  // Extreme INSIDE the window prevents false high alert
+  const blockedByInside = evaluateCurrencyExtreme({
+    code: 'USD',
+    displayMode: 'to_base',
+    lookbackDays: 10,
+    series,
+    source: 'frankfurter',
+  });
+  assert.equal(blockedByInside.status, 'normal');
+
+  // Exact tie returns normal (no alert)
+  const tieSeries = [
+    { date: '2026-12-04', rates: { USD: 0.145 } },
+    { date: '2026-12-07', rates: { USD: 0.15 } },
+    { date: '2026-12-10', rates: { USD: 0.145 } },
+  ];
+  assert.equal(
+    evaluateCurrencyExtreme({ code: 'USD', lookbackDays: 7, series: tieSeries, source: 'frankfurter' }).status,
+    'normal',
+  );
+
+  // Missing, single-point, and malformed series return unknown
+  assert.equal(
+    evaluateCurrencyExtreme({ code: 'USD', lookbackDays: 30, series: [], source: 'local' }).status,
+    'unknown',
+  );
+  assert.equal(
+    evaluateCurrencyExtreme({
+      code: 'USD',
+      lookbackDays: 30,
+      series: [{ date: '2026-12-10', rates: { USD: 0.14 } }],
+      source: 'local',
+    }).status,
+    'unknown',
+  );
+  assert.equal(
+    evaluateCurrencyExtreme({
+      code: 'USD',
+      lookbackDays: 7,
+      series: [
+        { date: 'bad', rates: { USD: 0.2 } },
+        { date: '2026-12-10', rates: { USD: NaN } },
+      ],
+      source: 'local',
+    }).status,
+    'unknown',
+  );
+
+  // Only 5 days of local history for a 30-day window => unknown (insufficient coverage)
+  const shortLocal = [
+    { date: '2026-12-06', rates: { TWD: 4.5 } },
+    { date: '2026-12-07', rates: { TWD: 4.4 } },
+    { date: '2026-12-08', rates: { TWD: 4.3 } },
+    { date: '2026-12-09', rates: { TWD: 4.2 } },
+    { date: '2026-12-10', rates: { TWD: 4.1 } },
+  ];
+  const shortEval = evaluateCurrencyExtreme({
+    code: 'TWD',
+    lookbackDays: 30,
+    series: shortLocal,
+    source: 'local',
+  });
+  assert.equal(shortEval.status, 'unknown');
+  assert.equal(shortEval.reason, 'insufficient_coverage');
+
+  // Frankfurter truncated window (starts way after windowStartDate) => unknown
+  const shortFrank = [
+    { date: '2026-12-06', rates: { USD: 0.15 } },
+    { date: '2026-12-09', rates: { USD: 0.148 } },
+    { date: '2026-12-10', rates: { USD: 0.14 } },
+  ];
+  const truncEval = evaluateCurrencyExtreme({
+    code: 'USD',
+    lookbackDays: 30,
+    series: shortFrank,
+    source: 'frankfurter',
+  });
+  assert.equal(truncEval.status, 'unknown');
+  assert.equal(truncEval.reason, 'insufficient_coverage');
+});
+
+test('runAlertCheck handles Frankfurter alerts, dedup, ALERT_TYPES, ALERT_ENABLED, mixed local fallback, and manual widget', async () => {
+  const nowMs = Date.parse('2026-12-10T09:00:00+08:00');
+  const storage = createMemoryStorage();
+  const notices = [];
+
+  // Seed 6 days of local history for TWD (not enough for 10-day window yet)
+  for (const [date, rate] of [
+    ['2026-12-05', 4.6],
+    ['2026-12-06', 4.58],
+    ['2026-12-07', 4.55],
+    ['2026-12-08', 4.52],
+    ['2026-12-09', 4.50],
+  ]) {
+    await recordLocalHistory({ storage }, 'CNY', date, { TWD: rate });
+  }
+
+  const mockHttp = {
+    async get(url) {
+      if (url.includes('api.frankfurter.dev/v1/')) {
+        return createMockResponse(200, {
+          amount: 1,
+          base: 'CNY',
+          start_date: '2026-11-25',
+          end_date: '2026-12-09',
+          rates: {
+            '2026-11-28': { USD: 0.150, EUR: 0.130 },
+            '2026-12-01': { USD: 0.148, EUR: 0.132 },
+            '2026-12-05': { USD: 0.147, EUR: 0.131 },
+            '2026-12-09': { USD: 0.140, EUR: 0.138 }, // to_base: USD new 10d high, EUR new 10d high? Wait 1/0.138 < 1/0.130 => EUR new 10d low!
+          },
+        });
+      }
+      if (url.includes('open.er-api.com')) {
+        return createMockResponse(200, {
+          result: 'success',
+          time_last_update_utc: 'Thu, 10 Dec 2026 00:00:00 +0000',
+          rates: { CNY: 1, TWD: 4.30 },
+        });
+      }
+      throw new Error(`unexpected URL: ${url}`);
+    },
+  };
+
+  const ctx = {
+    env: {
+      BASE_CURRENCY: 'CNY',
+      CURRENCIES: 'USD,EUR,TWD',
+      DISPLAY_MODE: 'to_base',
+      ALERT_LOOKBACK_DAYS: '10',
+      ALERT_TYPES: 'both',
+    },
+    storage,
+    http: mockHttp,
+    notify(n) {
+      notices.push(n);
+    },
+  };
+
+  // First run: USD high + EUR low triggered, TWD insufficient coverage => unknown (no alert for TWD)
+  const r1 = await runAlertCheck(ctx, { nowMs });
+  assert.equal(r1.skipped, false);
+  assert.equal(r1.newAlerts.length, 2);
+  assert.equal(r1.notified, true);
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /近10天/);
+  assert.match(notices[0].body, /USD 近10天新高/);
+  assert.match(notices[0].body, /1 USD = /);
+  assert.match(notices[0].body, /EUR 近10天新低/);
+  assert.match(notices[0].body, /ECB 2026-12-01~2026-12-09/);
+  assert.doesNotMatch(notices[0].body, /TWD/);
+
+  const twdResult1 = r1.results.find((r) => r.code === 'TWD');
+  assert.equal(twdResult1.status, 'unknown');
+
+  // Second run same data date: deduplicated (no duplicate notification)
+  const r2 = await runAlertCheck(ctx, { nowMs: nowMs + 60_000 });
+  assert.equal(r2.newAlerts.length, 0);
+  assert.equal(r2.notified, false);
+  assert.equal(notices.length, 1);
+
+  // ALERT_TYPES: 'high' filters out EUR low on a fresh storage state
+  const highOnlyNotices = [];
+  const rHighOnly = await runAlertCheck({
+    ...ctx,
+    env: { ...ctx.env, ALERT_TYPES: 'high' },
+    storage: createMemoryStorage(),
+    notify(n) {
+      highOnlyNotices.push(n);
+    },
+  }, { nowMs });
+  assert.deepEqual(rHighOnly.triggered.map((x) => x.code), ['USD']);
+  assert.equal(highOnlyNotices.length, 1);
+
+  // ALERT_ENABLED: 'false' skips scheduled check
+  const skipped = await runAlertCheck({
+    ...ctx,
+    env: { ...ctx.env, ALERT_ENABLED: 'false' },
+    http: { async get() { throw new Error('should not call http when disabled'); } },
+  }, { manual: false, nowMs });
+  assert.equal(skipped.skipped, true);
+
+  // Now backfill local TWD history to cover full 10-day window (2026-12-01..2026-12-10)
+  await recordLocalHistory({ storage }, 'CNY', '2026-12-01', { TWD: 4.70 });
+  const localAfter = await readLocalHistory({ storage }, 'CNY');
+  assert.equal(localAfter[0].date, '2026-12-01');
+
+  const r3 = await runAlertCheck({
+    ...ctx,
+    env: { ...ctx.env, ALERT_CURRENCIES: 'TWD' },
+  }, { nowMs: nowMs + 120_000 });
+  assert.equal(r3.triggered.length, 1);
+  assert.equal(r3.triggered[0].code, 'TWD');
+  assert.equal(r3.triggered[0].source, 'local');
+  assert.equal(r3.triggered[0].status, 'high'); // 1/4.30 > 1/4.50
+  assert.equal(r3.notified, true);
+  assert.match(notices[1].body, /TWD 近10天新高/);
+  assert.match(notices[1].body, /本地积累 2026-12-01~2026-12-10/);
+
+  // MODE: 'alert-manual' returns valid Widget DSL with zero flex
+  const manualWidget = await widgetMain({
+    ...ctx,
+    env: { ...ctx.env, MODE: 'alert-manual', ALERT_ENABLED: 'false' },
+  });
+  assertValidWidgetDsl(manualWidget);
+  assert.match(collectNodeText(manualWidget).join(' '), /汇率极值检查/);
 });

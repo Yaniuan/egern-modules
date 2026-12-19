@@ -55,15 +55,23 @@ const THEME = {
 };
 
 function text(value, size, weight, color, maxLines = 1, minScale = 0.7, extra = null) {
+  const font = { size, weight };
   const node = {
     type: 'text',
     text: String(value),
-    font: { size, weight },
+    font,
     textColor: color,
     maxLines,
     minScale,
   };
-  if (extra && typeof extra === 'object') Object.assign(node, extra);
+  if (extra && typeof extra === 'object') {
+    const rest = { ...extra };
+    if (rest.fontFamily) {
+      font.family = rest.fontFamily;
+      delete rest.fontFamily;
+    }
+    Object.assign(node, rest);
+  }
   return node;
 }
 
@@ -862,7 +870,7 @@ function rowsByDotColorAndIncome(rows, marketStatus, liveWindow) {
 }
 
 function fundNameNode(row, size, weight, colors, maxLines = 1, minScale = 0.6, liveWindow = true, marketStatus = '开市') {
-  const name = text(row.name, size, weight, colors.primary, maxLines, minScale, { flex: 1 });
+  const name = text(row.name, size, weight, colors.primary, maxLines, minScale);
   const dotSize = typeof size === 'number' && size <= 10 ? 8 : 9;
   return {
     type: 'stack',
@@ -924,7 +932,7 @@ function summaryCardNode(rows, dataStatus, family, denseLayout, colors) {
       children: [
         text(label, labelSize, 'medium', THEME.secondary, 1, 0.7),
         { type: 'spacer' },
-        text(formatNumber(amount), valueSize, 'bold', amountColor, 1, 0.6, { textAlign: 'right' }),
+        text(formatNumber(amount), valueSize, 'bold', amountColor, 1, 0.7, { textAlign: 'right', fontFamily: 'Menlo' }),
       ],
     };
   }
@@ -952,10 +960,10 @@ function summaryCardNode(rows, dataStatus, family, denseLayout, colors) {
         direction: 'column',
         alignItems: 'start',
         gap: 1,
-        flex: 1,
         children: leftChildren,
       },
-      text(formatNumber(amount), compactHero ? 14 : 18, 'bold', amountColor, 1, 0.55, { textAlign: 'right' }),
+      { type: 'spacer' },
+      text(formatNumber(amount), compactHero ? 14 : 18, 'bold', amountColor, 1, 0.65, { textAlign: 'right', fontFamily: 'Menlo' }),
     ],
   };
 }
@@ -1112,8 +1120,8 @@ function holdingRow(row, family, colors, options, liveWindow = true, marketStatu
       'semibold',
       result.dailyChangeColor,
       2,
-      0.5,
-      { textAlign: 'center' },
+      0.6,
+      { textAlign: 'center', fontFamily: 'Menlo' },
     );
   }
   if (family === 'accessoryRectangular') {
@@ -1126,8 +1134,8 @@ function holdingRow(row, family, colors, options, liveWindow = true, marketStatu
       alignItems: 'start',
       gap: 2,
       children: [
-        fundNameNode(row, 11, 'semibold', colors, 1, 0.55, liveWindow, marketStatus),
-        text(lineText, 10, 'semibold', result.dailyChangeColor, 1, 0.55),
+        fundNameNode(row, 11, 'semibold', colors, 1, 0.6, liveWindow, marketStatus),
+        text(lineText, 9.5, 'semibold', result.dailyChangeColor, 1, 0.7, { fontFamily: 'Menlo' }),
       ],
     };
   }
@@ -1135,12 +1143,12 @@ function holdingRow(row, family, colors, options, liveWindow = true, marketStatu
   const toneBg = pillBgFor(effectiveRowMetric(row));
   if (family === 'systemSmall') {
     const cardChildren = [
-      fundNameNode(row, 11.5, 'semibold', colors, 1, 0.55, liveWindow, marketStatus),
+      fundNameNode(row, 11.5, 'semibold', colors, 1, 0.6, liveWindow, marketStatus),
     ];
     if (!result.fields.length) {
       cardChildren.push(disabledFieldPill(true));
     } else {
-      cardChildren.push(text(result.fields[0].text, 11.5, 'bold', result.dailyChangeColor, 1, 0.6));
+      cardChildren.push(text(result.fields[0].text, 11, 'bold', result.dailyChangeColor, 1, 0.7, { fontFamily: 'Menlo' }));
       if (result.fields[1]) {
         cardChildren.push({
           type: 'stack',
@@ -1150,7 +1158,7 @@ function holdingRow(row, family, colors, options, liveWindow = true, marketStatu
           borderRadius: 6,
           backgroundColor: toneBg,
           children: [
-            text(result.fields[1].text, 10, 'semibold', result.dailyChangeColor, 1, 0.6),
+            text(result.fields[1].text, 9.5, 'semibold', result.dailyChangeColor, 1, 0.7, { fontFamily: 'Menlo' }),
           ],
         });
       }
@@ -1177,7 +1185,7 @@ function holdingRow(row, family, colors, options, liveWindow = true, marketStatu
       alignItems: 'end',
       gap: 2,
       children: [
-        text(result.fields[0].text, 11, 'bold', result.dailyChangeColor, 1, 0.65, { textAlign: 'right' }),
+        text(result.fields[0].text, 10.5, 'bold', result.dailyChangeColor, 1, 0.8, { textAlign: 'right', fontFamily: 'Menlo' }),
         ...(result.fields[1] ? [{
           type: 'stack',
           direction: 'row',
@@ -1186,14 +1194,13 @@ function holdingRow(row, family, colors, options, liveWindow = true, marketStatu
           borderRadius: 5,
           backgroundColor: toneBg,
           children: [
-            text(result.fields[1].text, 9.5, 'semibold', result.dailyChangeColor, 1, 0.65, { textAlign: 'right' }),
+            text(result.fields[1].text, 9.5, 'semibold', result.dailyChangeColor, 1, 0.8, { textAlign: 'right', fontFamily: 'Menlo' }),
           ],
         }] : []),
       ],
     };
 
   const mediumName = fundNameNode(row, 12.5, 'semibold', colors, 1, 0.6, liveWindow, marketStatus);
-  mediumName.flex = 1;
   return {
     type: 'stack',
     direction: 'row',
@@ -1206,6 +1213,7 @@ function holdingRow(row, family, colors, options, liveWindow = true, marketStatu
     borderColor: THEME.cardBorder,
     children: [
       mediumName,
+      { type: 'spacer' },
       rightNode,
     ],
   };
@@ -1214,8 +1222,7 @@ function holdingRow(row, family, colors, options, liveWindow = true, marketStatu
 function denseHoldingRow(row, colors, options, liveWindow = true, marketStatus = '开市', index = 0, metrics = null) {
   const m = metrics || resolveDenseMetrics('systemLarge', 6);
   const result = dailyChangeValue(row, true, colors, options);
-  const name = fundNameNode(row, m.nameSize, 'medium', colors, 1, 0.5, liveWindow, marketStatus);
-  name.flex = 1;
+  const name = fundNameNode(row, m.nameSize, 'medium', colors, 1, 0.6, liveWindow, marketStatus);
   const rightNode = !result.fields.length
     ? disabledFieldPill(true)
     : {
@@ -1232,8 +1239,8 @@ function denseHoldingRow(row, colors, options, liveWindow = true, marketStatus =
           'semibold',
           result.dailyChangeColor,
           1,
-          0.45,
-          { textAlign: 'right' },
+          0.75,
+          { textAlign: 'right', fontFamily: 'Menlo' },
         ),
       ],
     };
@@ -1249,6 +1256,7 @@ function denseHoldingRow(row, colors, options, liveWindow = true, marketStatus =
     borderColor: THEME.cardBorder,
     children: [
       name,
+      { type: 'spacer' },
       rightNode,
     ],
   };
@@ -1343,12 +1351,12 @@ function stateCardNode(state, resolvedDataStatus, tokenState, family) {
           direction: 'column',
           alignItems: 'start',
           gap: 2,
-          flex: 1,
           children: [
             text(variant.title, 13, 'semibold', THEME.primary, 1, 0.7),
             text(variant.subtitle, 10.5, 'regular', THEME.secondary, 1, 0.7),
           ],
         },
+        { type: 'spacer' },
       ],
     };
   }

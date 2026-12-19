@@ -1446,6 +1446,107 @@ async function testMitmAutoCaptureAndWidgetReuse() {
   assert.doesNotMatch(JSON.stringify(expiredTree), new RegExp(rotatedToken));
 }
 
+async function testTypographyAndAlignmentAcrossFamilies() {
+  function assertNoFlex(node, nodePath = 'widget') {
+    assert.equal(node.flex, undefined, `${nodePath}: must not use flex (WidgetKit vertical clipping risk)`);
+    if (Array.isArray(node.children)) {
+      node.children.forEach((child, idx) => assertNoFlex(child, `${nodePath}.children[${idx}]`));
+    }
+  }
+
+  const holdings = [
+    { fund_id: 901, money: 100000, short_name: '超大额增长精选混合基金' },
+    { fund_id: 902, money: 2000, short_name: '债券稳健A' },
+    { fund_id: 903, money: 5000, short_name: '纳斯达克科技指数联接' },
+    { fund_id: 904, money: 1000, short_name: '货币增强' },
+  ];
+  const makeCtx = (family, list = holdings) => ({
+    env: { YJB_TOKEN: 'test', YJB_SIGNING_SECRET: 'test' },
+    widgetFamily: family,
+    storage: storage(),
+    http: {
+      get: async (url) => {
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list });
+        if (url.includes('/increase-rate')) {
+          const id = Number(new URL(url).searchParams.get('fund_id'));
+          if (id === 901) return response({ weighted_increase_rate: 1.2, increase_amount: 1200.5, market_status: 'open' });
+          if (id === 902) return response({ weighted_increase_rate: -0.4, increase_amount: -8, market_status: 'open' });
+          if (id === 903) return response({ weighted_increase_rate: 0.01, increase_amount: 0.5, market_status: 'open' });
+          return response({ market_status: 'open' });
+        }
+        throw new Error(url);
+      },
+      post: async (url) => url.includes('/market/v1/fund/batch')
+        ? response(list.map((h) => ({ fund_id: h.fund_id, short_name: h.short_name })))
+        : response([]),
+    },
+  });
+
+  // 1) All 7 families (dense 4-holding + empty state) have zero flex and Menlo on numeric metrics
+  for (const family of ['systemSmall', 'systemMedium', 'systemLarge', 'systemExtraLarge', 'accessoryRectangular', 'accessoryCircular', 'accessoryInline']) {
+    const tree = await widget(makeCtx(family));
+    assertValidDsl(tree, `align.${family}`);
+    assertNoFlex(tree, `align.${family}`);
+
+    const emptyTree = await widget(makeCtx(family, []));
+    assertValidDsl(emptyTree, `align.empty.${family}`);
+    assertNoFlex(emptyTree, `align.empty.${family}`);
+
+    const nodes = textNodes(tree);
+    if (family === 'systemMedium' || family === 'systemLarge' || family === 'systemExtraLarge') {
+      const summaryAmt = nodes.find((n) => n.text === '+1193.00');
+      assert(summaryAmt, `${family}: missing summary amount`);
+      assert.equal(summaryAmt.font.family, 'Menlo', `${family}: summary amount must use Menlo`);
+      assert.equal(summaryAmt.textAlign, 'right', `${family}: summary amount must align right`);
+
+      const rowNodes = (tree.children || []).filter(
+        (c) => c.type === 'stack' && c.direction === 'row' && c.children?.[0]?.children?.[0]?.text === '●',
+      );
+      assert.equal(rowNodes.length, 4, `${family}: expected 4 dense rows`);
+      const metricSizes = rowNodes.map((r) => {
+        assert.equal(r.alignItems, 'center', `${family}: dense row must vertically center`);
+        assert.equal(r.children[1].type, 'spacer', `${family}: dense row must separate name & metric with spacer`);
+        const metricNode = r.children[2].children[0];
+        assert.equal(metricNode.font.family, 'Menlo', `${family}: metric pill must use Menlo`);
+        assert.equal(metricNode.textAlign, 'right', `${family}: metric pill must align right`);
+        assert(metricNode.minScale <= 0.8 && metricNode.minScale >= 0.7, `${family}: metric pill minScale should avoid over-shrinking`);
+        return metricNode.font.size;
+      });
+      // Every dense row shares identical font size and keeps exact unpadded copy
+      assert(metricSizes.every((s) => s === metricSizes[0]), `${family}: metric font sizes must match`);
+    } else if (family === 'systemSmall' || family === 'accessoryRectangular' || family === 'accessoryCircular') {
+      const metricNodes = nodes.filter((n) => /当日涨幅/.test(n.text));
+      assert(metricNodes.length > 0, `${family}: missing metric nodes`);
+      for (const m of metricNodes) {
+        assert.equal(m.font.family, 'Menlo', `${family}: metric "${m.text}" must use Menlo`);
+      }
+    }
+  }
+
+  // 2) systemMedium regular (2-holding) layout also aligns with Menlo, spacer, and zero flex
+  const regularMed = await widget(makeCtx('systemMedium', holdings.slice(0, 2)));
+  assertValidDsl(regularMed, 'align.systemMedium.regular');
+  assertNoFlex(regularMed, 'align.systemMedium.regular');
+  const regRows = (regularMed.children || []).filter(
+    (c) => c.type === 'stack' && c.direction === 'row' && c.children?.[0]?.children?.[0]?.text === '●',
+  );
+  assert.equal(regRows.length, 2, 'systemMedium regular should render 2 rows');
+  for (const r of regRows) {
+    assert.equal(r.alignItems, 'center');
+    assert.equal(r.children[1].type, 'spacer');
+    assert.equal(r.children[2].alignItems, 'end');
+    const amtNode = r.children[2].children[0];
+    const pctNode = r.children[2].children[1].children[0];
+    assert.equal(amtNode.font.family, 'Menlo');
+    assert.equal(amtNode.textAlign, 'right');
+    assert.equal(pctNode.font.family, 'Menlo');
+    assert.equal(pctNode.textAlign, 'right');
+    assert.doesNotMatch(amtNode.text, /\s{2,}/, 'preserve exact single-space copy');
+    assert.doesNotMatch(pctNode.text, /\s{2,}/, 'preserve exact single-space copy');
+  }
+}
+
 await testManifest();
 await testMitmAutoCaptureAndWidgetReuse();
 await testFamilies();
@@ -1480,4 +1581,5 @@ await testHangingHttpRequestRespectsPerRequestTimeout();
 await testBatchMetadataTimestampDoesNotSkipLiveQuote();
 await testHolidayAndTemporaryClosureFallback();
 await testAuthFailureAndEmptyRefreshBackoff();
-console.log('PASS: all 32 test suites passed (families, dot grouping, precision/rounding, 1001/401 isolation, cache isolation, per-request timeout, holiday/closure fallback, adaptive refresh, lifecycle scope, DSL validity)');
+await testTypographyAndAlignmentAcrossFamilies();
+console.log('PASS: all 33 test suites passed (families, dot grouping, precision/rounding, 1001/401 isolation, cache isolation, per-request timeout, holiday/closure fallback, adaptive refresh, lifecycle scope, typography/alignment, DSL validity)');

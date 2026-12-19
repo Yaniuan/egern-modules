@@ -828,7 +828,7 @@ test('runAlertCheck handles Frankfurter alerts, dedup, ALERT_TYPES, ALERT_ENABLE
   assert.match(collectNodeText(manualWidget).join(' '), /汇率极值检查/);
 });
 
-test('renderWidget displays N-day extreme labels, window average for non-extremes, and unknown placeholders without flex or alignment regressions', () => {
+test('renderWidget aligns codes, mean pills, extreme pills, and Menlo rate columns across all widget sizes without flex', () => {
   const result = {
     status: 'live',
     cacheLabel: '实时',
@@ -852,37 +852,54 @@ test('renderWidget displays N-day extreme labels, window average for non-extreme
     JPY: { status: 'unknown', lookbackDays: 14, windowAverage: null, reason: 'insufficient_coverage' },
   };
 
-  // systemMedium (1-column): ALL rows show mean first, and extreme rows ALSO show 近14日新高 / 近14日新低
+  // systemMedium (1-column): uniform 5-child structure [nameCell, code, badgeGroup, spacer, rate]
   const medium = renderWidget(result, cfg, 'systemMedium', extremeMap);
   assertValidWidgetDsl(medium);
   const mediumText = collectNodeText(medium).join(' ');
   assert.match(mediumText, /近14日新高/);
   assert.match(mediumText, /近14日新低/);
-  assert.match(mediumText, /均 6\.6800/); // high row ALSO shows mean
-  assert.match(mediumText, /均 0\.8600/); // low row ALSO shows mean
+  assert.match(mediumText, /均 6\.6800/);
+  assert.match(mediumText, /均 0\.8600/);
   assert.match(mediumText, /均 7\.2134/);
-  assert.match(mediumText, /均 --/);
+  assert.match(mediumText, /均     --/); // padded to uniform width (6 chars)
   assert.match(mediumText, /近14日极值\/均值/);
   assert.doesNotMatch(mediumText, /30日/);
 
   const medRows = medium.children[1].children;
-  assert.equal(medRows[0].children.length, 6); // name, code, meanBadge, extremeBadge, spacer, rate
-  assert.equal(medRows[1].children.length, 6);
-  assert.equal(medRows[2].children.length, 5); // normal: name, code, meanBadge, spacer, rate
-  assert.equal(medRows[3].children.length, 5); // unknown: name, code, 均-- badge, spacer, rate
-  assert.equal(medRows[0].children[2].children[0].text, '均 6.6800');
-  assert.equal(medRows[0].children[3].children[0].text, '近14日新高');
-  assert.equal(medRows[0].children[3].children[0].textColor.light, '#DC2626'); // high = red
-  assert.equal(medRows[1].children[2].children[0].text, '均 0.8600');
-  assert.equal(medRows[1].children[3].children[0].text, '近14日新低');
-  assert.equal(medRows[1].children[3].children[0].textColor.light, '#15803D'); // low = green
-  assert.equal(medRows[2].children[2].children[0].text, '均 7.2134');
-  assert.equal(medRows[3].children[2].children[0].text, '均 --');
+  const medRateSizes = [];
+  const medRateLengths = [];
+  const medMeanLengths = [];
   for (const row of medRows) {
-    const rateNode = row.children[row.children.length - 1];
+    assert.equal(row.children.length, 5); // nameCell, code, badgeGroup, spacer, rate
+    assert.equal(row.children[1].font.family, 'Menlo');
+    assert.equal(row.children[1].minScale, 1);
+    const badgeGroup = row.children[2];
+    assert.equal(badgeGroup.type, 'stack');
+    assert.equal(badgeGroup.direction, 'row');
+    assert.equal(badgeGroup.alignItems, 'center');
+    const meanBadge = badgeGroup.children[0];
+    medMeanLengths.push(meanBadge.children[0].text.length);
+    if (badgeGroup.children.length === 2) {
+      const extBadge = badgeGroup.children[1];
+      // Matching font size and vertical padding for aligned pill heights
+      assert.equal(extBadge.children[0].font.size, meanBadge.children[0].font.size);
+      assert.deepEqual(extBadge.padding, meanBadge.padding);
+    }
+    const rateNode = row.children[4];
     assert.equal(rateNode.font.family, 'Menlo');
     assert.equal(rateNode.textAlign, 'right');
+    assert.equal(rateNode.minScale, 0.9);
+    medRateSizes.push(rateNode.font.size);
+    medRateLengths.push(rateNode.text.length);
   }
+  // Every row in the card shares identical rate font size, rate width, and padded mean width
+  assert.ok(medRateSizes.every((s) => s === medRateSizes[0]));
+  assert.ok(medRateLengths.every((l) => l === medRateLengths[0]));
+  assert.ok(medMeanLengths.every((l) => l === medMeanLengths[0]));
+  assert.equal(medRows[0].children[2].children[1].children[0].text, '近14日新高');
+  assert.equal(medRows[0].children[2].children[1].children[0].textColor.light, '#DC2626');
+  assert.equal(medRows[1].children[2].children[1].children[0].text, '近14日新低');
+  assert.equal(medRows[1].children[2].children[1].children[0].textColor.light, '#15803D');
 
   // normal status with missing/invalid windowAverage downgrades cleanly to unknown (均 --)
   const degraded = renderWidget(result, cfg, 'systemMedium', {
@@ -892,7 +909,7 @@ test('renderWidget displays N-day extreme labels, window average for non-extreme
   assert.match(collectNodeText(degraded).join(' '), /均 --/);
   assert.match(collectNodeText(degraded).join(' '), /近14日历史不足/);
 
-  // systemLarge & systemExtraLarge: ALL rows show 均 X.XXXX / 均 --, plus 近14日新高 / 近14日新低
+  // systemLarge & systemExtraLarge: uniform 5-child rows and uniform rate font sizes
   for (const family of ['systemLarge', 'systemExtraLarge']) {
     const large = renderWidget(result, cfg, family, extremeMap);
     assertValidWidgetDsl(large);
@@ -902,36 +919,65 @@ test('renderWidget displays N-day extreme labels, window average for non-extreme
     assert.match(largeText, /近14日新高/);
     assert.match(largeText, /近14日新低/);
     assert.match(largeText, /均 7\.2134/);
-    assert.match(largeText, /均 --/);
+    assert.match(largeText, /均     --/);
+    const lRows = large.children[1].children;
+    const lRateSizes = lRows.map((r) => r.children[4].font.size);
+    assert.ok(lRateSizes.every((s) => s === lRateSizes[0]));
+    for (const r of lRows) {
+      assert.equal(r.children[4].font.family, 'Menlo');
+      assert.equal(r.children[4].textAlign, 'right');
+      assert.equal(r.children[4].minScale, 0.9);
+      const bg = r.children[2];
+      if (bg.children.length === 2) {
+        assert.equal(bg.children[0].children[0].font.size, bg.children[1].children[0].font.size);
+        assert.deepEqual(bg.children[0].padding, bg.children[1].padding);
+      }
+    }
   }
 
-  // systemSmall: compact 均X.XXXX / 均-- AND 14日高 / 14日低 (must still show N!)
-  const small = renderWidget(result, cfg, 'systemSmall', extremeMap);
+  // systemSmall with 5 currencies caps at 4 stacked 2-line rows and shows truncation suffix
+  const cfg5 = parseConfig({ BASE_CURRENCY: 'CNY', CURRENCIES: 'USD,HKD,EUR,JPY,GBP', ALERT_LOOKBACK_DAYS: '14' });
+  const res5 = { ...result, rates: { USD: 0.149, HKD: 1.17, EUR: 0.138, JPY: 24.1, GBP: 0.116 } };
+  const small = renderWidget(res5, cfg5, 'systemSmall', extremeMap);
   assertValidWidgetDsl(small);
+  const smallRows = small.children[1].children;
+  assert.equal(smallRows.length, 4);
+  for (const r of smallRows) {
+    assert.equal(r.direction, 'column'); // 2-line cell prevents horizontal collision
+    assert.equal(r.children[0].children[3].font.family, 'Menlo');
+    assert.equal(r.children[0].children[3].textAlign, 'right');
+    assert.equal(r.children[0].children[3].minScale, 0.9);
+  }
   const smallText = collectNodeText(small).join(' ');
   assert.match(smallText, /均6\.6800/);
   assert.match(smallText, /14日高/);
   assert.match(smallText, /均0\.8600/);
   assert.match(smallText, /14日低/);
   assert.match(smallText, /均7\.2134/);
-  assert.match(smallText, /均--/);
+  assert.match(smallText, /均    --/);
+  assert.match(smallText, /显示 4\/5 种/);
 
-  // systemMedium 2-column grid (7 currencies): compact 均X.XXXX / 均-- AND 14日高 / 14日低
-  const cfg7 = parseConfig({
+  // systemMedium 2-column grid (9 currencies caps at 8 stacked 2-line cells)
+  const cfg9 = parseConfig({
     BASE_CURRENCY: 'CNY',
-    CURRENCIES: 'USD,HKD,EUR,JPY,GBP,AUD,CAD',
+    CURRENCIES: 'USD,HKD,EUR,JPY,GBP,AUD,CAD,CHF,SGD',
     ALERT_LOOKBACK_DAYS: '14',
   });
-  const res7 = { ...result, rates: { USD: 0.149, HKD: 1.17, EUR: 0.138, JPY: 24.1, GBP: 0.116, AUD: 0.225, CAD: 0.213 } };
-  const med7 = renderWidget(res7, cfg7, 'systemMedium', extremeMap);
-  assertValidWidgetDsl(med7);
-  const med7Text = collectNodeText(med7).join(' ');
-  assert.match(med7Text, /均6\.6800/);
-  assert.match(med7Text, /14日高/);
-  assert.match(med7Text, /均0\.8600/);
-  assert.match(med7Text, /14日低/);
-  assert.match(med7Text, /均7\.2134/);
-  assert.match(med7Text, /均--/);
+  const res9 = {
+    ...result,
+    rates: { USD: 0.149, HKD: 1.17, EUR: 0.138, JPY: 24.1, GBP: 0.116, AUD: 0.225, CAD: 0.213, CHF: 0.126, SGD: 0.193 },
+  };
+  const med9 = renderWidget(res9, cfg9, 'systemMedium', extremeMap);
+  assertValidWidgetDsl(med9);
+  const gridRows = med9.children[1].children;
+  assert.equal(gridRows.length, 4); // 8 cells max in 2-column stacked history layout
+  assert.equal(gridRows[0].children[0].direction, 'column');
+  const med9Text = collectNodeText(med9).join(' ');
+  assert.match(med9Text, /均6\.6800/);
+  assert.match(med9Text, /14日高/);
+  assert.match(med9Text, /均0\.8600/);
+  assert.match(med9Text, /14日低/);
+  assert.match(med9Text, /显示 8\/9 种/);
 
   // accessoryInline (high/normal/unknown), accessoryCircular, and accessoryRectangular
   const inlineHigh = renderWidget(result, cfg, 'accessoryInline', extremeMap);
@@ -964,6 +1010,12 @@ test('renderWidget displays N-day extreme labels, window average for non-extreme
   assert.match(rectText, /14日高/);
   assert.match(rectText, /均0\.8600/);
   assert.match(rectText, /14日低/);
+  for (const row of rect.children.slice(1)) {
+    const rateNode = row.children[row.children.length - 1];
+    assert.equal(rateNode.font.family, 'Menlo');
+    assert.equal(rateNode.textAlign, 'right');
+    assert.equal(rateNode.minScale, 0.85);
+  }
 });
 
 test('loadExtremeMap caches evaluations, mixes Frankfurter + local history, and degrades silently on outage', async () => {

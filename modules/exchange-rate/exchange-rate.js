@@ -1249,36 +1249,56 @@ function buildRows(result, config, extremeMap = null) {
   });
 }
 
-function makeHistoryBadges(info, variant = 'pill') {
-  if (!info) return [];
+function hasValidRowAverage(info) {
+  return Boolean(
+    info
+    && info.status !== 'unknown'
+    && Number.isFinite(info.windowAverage)
+    && info.windowAverage > 0,
+  );
+}
+
+function computeMaxAvgWidth(rows) {
+  let maxLen = 2; // '--'
+  for (const row of rows) {
+    if (!row?.extreme) continue;
+    if (hasValidRowAverage(row.extreme)) {
+      maxLen = Math.max(maxLen, formatRate(row.extreme.windowAverage).length);
+    }
+  }
+  return maxLen;
+}
+
+function makeHistoryBadgeGroup(info, variant = 'pill', maxAvgWidth = 2) {
+  if (!info) return null;
   const isFull = variant === 'full';
   const isCompact = variant === 'compact';
   const n = info.lookbackDays;
-  const hasValidAvg = info.status !== 'unknown' && Number.isFinite(info.windowAverage) && info.windowAverage > 0;
+  const hasValidAvg = hasValidRowAverage(info);
   const meanTone = hasValidAvg ? PALETTE.extreme.normal : PALETTE.extreme.unknown;
-  const avgText = hasValidAvg ? formatRate(info.windowAverage) : '--';
+  const rawAvg = hasValidAvg ? formatRate(info.windowAverage) : '--';
+  const paddedAvg = rawAvg.padStart(maxAvgWidth, ' ');
 
-  let meanLabel = `均 ${avgText}`;
-  let meanFont = { size: isFull ? 9 : 8.5, weight: 'medium', family: 'Menlo' };
-  let meanPadding = isFull ? [1.5, 5, 1.5, 5] : [1, 4, 1, 4];
-  let meanMinScale = 0.65;
-  if (isCompact) {
-    meanLabel = `均${avgText}`;
-    meanFont = { size: 7.5, weight: 'medium', family: 'Menlo' };
-    meanPadding = [1, 3, 1, 3];
-    meanMinScale = 0.55;
-  }
+  const badgeSize = isFull ? 8.5 : (isCompact ? 7.5 : 8);
+  const badgePadding = isFull ? [1.5, 4, 1.5, 4] : (isCompact ? [1, 3, 1, 3] : [1, 3.5, 1, 3.5]);
+  const badgeMinScale = isCompact ? 0.7 : 0.75;
+  const meanLabel = isCompact ? `均${paddedAvg}` : `均 ${paddedAvg}`;
 
   const badges = [
     {
       type: 'stack',
       direction: 'row',
       alignItems: 'center',
-      padding: meanPadding,
+      padding: badgePadding,
       borderRadius: 999,
       backgroundColor: meanTone.bg,
       children: [
-        makeText(meanLabel, meanFont, meanTone.fg, { minScale: meanMinScale }),
+        makeText(
+          meanLabel,
+          { size: badgeSize, weight: 'medium', family: 'Menlo' },
+          meanTone.fg,
+          { minScale: badgeMinScale },
+        ),
       ],
     },
   ];
@@ -1289,28 +1309,32 @@ function makeHistoryBadges(info, variant = 'pill') {
     const extLabel = isCompact
       ? `${n}日${isHigh ? '高' : '低'}`
       : `近${n}日${isHigh ? '新高' : '新低'}`;
-    const extFont = isCompact
-      ? { size: 7.5, weight: 'semibold' }
-      : { size: isFull ? 9 : 8, weight: 'semibold' };
-    const extPadding = isCompact
-      ? [1, 3, 1, 3]
-      : (isFull ? [1.5, 5, 1.5, 5] : [1, 3.5, 1, 3.5]);
-    const extMinScale = isCompact ? 0.55 : 0.65;
 
     badges.push({
       type: 'stack',
       direction: 'row',
       alignItems: 'center',
-      padding: extPadding,
+      padding: badgePadding,
       borderRadius: 999,
       backgroundColor: tone.bg,
       children: [
-        makeText(extLabel, extFont, tone.fg, { minScale: extMinScale }),
+        makeText(
+          extLabel,
+          { size: badgeSize, weight: 'semibold' },
+          tone.fg,
+          { minScale: badgeMinScale },
+        ),
       ],
     });
   }
 
-  return badges;
+  return {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    gap: 3,
+    children: badges,
+  };
 }
 
 function makeText(text, font, textColor, extra = {}) {
@@ -1422,6 +1446,7 @@ function renderAccessoryCircular(result, config, rows) {
 function renderAccessoryRectangular(result, config, rows) {
   const visible = rows.slice(0, 2);
   const maxRateWidth = Math.max(1, ...visible.map((r) => r.formattedRate.length));
+  const maxAvgWidth = computeMaxAvgWidth(visible);
   const children = [
     {
       type: 'stack',
@@ -1444,21 +1469,20 @@ function renderAccessoryRectangular(result, config, rows) {
         type: 'stack',
         direction: 'row',
         alignItems: 'center',
-        gap: 4,
+        gap: 3,
         children: [
           makeText(row.name, { size: 'caption2', weight: 'medium' }, PALETTE.secondary),
-          makeText(row.code, { size: 10, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
+          makeText(row.code, { size: 10, weight: 'medium', family: 'Menlo' }, PALETTE.secondary, { minScale: 1 }),
           ...(row.extreme
             ? (() => {
-              const hasValidAvg = row.extreme.status !== 'unknown'
-                && Number.isFinite(row.extreme.windowAverage)
-                && row.extreme.windowAverage > 0;
+              const hasValidAvg = hasValidRowAverage(row.extreme);
+              const avgStr = (hasValidAvg ? formatRate(row.extreme.windowAverage) : '--').padStart(maxAvgWidth, ' ');
               const nodes = [
                 makeText(
-                  hasValidAvg ? `均${formatRate(row.extreme.windowAverage)}` : '均--',
+                  `均${avgStr}`,
                   { size: 8, weight: 'medium', family: 'Menlo' },
                   (hasValidAvg ? PALETTE.extreme.normal : PALETTE.extreme.unknown).fg,
-                  { minScale: 0.6 },
+                  { minScale: 0.7 },
                 ),
               ];
               if (row.extreme.status === 'high' || row.extreme.status === 'low') {
@@ -1467,7 +1491,7 @@ function renderAccessoryRectangular(result, config, rows) {
                     `${row.extreme.lookbackDays}日${row.extreme.status === 'high' ? '高' : '低'}`,
                     { size: 8, weight: 'semibold' },
                     PALETTE.extreme[row.extreme.status].fg,
-                    { minScale: 0.6 },
+                    { minScale: 0.7 },
                   ),
                 );
               }
@@ -1479,7 +1503,7 @@ function renderAccessoryRectangular(result, config, rows) {
             row.formattedRate.padStart(maxRateWidth, ' '),
             { size: 11, weight: 'semibold', family: 'Menlo' },
             PALETTE.primary,
-            { textAlign: 'right' },
+            { textAlign: 'right', minScale: 0.85 },
           ),
         ],
       });
@@ -1703,7 +1727,7 @@ export function resolveLayoutMetrics(family, rowCount) {
   };
 }
 
-function makeGridCell(row, metrics, nameWidth, maxRateWidth) {
+function makeGridCell(row, metrics, nameWidth, maxRateWidth, maxAvgWidth, stackedHistory = false) {
   if (!row) {
     return {
       type: 'stack',
@@ -1712,22 +1736,42 @@ function makeGridCell(row, metrics, nameWidth, maxRateWidth) {
       children: [{ type: 'spacer' }],
     };
   }
-  return {
+  const topRow = {
     type: 'stack',
     direction: 'row',
     alignItems: 'center',
     gap: 4,
     children: [
       makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
-      makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
-      ...makeHistoryBadges(row.extreme, 'compact'),
+      makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary, { minScale: 1 }),
       { type: 'spacer' },
       makeText(
         row.formattedRate.padStart(maxRateWidth, ' '),
         { size: metrics.rateSize, weight: 'semibold', family: 'Menlo' },
         PALETTE.accent,
-        { textAlign: 'right' },
+        { textAlign: 'right', minScale: 0.9 },
       ),
+    ],
+  };
+  if (!stackedHistory) {
+    return topRow;
+  }
+  const badgeGroup = makeHistoryBadgeGroup(row.extreme, 'compact', maxAvgWidth);
+  if (!badgeGroup) {
+    return topRow;
+  }
+  return {
+    type: 'stack',
+    direction: 'column',
+    gap: 1.5,
+    children: [
+      topRow,
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        children: [badgeGroup, { type: 'spacer' }],
+      },
     ],
   };
 }
@@ -1735,8 +1779,31 @@ function makeGridCell(row, metrics, nameWidth, maxRateWidth) {
 function renderStandardWidget(result, config, rows, family) {
   const isSmall = family === 'systemSmall';
   const isLarge = family === 'systemLarge' || family === 'systemExtraLarge';
-  const metrics = resolveLayoutMetrics(family, rows.length);
-  const visibleRows = rows.slice(0, metrics.maxRows);
+  const isExtraLarge = family === 'systemExtraLarge';
+  const baseMetrics = resolveLayoutMetrics(family, rows.length);
+  const hasAnyHistory = rows.some((r) => Boolean(r.extreme));
+
+  // 小尺寸或双列模式在展示历史均值/极值时使用双行单元，控制最大行数防止纵向裁切
+  const effectiveMaxRows = hasAnyHistory
+    ? (isSmall ? Math.min(baseMetrics.maxRows, 4) : (baseMetrics.columns === 2 ? Math.min(baseMetrics.maxRows, 8) : baseMetrics.maxRows))
+    : baseMetrics.maxRows;
+  const visibleRows = rows.slice(0, effectiveMaxRows);
+  const metrics = resolveLayoutMetrics(family, visibleRows.length);
+  const hasVisibleHistory = visibleRows.some((r) => Boolean(r.extreme));
+  const hasVisibleExtreme = visibleRows.some((r) => r.extreme && (r.extreme.status === 'high' || r.extreme.status === 'low'));
+
+  // 同卡片内所有行使用统一字号与间距，避免仅极值行因宽度不足单独缩小造成右侧汇率列漂移
+  const rowGapH = hasVisibleHistory ? 4 : 6;
+  const effectiveRateSize = !hasVisibleExtreme
+    ? metrics.rateSize
+    : family === 'systemMedium' && metrics.columns === 1
+      ? Math.min(metrics.rateSize, 11)
+      : family === 'systemLarge' && !isExtraLarge
+        ? Math.min(metrics.rateSize, 11.5)
+        : metrics.rateSize;
+  const effectiveWidgetPad = family === 'systemMedium' && hasVisibleHistory && Array.isArray(metrics.widgetPad)
+    ? [metrics.widgetPad[0], Math.min(metrics.widgetPad[1], 12), metrics.widgetPad[2], Math.min(metrics.widgetPad[3], 12)]
+    : metrics.widgetPad;
   const subtitle = buildSubtitle(config);
   const footerTime = formatFooterTime(result);
 
@@ -1764,6 +1831,7 @@ function renderStandardWidget(result, config, rows, family) {
   };
 
   const maxRateWidth = Math.max(1, ...visibleRows.map((r) => r.formattedRate.length));
+  const maxAvgWidth = computeMaxAvgWidth(visibleRows);
   const nameWidth = computeNameColumnWidth(
     visibleRows,
     metrics.nameSize,
@@ -1791,39 +1859,62 @@ function renderStandardWidget(result, config, rows, family) {
     };
   } else if (isSmall) {
     const codeWidth = Math.ceil(3 * metrics.codeSize * 0.65 + 4);
-    const rowNodes = visibleRows.map((row) => ({
-      type: 'stack',
-      direction: 'row',
-      alignItems: 'center',
-      gap: 4,
-      children: [
-        {
-          type: 'stack',
-          direction: 'row',
-          alignItems: 'center',
-          width: codeWidth,
-          children: [
-            makeText(row.code, { size: metrics.codeSize, weight: 'bold', family: 'Menlo' }, PALETTE.primary),
-            { type: 'spacer' },
-          ],
-        },
-        makeText(row.name, { size: metrics.nameSize, weight: 'regular' }, PALETTE.secondary),
-        ...makeHistoryBadges(row.extreme, 'compact'),
-        { type: 'spacer' },
-        makeText(
-          row.formattedRate.padStart(maxRateWidth, ' '),
-          { size: metrics.rateSize, weight: 'semibold', family: 'Menlo' },
-          PALETTE.accent,
-          { textAlign: 'right' },
-        ),
-      ],
-    }));
+    const rowNodes = visibleRows.map((row) => {
+      const topLine = {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 4,
+        children: [
+          {
+            type: 'stack',
+            direction: 'row',
+            alignItems: 'center',
+            width: codeWidth,
+            children: [
+              makeText(row.code, { size: metrics.codeSize, weight: 'bold', family: 'Menlo' }, PALETTE.primary, { minScale: 1 }),
+              { type: 'spacer' },
+            ],
+          },
+          makeText(row.name, { size: metrics.nameSize, weight: 'regular' }, PALETTE.secondary),
+          { type: 'spacer' },
+          makeText(
+            row.formattedRate.padStart(maxRateWidth, ' '),
+            { size: metrics.rateSize, weight: 'semibold', family: 'Menlo' },
+            PALETTE.accent,
+            { textAlign: 'right', minScale: 0.9 },
+          ),
+        ],
+      };
+      if (!hasVisibleHistory) return topLine;
+      const badgeGroup = makeHistoryBadgeGroup(row.extreme, 'compact', maxAvgWidth);
+      if (!badgeGroup) return topLine;
+      return {
+        type: 'stack',
+        direction: 'column',
+        gap: 1.5,
+        children: [
+          topLine,
+          {
+            type: 'stack',
+            direction: 'row',
+            alignItems: 'center',
+            children: [badgeGroup, { type: 'spacer' }],
+          },
+        ],
+      };
+    });
 
     body = {
       type: 'stack',
       direction: 'column',
-      gap: metrics.rowGap,
-      padding: [metrics.cardPadV, metrics.cardPadH, metrics.cardPadV, metrics.cardPadH],
+      gap: hasVisibleHistory ? Math.max(2, metrics.rowGap - 1.5) : metrics.rowGap,
+      padding: [
+        hasVisibleHistory ? Math.max(4, metrics.cardPadV - 1.5) : metrics.cardPadV,
+        metrics.cardPadH,
+        hasVisibleHistory ? Math.max(4, metrics.cardPadV - 1.5) : metrics.cardPadV,
+        metrics.cardPadH,
+      ],
       borderRadius: 10,
       backgroundColor: PALETTE.cardBg,
       children: rowNodes,
@@ -1837,8 +1928,8 @@ function renderStandardWidget(result, config, rows, family) {
         alignItems: 'center',
         gap: metrics.colGap,
         children: [
-          makeGridCell(visibleRows[i], metrics, nameWidth, maxRateWidth),
-          makeGridCell(visibleRows[i + 1] || null, metrics, nameWidth, maxRateWidth),
+          makeGridCell(visibleRows[i], metrics, nameWidth, maxRateWidth, maxAvgWidth, hasVisibleHistory),
+          makeGridCell(visibleRows[i + 1] || null, metrics, nameWidth, maxRateWidth, maxAvgWidth, hasVisibleHistory),
         ],
       });
     }
@@ -1846,34 +1937,42 @@ function renderStandardWidget(result, config, rows, family) {
     body = {
       type: 'stack',
       direction: 'column',
-      gap: metrics.rowGap,
-      padding: [metrics.cardPadV, metrics.cardPadH, metrics.cardPadV, metrics.cardPadH],
+      gap: hasVisibleHistory ? Math.max(2.5, metrics.rowGap - 1) : metrics.rowGap,
+      padding: [
+        hasVisibleHistory ? Math.max(4, metrics.cardPadV - 1) : metrics.cardPadV,
+        metrics.cardPadH,
+        hasVisibleHistory ? Math.max(4, metrics.cardPadV - 1) : metrics.cardPadV,
+        metrics.cardPadH,
+      ],
       borderRadius: 10,
       backgroundColor: PALETTE.cardBg,
       children: gridRows,
     };
   } else if (metrics.separateCards) {
-    const rowNodes = visibleRows.map((row) => ({
-      type: 'stack',
-      direction: 'row',
-      alignItems: 'center',
-      gap: 6,
-      padding: [metrics.cardPadV, metrics.cardPadH, metrics.cardPadV, metrics.cardPadH],
-      borderRadius: 10,
-      backgroundColor: PALETTE.cardBg,
-      children: [
-        makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
-        makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
-        ...makeHistoryBadges(row.extreme, 'full'),
-        { type: 'spacer' },
-        makeText(
-          buildAlignedRatioText(row, config, maxRateWidth),
-          { size: metrics.rateSize, weight: 'semibold', family: 'Menlo' },
-          PALETTE.accent,
-          { textAlign: 'right' },
-        ),
-      ],
-    }));
+    const rowNodes = visibleRows.map((row) => {
+      const badgeGroup = makeHistoryBadgeGroup(row.extreme, 'full', maxAvgWidth);
+      return {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: rowGapH,
+        padding: [metrics.cardPadV, metrics.cardPadH, metrics.cardPadV, metrics.cardPadH],
+        borderRadius: 10,
+        backgroundColor: PALETTE.cardBg,
+        children: [
+          makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
+          makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary, { minScale: 1 }),
+          ...(badgeGroup ? [badgeGroup] : []),
+          { type: 'spacer' },
+          makeText(
+            buildAlignedRatioText(row, config, maxRateWidth),
+            { size: effectiveRateSize, weight: 'semibold', family: 'Menlo' },
+            PALETTE.accent,
+            { textAlign: 'right', minScale: 0.9 },
+          ),
+        ],
+      };
+    });
 
     body = {
       type: 'stack',
@@ -1882,24 +1981,27 @@ function renderStandardWidget(result, config, rows, family) {
       children: rowNodes,
     };
   } else {
-    const rowNodes = visibleRows.map((row) => ({
-      type: 'stack',
-      direction: 'row',
-      alignItems: 'center',
-      gap: 6,
-      children: [
-        makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
-        makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
-        ...makeHistoryBadges(row.extreme, 'pill'),
-        { type: 'spacer' },
-        makeText(
-          buildAlignedRatioText(row, config, maxRateWidth),
-          { size: metrics.rateSize, weight: 'semibold', family: 'Menlo' },
-          PALETTE.accent,
-          { textAlign: 'right' },
-        ),
-      ],
-    }));
+    const rowNodes = visibleRows.map((row) => {
+      const badgeGroup = makeHistoryBadgeGroup(row.extreme, isLarge ? 'full' : 'pill', maxAvgWidth);
+      return {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: rowGapH,
+        children: [
+          makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
+          makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary, { minScale: 1 }),
+          ...(badgeGroup ? [badgeGroup] : []),
+          { type: 'spacer' },
+          makeText(
+            buildAlignedRatioText(row, config, maxRateWidth),
+            { size: effectiveRateSize, weight: 'semibold', family: 'Menlo' },
+            PALETTE.accent,
+            { textAlign: 'right', minScale: 0.9 },
+          ),
+        ],
+      };
+    });
 
     body = {
       type: 'stack',
@@ -1915,7 +2017,6 @@ function renderStandardWidget(result, config, rows, family) {
   const truncationSuffix = rows.length > visibleRows.length
     ? ` · 显示 ${visibleRows.length}/${rows.length} 种`
     : '';
-  const hasVisibleHistory = visibleRows.some((r) => r.extreme);
   const allUnknownHistory = hasVisibleHistory && visibleRows.every((r) => !r.extreme || r.extreme.status === 'unknown');
   const extremePrefix = !hasVisibleHistory
     ? ''
@@ -1947,7 +2048,7 @@ function renderStandardWidget(result, config, rows, family) {
 
   return {
     type: 'widget',
-    padding: metrics.widgetPad,
+    padding: effectiveWidgetPad,
     gap: metrics.widgetGap,
     backgroundColor: PALETTE.widgetBg,
     refreshAfter: new Date(result.refreshAfterMs).toISOString(),

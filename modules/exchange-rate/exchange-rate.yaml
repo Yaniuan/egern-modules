@@ -61,20 +61,20 @@ env_schema:
 scriptings:
   - generic:
       name: exchange-rate
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261220-1
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261220-2
       update_interval: 86400
       timeout: 20
   - schedule:
       name: exchange-rate-alert
       cron: "{{{ALERT_CRON}}}"
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261220-1
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261220-2
       update_interval: 86400
       env:
         MODE: "alert-check"
       timeout: 25
   - generic:
       name: exchange-rate-alert-manual
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261220-1
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261220-2
       update_interval: 86400
       env:
         MODE: "alert-manual"

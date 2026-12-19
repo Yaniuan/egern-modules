@@ -571,3 +571,21 @@ test('runScheduledCheckin applies random daily window, jitter, fast-skip, and di
   assert.equal(bypass.ok, true);
   assert.equal(httpCalls, 2);
 });
+
+test('buildStatusWidget adapts refreshAfter (stops refreshing after daily checkin)', async () => {
+  const checkedStorage = createStorage({
+    'taobao.hbqd.last_result': { at: '2026-12-20T01:30:00.000Z', date: '2026-12-20', ok: true, status: 'success', message: 'ok' },
+  });
+  const checkedWidget = await buildStatusWidget({ env: {}, storage: checkedStorage }, Date.parse('2026-12-20T09:40:00+08:00'));
+  assert.equal(checkedWidget.refreshAfter, new Date('2026-12-21T00:05:00+08:00').toISOString());
+
+  const emptyStorage = createStorage();
+  const beforeWin = await buildStatusWidget({ env: {}, storage: emptyStorage }, Date.parse('2026-12-20T01:30:00+08:00'));
+  assert.equal(beforeWin.refreshAfter, new Date('2026-12-20T08:05:00+08:00').toISOString());
+
+  const inWin = await buildStatusWidget({ env: {}, storage: emptyStorage }, Date.parse('2026-12-20T09:00:00+08:00'));
+  assert.equal(inWin.refreshAfter, new Date('2026-12-20T09:10:00+08:00').toISOString());
+
+  const afterWin = await buildStatusWidget({ env: {}, storage: emptyStorage }, Date.parse('2026-12-20T12:00:00+08:00'));
+  assert.equal(afterWin.refreshAfter, new Date('2026-12-20T12:30:00+08:00').toISOString());
+});

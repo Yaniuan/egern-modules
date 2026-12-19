@@ -942,12 +942,33 @@ function makeWidgetRow(label, value, valueColor, valueFont = { size: 12, weight:
   };
 }
 
+function computeWidgetRefreshAfter(nowMs, snap) {
+  const dayStartMs = getUtc8DayStartMs(nowMs);
+  if (snap.checkedInToday) {
+    // 今日已签：当天不再刷新，次日 UTC+8 00:05 自动刷新恢复待签到状态
+    return new Date(dayStartMs + 24 * 3600 * 1000 + 5 * 60 * 1000).toISOString();
+  }
+  const win = parseRandomWindow(snap.randomWindow);
+  const windowStartMs = dayStartMs + win.startHour * 3600 * 1000;
+  const windowEndMs = dayStartMs + win.endHour * 3600 * 1000;
+  if (snap.randomScheduleEnabled && nowMs < windowStartMs) {
+    // 窗口开始前（如凌晨）避免空刷，等到窗口开始后 5 分钟首次刷新
+    return new Date(windowStartMs + 5 * 60 * 1000).toISOString();
+  }
+  if (nowMs >= windowStartMs && nowMs < windowEndMs) {
+    // 签到窗口内每 10 分钟刷新一次，及时同步状态
+    return new Date(nowMs + 10 * 60 * 1000).toISOString();
+  }
+  // 窗口结束后仍未签或异常：每 30 分钟刷新一次
+  return new Date(nowMs + 30 * 60 * 1000).toISOString();
+}
+
 export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult = null) {
   const family = ctx?.widgetFamily || 'systemMedium';
   const snap = await getStatusSnapshot(ctx, nowMs, overrideResult);
   const badgeTone = WIDGET_TONES[snap.badgeTone] || WIDGET_TONES.warn;
   const authTone = WIDGET_TONES[snap.authTone] || WIDGET_TONES.error;
-  const refreshAfter = new Date(nowMs + 30 * 60 * 1000).toISOString();
+  const refreshAfter = computeWidgetRefreshAfter(nowMs, snap);
   const primaryFg = { light: '#111827', dark: '#F3F4F6' };
   const secondaryFg = { light: '#6B7280', dark: '#9CA3AF' };
   const mutedFg = { light: '#9CA3AF', dark: '#6B7280' };

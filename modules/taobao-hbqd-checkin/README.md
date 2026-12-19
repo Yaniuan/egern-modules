@@ -1,0 +1,67 @@
+# 淘宝红包每日签到
+
+面向 **淘宝 App 红包签到** 的每日自动签到 Egern 模块。开启 Egern HTTPS MITM 后，在淘宝打开「红包签到」页面一次，即可自动捕获 `acs.m.taobao.com` / `h5api.m.taobao.com` 的完整会话 Cookie，随后通过 **纯 JS H5 MTOP MD5 签名** 按每日 Cron 自动调用 `mtop.taobao.irises.hbqd.majorpage/1.0/` 完成自动签到与元宝/现金/红包状态查询：
+
+```text
+GET https://h5api.m.taobao.com/h5/mtop.taobao.irises.hbqd.majorpage/1.0/?jsv=2.7.2&appKey=12574478&t=<ms>&sign=<md5>&api=mtop.taobao.irises.hbqd.majorpage&v=1.0&type=originaljson&dataType=json&data=<json>
+```
+
+## 安装
+
+在 Egern **工具 → 模块 → + → 从链接导入（远程）** 添加模块 URL：
+
+```text
+https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.yaml
+```
+
+## 文件
+
+- `taobao-hbqd-checkin.yaml`：Egern 模块配置（声明 `acs.m.taobao.com` 与 `h5api.m.taobao.com` MITM 域名、`env_schema`、Cron 定时任务、虚拟触发页与桌面小组件）。
+- `taobao-hbqd-checkin.js`：纯 JS RFC 1321 MD5 实现、H5 MTOP 签名、Cookie 与页面参数捕获、`_m_h5_tk` 自动续签、每日自动签到、浏览器控制页与状态小组件脚本。
+
+## 使用步骤
+
+> **关于 Egern 运行机制**：模块声明的 `scriptings` 会直接合入后台运行（不会显示在「工具 → 脚本」列表中）；桌面小组件仅用于展示状态（点击小组件默认跳转到 Egern App）。如需手动补签或查看详细状态，可使用下方提供的 `__egern/*` 网页触发地址。
+
+1. **开启 MITM 并信任证书**：确认 Egern 已开启 HTTPS 解密（MITM），且已在 iOS「设置 → 通用 → 关于本机 → 证书信任设置」中启用 Egern 根证书。模块会自动添加 `acs.m.taobao.com` 与 `h5api.m.taobao.com` 到 MITM 主机列表。
+2. **启用模块**：在 Egern 中导入并启用「淘宝红包每日签到」。
+3. **捕获完整登录态 Cookie**：
+   - 在 Egern VPN 与 MITM 运行期间，打开 **淘宝 App → 红包签到** 页面。
+   - 模块会从 `mtop.taobao.irises.hbqd.*` 请求中合并保存完整 Cookie（支持 HTTP/2 多段 `Cookie` 头与响应 `Set-Cookie`），并记录 `pageType`、`spmb` 页面参数。
+   - 当同时捕获到 `cookie2` 与任一辅助会话 Cookie（`sgcookie` / `unb` / `cookie17` / `skt`）时，通知提示「抓取完成」。
+4. **查看状态与一键立即签到**：
+   - **方式 A（Safari / 快捷指令直达，推荐）**：在开启 Egern VPN 与 MITM 时，访问以下内置本地触发地址：
+     - 查看登录态、签到进度、账户余额与最近结果：`https://h5api.m.taobao.com/__egern/status`（追加 `?format=json` 返回 JSON）
+     - 一键触发立即签到：`https://h5api.m.taobao.com/__egern/checkin`（追加 `?format=json` 返回 JSON）
+   - **方式 B（桌面 / 锁屏小组件，仅展示状态）**：在 iOS 桌面或锁屏添加 Egern 小组件并选择 **「淘宝红包签到状态」**，可查看今日是否已签、凭证完整度、签到进度与元宝/现金/红包余额。
+5. **每日自动执行**：默认每天 `08:00` 按设备本地时区通过 `schedule` 执行一次签到。需调整时间时，修改模块参数 `CHECKIN_CRON`（标准 5 字段 Cron，例如 `30 8 * * *`）。
+
+> **重要前提**：Egern 的 `schedule` 定时脚本与 `__egern/*` 虚拟控制页均依赖 **Egern VPN 与 MITM 处于运行状态**。
+
+## 模块环境变量说明（`env_schema`）
+
+| 参数名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `TAOBAO_CAPTURE` | `true` | 访问 `mtop.taobao.irises.hbqd.*` 时自动捕获完整 Cookie（含多段 HTTP/2 Cookie）与页面参数；关闭后保留已保存凭据但不再覆盖更新。 |
+| `TAOBAO_CAPTURE_NOTIFY` | `true` | 登录态抓取完成或状态变化时发送系统通知。 |
+| `TAOBAO_CHECKIN_ENABLED` | `true` | 控制每日 `schedule` 自动任务是否执行（不影响手动访问 `/__egern/checkin`）。 |
+| `TAOBAO_CHECKIN_NOTIFY` | `true` | 每日自动签到成功、已签或异常时发送系统通知。 |
+| `TAOBAO_COOKIE` | *(留空)* | 可选备用完整 Cookie 字符串；仅保存在本机模块 Env，在未通过 MITM 捕获到 Cookie 时作兜底覆盖。 |
+| `TAOBAO_POLICY` | *(留空)* | 可选，指定请求 `h5api.m.taobao.com` 使用的 Egern 策略组名称；留空使用默认策略。 |
+
+## 协议与限制说明
+
+- **为什么走 H5 MTOP 而不是原生 `acs.m.taobao.com`**：
+  - 淘宝原生 App 请求 `acs.m.taobao.com/gw/mtop.taobao.irises.hbqd.majorpage/1.0/` 时携带客户端 SecurityGuard 签名头（`x-sign`、`x-mini-wua`、`x-sgext`、`x-umt`），无法在纯 JS 环境中复现。
+  - 实测验证 `https://h5api.m.taobao.com/h5/mtop.taobao.irises.hbqd.majorpage/1.0/` 可接受标准 H5 MTOP MD5 签名（`appKey=12574478`，`jsv=2.7.2`）并复用从 `acs.m.taobao.com` 捕获的完整 Cookie Jar，自动完成 `autoSign: true` 签到并返回 `signTask` 与 `yuanbaoAccount`。
+- **自动获取/刷新 `_m_h5_tk`**：
+  - 首次请求若无 `_m_h5_tk` 或令牌过期（`FAIL_SYS_TOKEN_EMPTY` / `FAIL_SYS_TOKEN_EXOIRED` / `FAIL_SYS_TOKEN_EXPIRED`），脚本会自动合并响应中的 `Set-Cookie: _m_h5_tk=...` 并立即重算签名重试一次，同时持久化到本地存储。
+- **已知限制**：
+  1. **必须保留完整 Cookie Jar**：实测仅传 `cookie2` 会返回 `FAIL_SYS_SESSION_EXPIRED::Session过期`，因此脚本会合并保存全部 Cookie，并以 `cookie2` + 至少一个辅助会话字段（`sgcookie` / `unb` / `cookie17` / `skt`）作为完整捕获标准。
+  2. **部分子接口受 H5 入口限制**：例如 `mtop.taobao.irises.hbqd.major.hongbao.query` 在 H5 入口会返回 `FAIL_SYS_UNAUTHORIZED_ENTRANCE`，本模块仅依赖已验证可用的 `mtop.taobao.irises.hbqd.majorpage/1.0/`。
+  3. **会话过期与风控**：若接口返回 `FAIL_SYS_SESSION_EXPIRED` 或风控错误（如 `RGV587_ERROR` / `FAIL_SYS_USER_VALIDATE`），脚本会明确记录对应状态并提醒重新打开淘宝 App「红包签到」页刷新 Cookie 或完成验证。
+
+## 排查与安全提示
+
+- **提示「抓取进行中（尚未凑齐完整会话字段）」**：请确保完整加载淘宝「红包签到」页面（触发 `majorpage` 请求）并确认 Egern 已开启 `acs.m.taobao.com` MITM 解密。
+- **分享截图 / 反馈问题前**：请勿公开包含完整 Cookie、`_m_h5_tk` 或原始 `.har` 抓包文件；验证完成后建议及时删除本地导出的 `.har` 样本。

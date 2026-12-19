@@ -1,0 +1,105 @@
+name: "淘宝红包每日签到"
+description: "捕获淘宝红包签到登录态 Cookie，通过 H5 MTOP 签名按计划自动完成每日签到"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/taobao-hbqd-checkin/README.md"
+icon: "gift.circle"
+compat_arguments:
+  CHECKIN_CRON: "0 8 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00 执行，按设备时区运行。"
+env_schema:
+  TAOBAO_CAPTURE:
+    name: "自动抓取登录信息"
+    description: "访问淘宝红包签到页时自动捕获完整 Cookie 与页面参数。关闭后保留已保存凭据，但不再更新。"
+    default_value: "true"
+    options: ["true", "false"]
+  TAOBAO_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    description: "提示登录态抓取进行中或已完成；关闭后仍会抓取，只是不弹出提示。"
+    default_value: "true"
+    options: ["true", "false"]
+  TAOBAO_CHECKIN_ENABLED:
+    name: "每日自动签到"
+    description: "控制每日计划任务。关闭后不会自动执行签到请求，仍可在网页或手动脚本触发。"
+    default_value: "true"
+    options: ["true", "false"]
+  TAOBAO_CHECKIN_NOTIFY:
+    name: "签到结果通知"
+    description: "控制每日签到成功、已签到或失败时的通知提示，不影响签到请求本身。"
+    default_value: "true"
+    options: ["true", "false"]
+  TAOBAO_COOKIE:
+    name: "备用完整 Cookie（可选）"
+    description: "仅在本机 Env 填写。未经过 MITM 捕获到 Cookie 时，可手动填入完整淘宝 Cookie 字符串作为兜底。"
+  TAOBAO_POLICY:
+    name: "请求策略组（可选）"
+    description: "填写 Egern 中已有的策略组名称用于访问 h5api.m.taobao.com；留空时使用默认策略。"
+mitm:
+  hostnames:
+    - "acs.m.taobao.com"
+    - "h5api.m.taobao.com"
+scriptings:
+  - http_request:
+      name: "淘宝红包 · 网页触发立即签到"
+      match: "^https://h5api\\.m\\.taobao\\.com/__egern/checkin(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 30
+  - http_request:
+      name: "淘宝红包 · 网页查看状态"
+      match: "^https://h5api\\.m\\.taobao\\.com/__egern/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "淘宝红包 · 捕获登录请求"
+      match: "^https://(?:acs|h5api)\\.m\\.taobao\\.com/(?:gw|h5)/mtop\\.taobao\\.irises\\.hbqd\\."
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      timeout: 10
+  - http_response:
+      name: "淘宝红包 · 保存响应 Cookie"
+      match: "^https://(?:acs|h5api)\\.m\\.taobao\\.com/(?:gw|h5)/mtop\\.taobao\\.irises\\.hbqd\\."
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "capture-response-cookie"
+      timeout: 10
+  - schedule:
+      name: "淘宝红包 · 每日签到"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "checkin"
+      timeout: 30
+  - generic:
+      name: "淘宝红包 · 登录态与签到状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "淘宝红包 · 立即签到"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "checkin-manual"
+      timeout: 30
+  - generic:
+      name: "淘宝红包 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "淘宝红包签到状态"
+    script_name: "淘宝红包 · 登录态与签到状态"

@@ -21,7 +21,11 @@ egern-modules/
 │   │   ├── huazhu-checkin.yaml            # Egern 模块配置
 │   │   ├── huazhu-checkin.js              # 抓包、签到与状态脚本
 │   │   └── README.md                      # 详细中文说明
-│   └── yjb-fund/                          # 4. 养基宝持仓
+│   ├── taobao-hbqd-checkin/               # 4. 淘宝红包每日签到
+│   │   ├── taobao-hbqd-checkin.yaml       # Egern 模块配置
+│   │   ├── taobao-hbqd-checkin.js         # 抓包、H5 MTOP 签名、签到与状态脚本
+│   │   └── README.md                      # 详细中文说明
+│   └── yjb-fund/                          # 5. 养基宝持仓
 │       ├── yjb-fund.yaml                  # Egern 模块配置
 │       ├── yjb-fund.js                    # Generic Widget 脚本
 │       ├── yjb-fund-local.yaml            # 本地配置合并示例
@@ -31,6 +35,7 @@ egern-modules/
     ├── exchange-rate.test.mjs
     ├── hetune-checkin.test.mjs
     ├── huazhu-checkin.test.mjs
+    ├── taobao-hbqd-checkin.test.mjs
     └── yjb-fund.test.mjs
 ```
 
@@ -45,6 +50,7 @@ egern-modules/
 | **实时汇率** | `exchange-rate` | 小组件 + 定时提醒 (`generic` + `schedule` + `widgets`) | 多免费免密钥数据源实时汇率看板，支持自适应尺寸/列数、等宽对齐、自定义基准货币、离线缓存回退与近 N 天新高/新低提醒 | [`exchange-rate.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.yaml) | [查看文档](./modules/exchange-rate/README.md) |
 | **河图每日签到** | `hetune-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获 `hetune.top` 登录 Cookie、Bearer 访问令牌与刷新令牌，并按 Cron 每日自动执行签到 | [`hetune-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-checkin/hetune-checkin.yaml) | [查看文档](./modules/hetune-checkin/README.md) |
 | **华住会每日签到** | `huazhu-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获华住会微信小程序 `appgw.huazhu.com` 的 `userToken` Cookie 与 `deviceToken`，支持预检、每日 Cron 自动签到、网页控制页与状态小组件 | [`huazhu-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.yaml) | [查看文档](./modules/huazhu-checkin/README.md) |
+| **淘宝红包每日签到** | `taobao-hbqd-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获淘宝红包签到完整 Cookie，通过纯 JS H5 MTOP MD5 签名与 `_m_h5_tk` 自动续签每日签到，提供网页控制页与状态小组件 | [`taobao-hbqd-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.yaml) | [查看文档](./modules/taobao-hbqd-checkin/README.md) |
 | **养基宝持仓** | `yjb-fund` | 小组件 (`generic` + `widgets`) | 在桌面/锁屏小组件展示养基宝全部可用基金持仓、当日涨幅金额与涨跌幅、开休市状态及 Token 鉴权状态 | [`yjb-fund.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.yaml) | [查看文档](./modules/yjb-fund/README.md) |
 
 ---
@@ -85,7 +91,17 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-chec
 - 主要功能：自动合并捕获多段 HTTP/2 Cookie（`userToken`）与 `/game/sign_in` 的 `deviceToken`；每日签到前自动调用 `/game/sign_header` 预检，未签时请求 `/game/sign_in`；提供 `https://appgw.huazhu.com/__egern/status` 与 `/checkin` 网页控制页及桌面状态小组件。
 - 使用步骤、环境变量与风控说明见：[modules/huazhu-checkin/README.md](./modules/huazhu-checkin/README.md)
 
-### 4. 养基宝持仓 (`yjb-fund`)
+### 4. 淘宝红包每日签到 (`taobao-hbqd-checkin`)
+
+```text
+https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.yaml
+```
+
+- 适用场景：淘宝 App 红包签到每日自动签到（需开启并信任 `acs.m.taobao.com` 与 `h5api.m.taobao.com` 的 Egern MITM 证书）。
+- 主要功能：自动合并捕获多段 HTTP/2 Cookie 与页面参数，内置纯 JS RFC 1321 MD5 实现通过 H5 MTOP 接口（`appKey=12574478`）自动刷新 `_m_h5_tk` 并完成 `mtop.taobao.irises.hbqd.majorpage/1.0/` 签到；提供 `https://h5api.m.taobao.com/__egern/status` 与 `/checkin` 网页控制页及桌面状态小组件。
+- 使用步骤、环境变量与风控说明见：[modules/taobao-hbqd-checkin/README.md](./modules/taobao-hbqd-checkin/README.md)
+
+### 5. 养基宝持仓 (`yjb-fund`)
 
 > 从原独立仓库 `Yaniuan/egern-yjb-widget` 迁移而来，保持独立模块结构。
 
@@ -104,7 +120,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yj
 需要 Node.js 20+（本仓库在 Node.js `v24.23.0` 验证）：
 
 ```bash
-npm run check                                 # 检查全部 4 个模块脚本语法
+npm run check                                 # 检查全部 5 个模块脚本语法
 npm test                                      # 运行全部模块单元测试、清单校验与在线冒烟测试
 node modules/yjb-fund/scripts/preview.mjs --check   # 校验养基宝 77 组 DSL 预览渲染
 ```

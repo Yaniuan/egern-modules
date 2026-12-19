@@ -1,0 +1,1237 @@
+const API_BASE = 'https://api.m.jd.com';
+const BEAN_SIGN_URL = `${API_BASE}/api?functionId=bff_rightsCenter_interaction&scene=commonDoInteractiveAssignment`;
+const BLIND_SIGN_URL = `${API_BASE}/api?functionId=bff_rights_center_index_sign&scene=signBlindDaily`;
+const USER_INFO_URL = `${API_BASE}/api?functionId=bff_rightsCenter_userInfo&scene=userInfo`;
+const VIRTUAL_STATUS_URL = `${API_BASE}/__egern/status`;
+const VIRTUAL_CHECKIN_URL = `${API_BASE}/__egern/checkin`;
+
+const DEFAULT_USER_AGENT = 'jdapp;iPhone;16.2.50;;;M/5.0;';
+const DEFAULT_ORIGIN = 'https://pro.m.jd.com';
+const DEFAULT_REFERER = 'https://pro.m.jd.com/mall/active/4E1fFrgX1eGtWTc5KBNFzXMrh6xn/index.html';
+const BEAN_SIGN_ASSIGNMENT_ID = '3G2hqBX9ueg6QJDogBqa367uz3ij';
+const HTTP_TIMEOUT_MS = 15000;
+const DEFAULT_RANDOM_WINDOW = '08-11';
+const MAX_JITTER_SEC = 14;
+
+const SETTINGS = {
+  captureEnabled: 'JD_CAPTURE',
+  captureNotify: 'JD_CAPTURE_NOTIFY',
+  checkinEnabled: 'JD_CHECKIN_ENABLED',
+  checkinNotify: 'JD_CHECKIN_NOTIFY',
+  randomSchedule: 'JD_RANDOM_SCHEDULE',
+  randomWindow: 'JD_RANDOM_WINDOW',
+  cookieEnv: 'JD_COOKIE',
+  policy: 'JD_POLICY',
+};
+
+const KEYS = {
+  cookies: 'jd.cookies',
+  lastResult: 'jd.last_result',
+  lastStats: 'jd.last_stats',
+  dailyPlan: 'jd.daily_plan',
+  captureNoticeState: 'jd.capture_notice_state',
+  captureCompleteness: 'jd.capture_completeness',
+};
+
+function settingEnabled(ctx, name, fallback = true) {
+  const value = ctx?.env?.[name];
+  if (value == null || String(value).trim() === '') return fallback;
+  return !['false', '0', 'no', 'off'].includes(String(value).trim().toLowerCase());
+}
+
+function getEnvString(ctx, name) {
+  const value = ctx?.env?.[name];
+  return typeof value === 'string' ? value.trim() : String(value ?? '').trim();
+}
+
+function getHeader(headers, name) {
+  if (!headers) return null;
+  try {
+    if (typeof headers.getAll === 'function') {
+      const values = headers.getAll(name);
+      if (Array.isArray(values) && values.length > 0) return values;
+    }
+    if (typeof headers.get === 'function') {
+      const value = headers.get(name);
+      if (value) return [value];
+    }
+    const lower = name.toLowerCase();
+    const matchedKey = Object.keys(headers).find((k) => k.toLowerCase() === lower);
+    const value = matchedKey ? headers[matchedKey] : undefined;
+    return value == null ? null : Array.isArray(value) ? value : [String(value)];
+  } catch {
+    return null;
+  }
+}
+
+function firstHeader(headers, name) {
+  const values = getHeader(headers, name);
+  return values && values.length ? String(values[0]) : '';
+}
+
+function splitSetCookieHeaders(rawHeaders) {
+  if (!Array.isArray(rawHeaders) || rawHeaders.length === 0) return [];
+  const out = [];
+  for (const item of rawHeaders) {
+    if (item == null) continue;
+    const text = String(item).trim();
+    if (!text) continue;
+    const parts = text.split(/,(?=\s*[^;=,\s]+=)/);
+    for (const part of parts) {
+      const trimmed = part.trim();
+      if (trimmed) out.push(trimmed);
+    }
+  }
+  return out;
+}
+
+async function storageGet(ctx, key, fallback = '') {
+  if (!ctx?.storage || typeof ctx.storage.get !== 'function') return fallback;
+  try {
+    const value = await Promise.resolve(ctx.storage.get(key));
+    return value == null ? fallback : String(value);
+  } catch {
+    return fallback;
+  }
+}
+
+async function storageSet(ctx, key, value) {
+  if (!ctx?.storage || typeof ctx.storage.set !== 'function') return;
+  try {
+    await Promise.resolve(ctx.storage.set(key, String(value ?? '')));
+  } catch {
+    // 忽略存储写入异常，避免阻断主流程
+  }
+}
+
+async function readJSON(ctx, key, fallback) {
+  if (!ctx?.storage) return fallback;
+  try {
+    if (typeof ctx.storage.getJSON === 'function') {
+      const value = await Promise.resolve(ctx.storage.getJSON(key));
+      return value == null ? fallback : value;
+    }
+    const raw = await storageGet(ctx, key, '');
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeJSON(ctx, key, value) {
+  if (!ctx?.storage) return;
+  try {
+    if (typeof ctx.storage.setJSON === 'function') {
+      await Promise.resolve(ctx.storage.setJSON(key, value));
+      return;
+    }
+    await storageSet(ctx, key, JSON.stringify(value));
+  } catch {
+    // 忽略存储写入异常
+  }
+}
+
+function isJdApiURL(url) {
+  return /^https:\/\/api\.m\.jd\.com\/(?!__egern\/)/i.test(String(url || ''));
+}
+
+function parseCookiePair(value) {
+  const pair = String(value || '').split(';', 1)[0].trim();
+  const separator = pair.indexOf('=');
+  if (separator <= 0) return null;
+  const name = pair.slice(0, separator).trim();
+  const val = pair.slice(separator + 1).trim();
+  if (!name) return null;
+  return { name, value: val };
+}
+
+function parseCookieStringIntoJar(cookieHeaderStr, jar) {
+  if (!cookieHeaderStr) return false;
+  let updated = false;
+  for (const item of String(cookieHeaderStr).split(';')) {
+    const pair = parseCookiePair(item);
+    if (pair) {
+      jar[pair.name] = pair.value;
+      updated = true;
+    }
+  }
+  return updated;
+}
+
+function applySetCookiesToJar(setCookieHeaders, jar) {
+  const items = splitSetCookieHeaders(setCookieHeaders);
+  if (items.length === 0) return false;
+  let changed = false;
+  for (const raw of items) {
+    const pair = parseCookiePair(raw);
+    if (!pair) continue;
+    const maxAge = raw.match(/;\s*max-age\s*=\s*(-?\d+)/i);
+    const expires = raw.match(/;\s*expires\s*=\s*([^;]+)/i);
+    const isExpired =
+      (maxAge && Number(maxAge[1]) <= 0) ||
+      (expires && Number.isFinite(Date.parse(expires[1])) && Date.parse(expires[1]) <= Date.now());
+    if (isExpired) {
+      if (Object.prototype.hasOwnProperty.call(jar, pair.name)) {
+        delete jar[pair.name];
+        changed = true;
+      }
+    } else if (pair.name === 'pt_key' || pair.name === 'pt_pin' || Object.keys(jar).length > 0) {
+      jar[pair.name] = pair.value;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+async function mergeSetCookies(ctx, setCookieHeaders) {
+  const stored = await readJSON(ctx, KEYS.cookies, {});
+  const jar = stored && typeof stored === 'object' ? { ...stored } : {};
+  const changed = applySetCookiesToJar(setCookieHeaders, jar);
+  if (changed) {
+    await writeJSON(ctx, KEYS.cookies, jar);
+  }
+  return jar;
+}
+
+function safeNotify(ctx, options) {
+  if (!ctx || typeof ctx.notify !== 'function') return;
+  try {
+    ctx.notify(options);
+  } catch {
+    // 忽略通知接口异常
+  }
+}
+
+function evaluateJarAuth(jar) {
+  const safeJar = jar && typeof jar === 'object' ? jar : {};
+  const hasPtKey = typeof safeJar.pt_key === 'string' && safeJar.pt_key.trim().length > 0;
+  const hasPtPin = typeof safeJar.pt_pin === 'string' && safeJar.pt_pin.trim().length > 0;
+  const cookieCount = Object.keys(safeJar).filter(
+    (k) => k && safeJar[k] != null && String(safeJar[k]) !== '',
+  ).length;
+  const isComplete = hasPtKey && hasPtPin;
+  const hasPartialAuth = hasPtKey || hasPtPin;
+  return {
+    hasPtKey,
+    hasPtPin,
+    hasPartialAuth,
+    isComplete,
+    cookieCount,
+  };
+}
+
+function serializeCookieJar(jar) {
+  return Object.entries(jar || {})
+    .filter(([name, value]) => name && value != null && String(value) !== '')
+    .map(([name, value]) => `${name}=${value}`)
+    .join('; ');
+}
+
+async function buildEffectiveAuth(ctx) {
+  const storedJar = await readJSON(ctx, KEYS.cookies, {});
+  const jar = storedJar && typeof storedJar === 'object' ? { ...storedJar } : {};
+
+  const envCookie = getEnvString(ctx, SETTINGS.cookieEnv);
+  if (envCookie) {
+    const envJar = {};
+    parseCookieStringIntoJar(envCookie, envJar);
+    Object.assign(jar, envJar);
+  }
+
+  const meta = evaluateJarAuth(jar);
+  const minimalHeader = meta.isComplete
+    ? `pt_key=${jar.pt_key}; pt_pin=${jar.pt_pin}`
+    : serializeCookieJar(jar);
+  return {
+    ...meta,
+    jar,
+    cookieHeader: minimalHeader,
+  };
+}
+
+async function notifyCaptureState(ctx) {
+  const auth = await buildEffectiveAuth(ctx);
+  if (!auth.hasPartialAuth) return;
+
+  const completeness = auth.isComplete ? 'complete' : 'partial';
+  await storageSet(ctx, KEYS.captureCompleteness, completeness);
+
+  if (!settingEnabled(ctx, SETTINGS.captureNotify)) return;
+  const prevState = await storageGet(ctx, KEYS.captureNoticeState, '');
+  if (prevState === completeness) return;
+  await storageSet(ctx, KEYS.captureNoticeState, completeness);
+
+  safeNotify(ctx, {
+    title: auth.isComplete ? '京东登录态抓取完成' : '京东登录态抓取进行中',
+    body: auth.isComplete
+      ? '已捕获 pt_key 与 pt_pin，可自动执行每日签到。'
+      : '仅捕获到部分登录字段，请完整打开一次京东 App「领京豆 / 权益中心」页面以补齐 pt_key 与 pt_pin。',
+    sound: false,
+    duration: auth.isComplete ? 8 : 10,
+  });
+}
+
+function parseJsonSafe(rawText) {
+  if (typeof rawText !== 'string' || !rawText.trim()) return null;
+  try {
+    return JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+}
+
+async function readBodyTextSafe(msg) {
+  if (!msg) return '';
+  if (typeof msg.text === 'function') {
+    try {
+      return await msg.text();
+    } catch {
+      // fall through
+    }
+  }
+  if (typeof msg.json === 'function') {
+    try {
+      const parsed = await msg.json();
+      return parsed == null ? '' : JSON.stringify(parsed);
+    } catch {
+      return '';
+    }
+  }
+  if (typeof msg.body === 'string') return msg.body;
+  return '';
+}
+
+function formatUtc8(ms) {
+  if (!Number.isFinite(ms)) return '--';
+  const d = new Date(ms + 8 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+function parseRandomWindow(raw) {
+  const text = String(raw || '').trim();
+  const match = text.match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
+  if (match) {
+    const startHour = Number(match[1]);
+    const endHour = Number(match[2]);
+    if (
+      Number.isInteger(startHour) &&
+      Number.isInteger(endHour) &&
+      startHour >= 0 &&
+      endHour <= 24 &&
+      startHour < endHour
+    ) {
+      return {
+        startHour,
+        endHour,
+        key: `${String(startHour).padStart(2, '0')}-${String(endHour).padStart(2, '0')}`,
+      };
+    }
+  }
+  return { startHour: 8, endHour: 11, key: DEFAULT_RANDOM_WINDOW };
+}
+
+function sleepMs(ms) {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+function getUtc8DayStartMs(nowMs) {
+  const dateStr = formatUtc8(nowMs).slice(0, 10);
+  return Date.parse(`${dateStr}T00:00:00+08:00`);
+}
+
+async function getOrCreateDailyPlan(ctx, nowMs, randomFn = Math.random) {
+  const todayDate = formatUtc8(nowMs).slice(0, 10);
+  const window = parseRandomWindow(getEnvString(ctx, SETTINGS.randomWindow));
+  const cached = await readJSON(ctx, KEYS.dailyPlan, null);
+  if (
+    cached &&
+    cached.date === todayDate &&
+    cached.window === window.key &&
+    Number.isFinite(cached.targetAtMs)
+  ) {
+    return cached;
+  }
+
+  const dayStartMs = getUtc8DayStartMs(nowMs);
+  const totalMinutes = (window.endHour - window.startHour) * 60;
+  const offsetMin = Math.min(totalMinutes - 1, Math.max(0, Math.floor(randomFn() * totalMinutes)));
+  const jitterSec = Math.min(MAX_JITTER_SEC, Math.max(0, Math.floor(randomFn() * (MAX_JITTER_SEC + 1))));
+  const targetAtMs = dayStartMs + window.startHour * 3600 * 1000 + offsetMin * 60 * 1000;
+  const targetTime = formatUtc8(targetAtMs).slice(11);
+  const plan = {
+    date: todayDate,
+    window: window.key,
+    targetAtMs,
+    targetTime,
+    jitterSec,
+  };
+  await writeJSON(ctx, KEYS.dailyPlan, plan);
+  return plan;
+}
+
+/**
+ * 定时签到入口：支持时间窗口内每日随机目标时间与秒级微抖动，已签或未到点毫秒级跳过。
+ */
+export async function runScheduledCheckin(ctx, options = {}) {
+  const { nowMs = Date.now(), randomFn = Math.random, sleepFn = sleepMs } = options;
+  if (!settingEnabled(ctx, SETTINGS.checkinEnabled)) {
+    return { skipped: true, reason: 'disabled' };
+  }
+
+  const todayDate = formatUtc8(nowMs).slice(0, 10);
+  const lastResult = await readJSON(ctx, KEYS.lastResult, null);
+  const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
+  const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
+  if (lastResult?.ok && lastDate === todayDate) {
+    return { skipped: true, reason: 'already_checked_in', date: todayDate };
+  }
+
+  if (settingEnabled(ctx, SETTINGS.randomSchedule, true)) {
+    const plan = await getOrCreateDailyPlan(ctx, nowMs, randomFn);
+    if (nowMs < plan.targetAtMs) {
+      return {
+        skipped: true,
+        reason: 'before_random_target',
+        date: todayDate,
+        targetTime: plan.targetTime,
+        targetAtMs: plan.targetAtMs,
+      };
+    }
+    if (plan.jitterSec > 0) {
+      await sleepFn(Math.min(plan.jitterSec, MAX_JITTER_SEC) * 1000);
+    }
+  }
+
+  return checkin(ctx, { manual: false, nowMs });
+}
+
+/**
+ * 捕获 api.m.jd.com 请求中的 pt_key/pt_pin 等 Cookie（支持 HTTP/2 多段 Cookie 头）。
+ */
+export async function captureRequest(ctx) {
+  if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
+  const request = ctx?.request;
+  if (!request || !isJdApiURL(request.url)) return;
+
+  const cookieHeaders = getHeader(request.headers, 'cookie') || [];
+  if (cookieHeaders.length === 0) return;
+
+  const incoming = {};
+  for (const headerStr of cookieHeaders) {
+    parseCookieStringIntoJar(headerStr, incoming);
+  }
+  const hasKeyOrPin = Boolean(incoming.pt_key || incoming.pt_pin);
+  const existing = await readJSON(ctx, KEYS.cookies, {});
+  const existingJar = existing && typeof existing === 'object' ? { ...existing } : {};
+
+  if (!hasKeyOrPin && Object.keys(existingJar).length === 0) {
+    return;
+  }
+
+  let changed = false;
+  for (const [k, v] of Object.entries(incoming)) {
+    if ((k === 'pt_key' || k === 'pt_pin') && v) {
+      if (existingJar[k] !== v) {
+        existingJar[k] = v;
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    await writeJSON(ctx, KEYS.cookies, existingJar);
+  }
+
+  await notifyCaptureState(ctx);
+}
+
+/**
+ * 合并响应 Set-Cookie（含过期移除），保持 pt_key/pt_pin 最新。
+ */
+export async function captureResponseCookie(ctx) {
+  if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
+  const response = ctx?.response;
+  if (!response) return;
+  await mergeSetCookies(ctx, getHeader(response.headers, 'set-cookie'));
+  await notifyCaptureState(ctx);
+}
+
+function isHttpSuccess(response) {
+  const status = Number(response?.status);
+  return Number.isFinite(status) && status >= 200 && status < 300;
+}
+
+function sanitizeMessage(rawMsg, fallback = '未知错误') {
+  const text = String(rawMsg || '').trim();
+  if (!text) return fallback;
+  return text.replace(/(pt_key|pt_pin)\s*=\s*[^;\s]+/gi, '$1=***').slice(0, 140);
+}
+
+function encodeFormBody(fields) {
+  return Object.entries(fields)
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v ?? ''))}`)
+    .join('&');
+}
+
+function buildPostOptions(ctx, cookieHeader, formFields) {
+  const headers = {
+    'Content-Type': 'application/x-www-form-urlencoded',
+    Accept: 'application/json',
+    'Accept-Language': 'zh-CN,zh-Hans;q=0.9',
+    Origin: DEFAULT_ORIGIN,
+    Referer: DEFAULT_REFERER,
+    'User-Agent': DEFAULT_USER_AGENT,
+    'x-rp-client': 'h5_2.4.0',
+  };
+  if (cookieHeader) {
+    headers.Cookie = cookieHeader;
+  }
+  const options = {
+    headers,
+    body: encodeFormBody(formFields),
+    timeout: HTTP_TIMEOUT_MS,
+  };
+  const policy = getEnvString(ctx, SETTINGS.policy);
+  if (policy) options.policy = policy;
+  return options;
+}
+
+function isAuthExpiredResponse(status, json) {
+  if (status === 401 || status === 403) return true;
+  const code = String(json?.code || '').trim();
+  if (code === 'F10002') return true;
+  const msg = `${json?.msg || ''} ${json?.displayMsg || ''}`;
+  return /未登[录陆]|登录.*过期|登录.*失效/i.test(msg);
+}
+
+function extractBeanRewardQuantity(json) {
+  const groups = json?.rs?.rewardsInfo?.successRewards;
+  if (!groups || typeof groups !== 'object') return 0;
+  let total = 0;
+  for (const list of Object.values(groups)) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const qty = Number(item?.quantity);
+      if (Number.isFinite(qty) && qty > 0) total += qty;
+    }
+  }
+  return total;
+}
+
+function formatBeanBalanceSummary(stats) {
+  if (!stats || stats.jingBeans == null) return '暂无京豆统计';
+  const parts = [`${stats.jingBeans} 京豆`];
+  if (stats.jingBeanValue) parts.push(`约¥${stats.jingBeanValue}`);
+  return parts.join('（') + (stats.jingBeanValue ? '）' : '');
+}
+
+async function postJdBff(ctx, url, cookieHeader, formFields) {
+  const resp = await ctx.http.post(url, buildPostOptions(ctx, cookieHeader, formFields));
+  const setCookies = getHeader(resp?.headers, 'set-cookie');
+  if (setCookies && setCookies.length > 0) {
+    await mergeSetCookies(ctx, setCookies);
+  }
+  const status = Number(resp?.status);
+  const raw = await readBodyTextSafe(resp);
+  const json = parseJsonSafe(raw);
+  return { resp, status, json, okHttp: isHttpSuccess(resp) };
+}
+
+async function recordAndNotify(ctx, record, { manual, notifyTitle }) {
+  await writeJSON(ctx, KEYS.lastResult, record);
+  if (manual || settingEnabled(ctx, SETTINGS.checkinNotify)) {
+    safeNotify(ctx, {
+      title: notifyTitle || '京东每日签到',
+      body: record.message,
+      sound: record.ok === false,
+      duration: record.ok === false ? 8 : 5,
+    });
+  }
+  return record;
+}
+
+/**
+ * 执行京东每日签到：京豆签到 + 权益中心签到 + 京豆余额查询（无需 h5st，仅需 pt_key/pt_pin）。
+ */
+export async function checkin(ctx, options = {}) {
+  const { manual = false, nowMs = Date.now() } = options;
+  if (!manual && !settingEnabled(ctx, SETTINGS.checkinEnabled)) {
+    return { skipped: true, reason: 'disabled' };
+  }
+
+  const dateStr = formatUtc8(nowMs).slice(0, 10);
+  const atIso = new Date(nowMs).toISOString();
+
+  const auth = await buildEffectiveAuth(ctx);
+  if (!auth.isComplete) {
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: false,
+        status: 'missing_auth',
+        message: '未捕获到完整京东登录态（pt_key/pt_pin），请开启 MITM 后打开京东 App「领京豆 / 权益中心」页面',
+      },
+      { manual, notifyTitle: '京东每日签到 · 缺少登录态' },
+    );
+  }
+
+  if (!ctx?.http || typeof ctx.http.post !== 'function') {
+    throw new Error('缺少 ctx.http.post 运行环境');
+  }
+
+  // Step 1: 京豆每日签到
+  const beanRes = await postJdBff(ctx, BEAN_SIGN_URL, auth.cookieHeader, {
+    appid: 'plus_business',
+    functionId: 'bff_rightsCenter_interaction',
+    body: JSON.stringify({
+      scene: 'commonDoInteractiveAssignment',
+      activityCode: 'beanDailySign',
+      businessScenario: 'jingDouCenter',
+      assignmentId: BEAN_SIGN_ASSIGNMENT_ID,
+      actionType: '100',
+      itemId: '',
+    }),
+    loginType: '2',
+    xAPIClientLanguage: 'zh_CN',
+  });
+
+  if (isAuthExpiredResponse(beanRes.status, beanRes.json)) {
+    return recordAndNotify(
+      ctx,
+      {
+        at: atIso,
+        date: dateStr,
+        ok: false,
+        status: 'auth_expired',
+        message: '京东登录态已过期，请重新打开京东 App「领京豆 / 权益中心」刷新 Cookie',
+      },
+      { manual, notifyTitle: '京东每日签到 · 登录态已过期' },
+    );
+  }
+
+  let beanStatus = 'error';
+  let beanText = '';
+  let beanReward = 0;
+  const beanCode = String(beanRes.json?.code ?? '');
+  if (!beanRes.okHttp) {
+    beanText = `京豆异常(HTTP ${beanRes.status || '?'})`;
+  } else if (beanCode === '0') {
+    beanStatus = 'success';
+    beanReward = extractBeanRewardQuantity(beanRes.json);
+    beanText = beanReward > 0 ? `京豆 +${beanReward}` : '京豆签到成功';
+  } else if (beanCode === '1711001') {
+    beanStatus = 'already';
+    beanText = '京豆已签';
+  } else {
+    const err = sanitizeMessage(beanRes.json?.displayMsg || beanRes.json?.msg || `code=${beanCode || '?'}`);
+    beanText = `京豆失败(${err})`;
+  }
+
+  // Step 2: 权益中心每日签到
+  let blindStatus = 'error';
+  let blindText = '';
+  try {
+    const blindRes = await postJdBff(ctx, BLIND_SIGN_URL, auth.cookieHeader, {
+      appid: 'plus_business',
+      functionId: 'bff_rights_center_index_sign',
+      body: JSON.stringify({
+        baseVersion: '2.0.0',
+        scene: 'signBlindDaily',
+      }),
+      loginType: '2',
+      xAPIClientLanguage: 'zh_CN',
+    });
+    const blindCode = String(blindRes.json?.code ?? '');
+    if (isAuthExpiredResponse(blindRes.status, blindRes.json)) {
+      blindStatus = 'auth_expired';
+      blindText = '权益中心登录失效';
+    } else if (!blindRes.okHttp) {
+      blindText = `权益中心异常(HTTP ${blindRes.status || '?'})`;
+    } else if (blindCode === '1711000') {
+      blindStatus = 'success';
+      blindText = '权益中心签到成功';
+    } else if (blindCode === '1711002') {
+      blindStatus = 'already';
+      blindText = '权益中心已签';
+    } else {
+      const err = sanitizeMessage(blindRes.json?.displayMsg || blindRes.json?.msg || `code=${blindCode || '?'}`);
+      blindText = `权益中心失败(${err})`;
+    }
+  } catch (err) {
+    blindText = `权益中心异常(${sanitizeMessage(err instanceof Error ? err.message : String(err))})`;
+  }
+
+  // Step 3: 查询京豆余额
+  let stats = await readJSON(ctx, KEYS.lastStats, {});
+  try {
+    const infoRes = await postJdBff(ctx, USER_INFO_URL, auth.cookieHeader, {
+      appid: 'plus_business',
+      functionId: 'bff_rightsCenter_userInfo',
+      body: JSON.stringify({
+        scene: 'userInfo',
+        contentType: '28_29',
+      }),
+      loginType: '2',
+      xAPIClientLanguage: 'zh_CN',
+    });
+    if (infoRes.okHttp && String(infoRes.json?.code ?? '') === '1711000' && infoRes.json?.rs) {
+      const rs = infoRes.json.rs;
+      const nextStats = {
+        jingBeans: rs.jingBeans != null ? String(rs.jingBeans) : null,
+        jingBeanValue: rs.jingBeanValue != null ? String(rs.jingBeanValue) : null,
+        expireBeans: rs.expireBeans != null ? Number(rs.expireBeans) : null,
+        expireDays: rs.expireDays != null ? Number(rs.expireDays) : null,
+      };
+      stats = nextStats;
+      await writeJSON(ctx, KEYS.lastStats, nextStats);
+    }
+  } catch {
+    // 余额查询失败不影响签到主结果
+  }
+
+  const anySuccess = beanStatus === 'success' || blindStatus === 'success';
+  const anyAlready = beanStatus === 'already' || blindStatus === 'already';
+  const ok = anySuccess || anyAlready;
+  const overallStatus = anySuccess
+    ? 'success'
+    : anyAlready
+      ? 'already'
+      : blindStatus === 'auth_expired'
+        ? 'auth_expired'
+        : 'error';
+
+  const balanceText = formatBeanBalanceSummary(stats);
+  const parts = [beanText, blindText].filter(Boolean);
+  const message = ok
+    ? `${parts.join(' · ')}｜当前 ${balanceText}`
+    : `签到失败：${parts.join(' · ')}`;
+
+  return recordAndNotify(
+    ctx,
+    {
+      at: atIso,
+      date: dateStr,
+      ok,
+      status: overallStatus,
+      alreadySignedIn: overallStatus === 'already',
+      beanStatus,
+      blindStatus,
+      beanReward,
+      jingBeans: stats?.jingBeans ?? null,
+      jingBeanValue: stats?.jingBeanValue ?? null,
+      message,
+    },
+    {
+      manual,
+      notifyTitle: ok ? '京东每日签到' : '京东每日签到失败',
+    },
+  );
+}
+
+async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null) {
+  const auth = await buildEffectiveAuth(ctx);
+  const lastResult = overrideResult || (await readJSON(ctx, KEYS.lastResult, null));
+  const stats = await readJSON(ctx, KEYS.lastStats, {});
+  const dailyPlan = await readJSON(ctx, KEYS.dailyPlan, null);
+  const randomEnabled = settingEnabled(ctx, SETTINGS.randomSchedule, true);
+  const randomWindow = parseRandomWindow(getEnvString(ctx, SETTINGS.randomWindow)).key;
+
+  const todayDate = formatUtc8(nowMs).slice(0, 10);
+  const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
+  const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
+  const checkedInToday = Boolean(lastResult?.ok && lastDate === todayDate);
+  const todayFailed = Boolean(lastResult && lastResult.ok === false && lastDate === todayDate);
+  const plannedTime = !checkedInToday && randomEnabled && dailyPlan?.date === todayDate && dailyPlan?.targetTime
+    ? dailyPlan.targetTime
+    : null;
+
+  let badgeLabel = '待签到';
+  let badgeTone = 'warn';
+  if (checkedInToday) {
+    badgeLabel = '今日已签';
+    badgeTone = 'ok';
+  } else if (todayFailed) {
+    if (lastResult?.status === 'auth_expired') badgeLabel = '登录失效';
+    else if (lastResult?.status === 'missing_auth') badgeLabel = '未登录';
+    else badgeLabel = '签到异常';
+    badgeTone = 'error';
+  } else if (!auth.isComplete) {
+    badgeLabel = '未登录';
+    badgeTone = 'error';
+  }
+
+  const authStatus = auth.isComplete
+    ? '完整（pt_key + pt_pin）'
+    : auth.hasPartialAuth
+      ? '不完整（缺少 pt_key 或 pt_pin）'
+      : '未捕获';
+
+  const authShortStatus = auth.isComplete
+    ? '完整'
+    : auth.hasPartialAuth
+      ? '部分捕获'
+      : '未捕获';
+
+  const authTone = auth.isComplete ? 'ok' : auth.hasPartialAuth ? 'warn' : 'error';
+
+  const lastTimeShort = Number.isFinite(lastAtMs)
+    ? (lastDate === todayDate ? formatUtc8(lastAtMs).slice(11) : formatUtc8(lastAtMs).slice(5))
+    : '--';
+
+  const todayStatusText = checkedInToday
+    ? (lastResult?.message || '今日已签到')
+    : todayFailed
+      ? (lastResult?.message || '今日签到异常')
+      : plannedTime
+        ? `今日计划 ${plannedTime} 签到`
+        : '今日尚未签到';
+
+  const lastSummary = lastResult?.message
+    ? `${lastResult.message} (${formatUtc8(lastAtMs || nowMs)})`
+    : '暂无签到记录';
+
+  const balanceSummary = formatBeanBalanceSummary(stats);
+
+  return {
+    hasPtKey: auth.hasPtKey,
+    hasPtPin: auth.hasPtPin,
+    isComplete: auth.isComplete,
+    cookieCount: auth.cookieCount,
+    checkedInToday,
+    todayFailed,
+    badgeLabel,
+    badgeTone,
+    authStatus,
+    authShortStatus,
+    authTone,
+    balanceSummary,
+    jingBeans: stats?.jingBeans ?? null,
+    jingBeanValue: stats?.jingBeanValue ?? null,
+    lastResult: lastResult || null,
+    lastTimeShort,
+    todayStatusText,
+    lastSummary,
+    plannedTime,
+    randomScheduleEnabled: randomEnabled,
+    randomWindow,
+  };
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderHtmlPage(title, statusData, actionResult = null) {
+  const banner = actionResult
+    ? `<div class="banner ${actionResult.ok ? 'ok' : 'error'}">${escapeHtml(actionResult.message)}</div>`
+    : '';
+  const toneClass = statusData.authTone;
+  const planText = !statusData.randomScheduleEnabled
+    ? '固定 Cron 定时'
+    : statusData.checkedInToday
+      ? '今日已完成'
+      : statusData.plannedTime
+        ? `${statusData.plannedTime}（随机窗口 ${statusData.randomWindow}）`
+        : `随机窗口 ${statusData.randomWindow}（待生成）`;
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${escapeHtml(title)}</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7fb; --card:#ffffff; --fg:#111827; --muted:#6b7280; --bd:#e5e7eb; --accent:#e1251b; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111318; --card:#1b1f27; --fg:#f3f4f6; --muted:#9ca3af; --bd:#2b313d; --accent:#f87171; } }
+  body { margin:0; padding:20px 16px; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:var(--bg); color:var(--fg); }
+  .wrap { max-width:480px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:14px; padding:18px; }
+  h1 { font-size:18px; margin:0 0 12px; }
+  .banner { padding:10px 12px; border-radius:10px; font-size:14px; font-weight:600; margin-bottom:14px; }
+  .banner.ok, .ok { color:#15803d; }
+  .banner.ok { background:rgba(21,128,61,.12); }
+  .warn { color:#b45309; }
+  .banner.error, .error { color:#b91c1c; }
+  .banner.error { background:rgba(185,28,28,.12); }
+  .row { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--bd); font-size:14px; }
+  .row:last-of-type { border-bottom:none; }
+  .k { color:var(--muted); flex-shrink:0; }
+  .v { text-align:right; font-weight:500; word-break:break-word; }
+  .actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }
+  a.btn { flex:1; min-width:110px; text-align:center; padding:10px 12px; border-radius:10px; text-decoration:none; font-size:14px; font-weight:600; background:var(--accent); color:#fff; }
+  a.btn.sec { background:transparent; color:var(--fg); border:1px solid var(--bd); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>${escapeHtml(title)}</h1>
+    ${banner}
+    <div class="row"><span class="k">登录态</span><span class="v ${toneClass}">${escapeHtml(statusData.authStatus)}</span></div>
+    <div class="row"><span class="k">京豆余额</span><span class="v">${escapeHtml(statusData.balanceSummary)}</span></div>
+    <div class="row"><span class="k">签到计划</span><span class="v">${escapeHtml(planText)}</span></div>
+    <div class="row"><span class="k">最近结果</span><span class="v">${escapeHtml(statusData.lastSummary)}</span></div>
+    <div class="actions">
+      <a class="btn" href="${VIRTUAL_CHECKIN_URL}">立即签到</a>
+      <a class="btn sec" href="${VIRTUAL_STATUS_URL}">刷新状态</a>
+    </div>
+  </div>
+</div>
+</body>
+</html>`;
+}
+
+function wantsJsonResponse(ctx) {
+  const url = String(ctx?.request?.url || '');
+  if (/[?&]format=json(?:&|$)/i.test(url)) return true;
+  const accept = firstHeader(ctx?.request?.headers, 'accept');
+  return /application\/json/i.test(accept) && !/text\/html/i.test(accept);
+}
+
+function sendSyntheticResponse(ctx, { status = 200, headers = {}, body = '' }) {
+  const payload = { status, headers, body };
+  if (ctx && typeof ctx.respond === 'function') {
+    return ctx.respond(payload);
+  }
+  return { response: payload };
+}
+
+const WIDGET_TONES = {
+  ok: {
+    bg: { light: '#E7F6EC', dark: '#163522' },
+    fg: { light: '#15803D', dark: '#4ADE80' },
+  },
+  warn: {
+    bg: { light: '#FEF3C7', dark: '#3D2B10' },
+    fg: { light: '#B45309', dark: '#FBBF24' },
+  },
+  error: {
+    bg: { light: '#FEE2E2', dark: '#451A1A' },
+    fg: { light: '#B91C1C', dark: '#F87171' },
+  },
+};
+
+function makeWidgetText(text, font, textColor, extra = {}) {
+  return {
+    type: 'text',
+    text: String(text),
+    font,
+    textColor,
+    maxLines: 1,
+    minScale: 0.72,
+    ...extra,
+  };
+}
+
+function makeWidgetRow(label, value, valueColor, valueFont = { size: 12, weight: 'medium' }) {
+  return {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    gap: 8,
+    children: [
+      makeWidgetText(label, { size: 12 }, { light: '#6B7280', dark: '#9CA3AF' }),
+      { type: 'spacer' },
+      makeWidgetText(value, valueFont, valueColor, { textAlign: 'right' }),
+    ],
+  };
+}
+
+export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult = null) {
+  const family = ctx?.widgetFamily || 'systemMedium';
+  const snap = await getStatusSnapshot(ctx, nowMs, overrideResult);
+  const badgeTone = WIDGET_TONES[snap.badgeTone] || WIDGET_TONES.warn;
+  const authTone = WIDGET_TONES[snap.authTone] || WIDGET_TONES.error;
+  const refreshAfter = new Date(nowMs + 30 * 60 * 1000).toISOString();
+  const primaryFg = { light: '#111827', dark: '#F3F4F6' };
+  const secondaryFg = { light: '#6B7280', dark: '#9CA3AF' };
+  const mutedFg = { light: '#9CA3AF', dark: '#6B7280' };
+  const accentFg = { light: '#E1251B', dark: '#F87171' };
+
+  if (family === 'accessoryInline') {
+    return {
+      type: 'widget',
+      refreshAfter,
+      children: [
+        makeWidgetText(`京东 · ${snap.badgeLabel}`, { size: 'caption1', weight: 'medium' }, primaryFg),
+      ],
+    };
+  }
+
+  if (family === 'accessoryCircular') {
+    return {
+      type: 'widget',
+      refreshAfter,
+      padding: 4,
+      children: [
+        {
+          type: 'stack',
+          direction: 'column',
+          alignItems: 'center',
+          gap: 1,
+          children: [
+            makeWidgetText('京东', { size: 10, weight: 'bold' }, accentFg),
+            makeWidgetText(snap.badgeLabel, { size: 10, weight: 'semibold' }, badgeTone.fg, { minScale: 0.6 }),
+          ],
+        },
+      ],
+    };
+  }
+
+  if (family === 'accessoryRectangular') {
+    return {
+      type: 'widget',
+      refreshAfter,
+      padding: 6,
+      gap: 3,
+      children: [
+        {
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          gap: 4,
+          children: [
+            makeWidgetText('京东每日签到', { size: 11, weight: 'bold' }, primaryFg),
+            { type: 'spacer' },
+            makeWidgetText(snap.badgeLabel, { size: 10, weight: 'semibold' }, badgeTone.fg),
+          ],
+        },
+        makeWidgetText(`状态：${snap.todayStatusText}`, { size: 10 }, primaryFg),
+        makeWidgetText(`凭证：${snap.authShortStatus}`, { size: 10 }, secondaryFg),
+      ],
+    };
+  }
+
+  const isSmall = family === 'systemSmall';
+  const isLarge = family === 'systemLarge' || family === 'systemExtraLarge';
+  const cardBg = { light: '#FFFFFF', dark: '#1E2229' };
+  const widgetBg = { light: '#F6F7FB', dark: '#14161A' };
+
+  const header = {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    gap: isSmall ? 5 : 6,
+    children: [
+      {
+        type: 'image',
+        src: 'sf-symbol:bag.circle.fill',
+        color: accentFg,
+        width: isSmall ? 13 : (isLarge ? 16 : 14),
+        height: isSmall ? 13 : (isLarge ? 16 : 14),
+      },
+      makeWidgetText(
+        isSmall ? '京东签到' : '京东每日签到',
+        { size: isSmall ? 12 : (isLarge ? 15 : 13.5), weight: 'bold' },
+        primaryFg,
+      ),
+      { type: 'spacer' },
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        padding: isLarge ? [3, 8, 3, 8] : [2, 6, 2, 6],
+        borderRadius: 999,
+        backgroundColor: badgeTone.bg,
+        children: [
+          makeWidgetText(snap.badgeLabel, { size: isLarge ? 11 : 10, weight: 'semibold' }, badgeTone.fg),
+        ],
+      },
+    ],
+  };
+
+  let body;
+  if (isSmall) {
+    body = {
+      type: 'stack',
+      direction: 'column',
+      gap: 6,
+      padding: [8, 9, 8, 9],
+      borderRadius: 10,
+      backgroundColor: cardBg,
+      children: [
+        makeWidgetText(snap.todayStatusText, { size: 11.5, weight: 'semibold' }, badgeTone.fg, { maxLines: 2 }),
+        makeWidgetText(`凭证：${snap.authShortStatus}`, { size: 10.5 }, authTone.fg),
+        makeWidgetText(snap.balanceSummary, { size: 9.5, family: 'Menlo' }, secondaryFg),
+      ],
+    };
+  } else {
+    const rows = [
+      makeWidgetRow('今日状态', snap.todayStatusText, snap.checkedInToday ? badgeTone.fg : primaryFg, { size: isLarge ? 13 : 12, weight: 'semibold' }),
+      makeWidgetRow('登录凭证', snap.authShortStatus, authTone.fg, { size: isLarge ? 13 : 12, weight: 'semibold' }),
+      makeWidgetRow('京豆余额', snap.balanceSummary, primaryFg, { size: isLarge ? 12.5 : 11.5, weight: 'medium', family: 'Menlo' }),
+    ];
+    if (isLarge) {
+      rows.push(makeWidgetRow('最近执行', snap.lastSummary, secondaryFg, { size: 12, weight: 'regular' }));
+    }
+    body = {
+      type: 'stack',
+      direction: 'column',
+      gap: isLarge ? 10 : 7,
+      padding: isLarge ? [12, 14, 12, 14] : [8, 12, 8, 12],
+      borderRadius: 12,
+      backgroundColor: cardBg,
+      children: rows,
+    };
+  }
+
+  const footer = isSmall
+    ? {
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      children: [
+        makeWidgetText('随机窗口签到', { size: 10 }, mutedFg),
+        { type: 'spacer' },
+        makeWidgetText(snap.lastTimeShort, { size: 10, family: 'Menlo' }, mutedFg),
+      ],
+    }
+    : {
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      children: [
+        makeWidgetText('京豆 + 权益中心 · 随机窗口签到', { size: isLarge ? 11 : 10 }, mutedFg),
+        { type: 'spacer' },
+        makeWidgetText(`刷新 ${formatUtc8(nowMs).slice(11)}`, { size: isLarge ? 11 : 10, family: 'Menlo' }, mutedFg, { textAlign: 'right' }),
+      ],
+    };
+
+  return {
+    type: 'widget',
+    refreshAfter,
+    padding: isSmall ? [10, 11, 10, 11] : (isLarge ? 14 : [10, 14, 10, 14]),
+    gap: isSmall ? 5 : (isLarge ? 10 : 6),
+    backgroundColor: widgetBg,
+    children: [header, body, { type: 'spacer' }, footer],
+  };
+}
+
+export default async function (ctx = {}) {
+  const mode = ctx?.env?.MODE;
+  if (mode === 'notification-test') {
+    safeNotify(ctx, {
+      title: '京东通知测试',
+      body: 'Egern 通知脚本已成功运行。',
+      sound: false,
+      duration: 8,
+    });
+    return {
+      type: 'widget',
+      children: [
+        {
+          type: 'text',
+          text: '通知测试已发送',
+          font: { size: 'body', weight: 'semibold' },
+          textColor: '#24352A',
+        },
+      ],
+      backgroundColor: '#E8F3EC',
+      padding: 16,
+    };
+  }
+
+  if (mode === 'http-status') {
+    const snap = await getStatusSnapshot(ctx);
+    if (wantsJsonResponse(ctx)) {
+      return sendSyntheticResponse(ctx, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ ok: true, ...snap }),
+      });
+    }
+    return sendSyntheticResponse(ctx, {
+      status: 200,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      body: renderHtmlPage('京东每日签到 · 状态', snap),
+    });
+  }
+
+  if (mode === 'http-checkin') {
+    let actionResult;
+    try {
+      actionResult = await checkin(ctx, { manual: true });
+    } catch (error) {
+      const message = sanitizeMessage(error instanceof Error ? error.message : String(error));
+      actionResult = {
+        at: new Date().toISOString(),
+        date: formatUtc8(Date.now()).slice(0, 10),
+        ok: false,
+        status: 'error',
+        message,
+      };
+      await writeJSON(ctx, KEYS.lastResult, actionResult);
+      safeNotify(ctx, {
+        title: '京东每日签到失败',
+        body: message,
+        sound: true,
+        duration: 8,
+      });
+    }
+    const snap = await getStatusSnapshot(ctx, Date.now(), actionResult);
+    if (wantsJsonResponse(ctx)) {
+      return sendSyntheticResponse(ctx, {
+        status: 200,
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+        body: JSON.stringify({ ok: Boolean(actionResult.ok), result: actionResult, status: snap }),
+      });
+    }
+    return sendSyntheticResponse(ctx, {
+      status: 200,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      body: renderHtmlPage('京东每日签到 · 结果', snap, actionResult),
+    });
+  }
+
+  if (mode === 'status') {
+    return buildStatusWidget(ctx);
+  }
+
+  try {
+    switch (mode) {
+      case 'capture-request':
+        await captureRequest(ctx);
+        return;
+      case 'capture-response-cookie':
+        await captureResponseCookie(ctx);
+        return;
+      case 'checkin-manual': {
+        const res = await checkin(ctx, { manual: true });
+        return buildStatusWidget(ctx, Date.now(), res);
+      }
+      case 'checkin':
+      default:
+        return await runScheduledCheckin(ctx);
+    }
+  } catch (error) {
+    const message = sanitizeMessage(error instanceof Error ? error.message : String(error));
+    const isCheckin = !mode || mode === 'checkin' || mode === 'checkin-manual';
+    if (isCheckin) {
+      const errRecord = {
+        at: new Date().toISOString(),
+        date: formatUtc8(Date.now()).slice(0, 10),
+        ok: false,
+        status: 'error',
+        message,
+      };
+      await writeJSON(ctx, KEYS.lastResult, errRecord);
+      if (mode === 'checkin-manual' || settingEnabled(ctx, SETTINGS.checkinNotify)) {
+        safeNotify(ctx, {
+          title: '京东每日签到失败',
+          body: message,
+          sound: true,
+          duration: 8,
+        });
+      }
+      if (mode === 'checkin-manual') {
+        return buildStatusWidget(ctx, Date.now(), errRecord);
+      }
+    }
+    throw error;
+  }
+}

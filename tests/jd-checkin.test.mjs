@@ -1,0 +1,456 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import jdMain, {
+  captureRequest,
+  captureResponseCookie,
+  checkin,
+  runScheduledCheckin,
+  buildStatusWidget,
+} from '../modules/jd-checkin/jd-checkin.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+function createStorage(initial = {}) {
+  const kv = new Map(Object.entries(initial));
+  return {
+    get(key) {
+      return kv.has(key) ? kv.get(key) : null;
+    },
+    set(key, value) {
+      kv.set(key, value);
+    },
+    getJSON(key) {
+      if (!kv.has(key)) return null;
+      const v = kv.get(key);
+      return typeof v === 'string' ? JSON.parse(v) : structuredClone(v);
+    },
+    setJSON(key, value) {
+      kv.set(key, structuredClone(value));
+    },
+  };
+}
+
+function makeEgernHttpResponse(status, bodyObj, headers = {}) {
+  const raw = typeof bodyObj === 'string' ? bodyObj : JSON.stringify(bodyObj);
+  // 故意不提供 response.ok，模拟 Egern ctx.http 真实返回对象
+  return {
+    status,
+    headers,
+    async text() {
+      return raw;
+    },
+    async json() {
+      return JSON.parse(raw);
+    },
+  };
+}
+
+test('jd-checkin manifest follows repo naming, MITM, scripting, random-window, and widget conventions', () => {
+  const yamlPath = path.join(REPO_ROOT, 'modules/jd-checkin/jd-checkin.yaml');
+  const jsPath = path.join(REPO_ROOT, 'modules/jd-checkin/jd-checkin.js');
+  const yamlText = fs.readFileSync(yamlPath, 'utf8');
+  const jsText = fs.readFileSync(jsPath, 'utf8');
+
+  assert.match(yamlText, /^name:\s*"?京东每日签到"?$/m);
+  assert.match(yamlText, /^author:\s*"?Yaniuan"?$/m);
+  assert.match(yamlText, /homepage:\s*"?https:\/\/github\.com\/Yaniuan\/egern-modules"?/m);
+  assert.match(
+    yamlText,
+    /manual:\s*"?https:\/\/github\.com\/Yaniuan\/egern-modules\/blob\/main\/modules\/jd-checkin\/README\.md"?/m,
+  );
+  assert.match(yamlText, /api\.m\.jd\.com/);
+  assert.match(yamlText, /CHECKIN_CRON:\s*"\*\/5 8-10 \* \* \*"/);
+
+  const scriptUrls = [...yamlText.matchAll(/script_url:\s*"?([^"\s]+)"?/g)].map((m) => m[1]);
+  assert.equal(scriptUrls.length, 8);
+  for (const url of scriptUrls) {
+    assert.match(
+      url,
+      /^https:\/\/raw\.githubusercontent\.com\/Yaniuan\/egern-modules\/main\/modules\/jd-checkin\/jd-checkin\.js(\?v=[^\s]+)?$/,
+    );
+  }
+
+  for (const key of [
+    'JD_CAPTURE',
+    'JD_CAPTURE_NOTIFY',
+    'JD_CHECKIN_ENABLED',
+    'JD_CHECKIN_NOTIFY',
+    'JD_RANDOM_SCHEDULE',
+    'JD_RANDOM_WINDOW',
+    'JD_COOKIE',
+    'JD_POLICY',
+  ]) {
+    assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
+  }
+
+  for (const mode of [
+    'http-checkin',
+    'http-status',
+    'capture-request',
+    'capture-response-cookie',
+    'checkin',
+    'status',
+    'checkin-manual',
+    'notification-test',
+  ]) {
+    assert.match(yamlText, new RegExp(`MODE:\\s*"${mode}"`));
+  }
+
+  assert.match(yamlText, /^widgets:/m);
+  assert.match(yamlText, /-\s+name:\s*"京东签到状态"\s*\n\s+script_name:\s*"京东 · 登录态与签到状态"/);
+  assert.doesNotMatch(jsText, /from\s+['"]node:/);
+  assert.doesNotMatch(jsText, /require\s*\(/);
+});
+
+test('MITM capture handles HTTP/2 multi-header Cookie, dedup notifications, Set-Cookie expiry, and JD_CAPTURE=false', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const fakePtKey = 'fake-pt-key-001';
+  const fakePtPin = 'fake-pt-pin-002';
+
+  // 1) 无 pt_key/pt_pin 的无关请求不保存
+  await captureRequest({
+    env: {},
+    storage,
+    notify(n) {
+      notices.push(n);
+    },
+    request: {
+      url: 'https://api.m.jd.com/api?functionId=querySubStatus',
+      headers: { Cookie: 'foo=bar; baz=1' },
+    },
+  });
+  assert.equal(storage.getJSON('jd.cookies'), null);
+  assert.equal(notices.length, 0);
+
+  // 2) HTTP/2 多头先捕获 pt_pin -> partial
+  await captureRequest({
+    env: {},
+    storage,
+    notify(n) {
+      notices.push(n);
+    },
+    request: {
+      url: 'https://api.m.jd.com/api?functionId=bff_rightsCenter_userInfo',
+      headers: {
+        getAll(name) {
+          if (name.toLowerCase() === 'cookie') return [`foo=bar`, `pt_pin=${fakePtPin}`];
+          return [];
+        },
+      },
+    },
+  });
+  assert.equal(storage.get('jd.capture_completeness'), 'partial');
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取进行中/);
+  assert.doesNotMatch(notices[0].body, new RegExp(fakePtPin));
+
+  // 3) 重复 partial 不重复通知
+  await captureRequest({
+    env: {},
+    storage,
+    notify(n) {
+      notices.push(n);
+    },
+    request: {
+      url: 'https://api.m.jd.com/api?functionId=bff_rightsCenter_userInfo',
+      headers: { Cookie: `pt_pin=${fakePtPin}` },
+    },
+  });
+  assert.equal(notices.length, 1);
+
+  // 4) 补齐 pt_key -> complete
+  await captureRequest({
+    env: {},
+    storage,
+    notify(n) {
+      notices.push(n);
+    },
+    request: {
+      url: 'https://api.m.jd.com/api?functionId=bff_rightsCenter_interaction',
+      headers: { Cookie: `pt_key=${fakePtKey}` },
+    },
+  });
+  assert.equal(storage.get('jd.capture_completeness'), 'complete');
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /抓取完成/);
+  assert.doesNotMatch(notices[1].body, new RegExp(fakePtKey));
+
+  // 5) Set-Cookie 更新与 Max-Age=0 移除
+  await captureResponseCookie({
+    env: {},
+    storage,
+    notify() {},
+    response: {
+      headers: {
+        'set-cookie': 'pt_key=updated-key; Expires=Wed, 21 Oct 2099 07:28:00 GMT; Path=/, unused=x; Max-Age=0; Path=/',
+      },
+    },
+  });
+  assert.equal(storage.getJSON('jd.cookies').pt_key, 'updated-key');
+
+  // 6) JD_CAPTURE=false 不更新
+  await captureRequest({
+    env: { JD_CAPTURE: 'false' },
+    storage,
+    notify() {},
+    request: {
+      url: 'https://api.m.jd.com/api?functionId=bff_rightsCenter_interaction',
+      headers: { Cookie: 'pt_key=should-not-overwrite' },
+    },
+  });
+  assert.equal(storage.getJSON('jd.cookies').pt_key, 'updated-key');
+});
+
+test('checkin runs beanDailySign + signBlindDaily + userInfo and handles already/expired/fallback cases', async () => {
+  const nowMs = Date.parse('2026-12-20T08:30:00+08:00');
+  const storage = createStorage({
+    'jd.cookies': { pt_key: 'live-key', pt_pin: 'live-pin' },
+  });
+  const calls = [];
+  const notices = [];
+  let mode = 'success';
+
+  const ctx = {
+    env: { JD_POLICY: 'Direct' },
+    storage,
+    notify(n) {
+      notices.push(n);
+    },
+    http: {
+      async post(url, options) {
+        calls.push({ url, options });
+        assert.equal(options.policy, 'Direct');
+        assert.equal(options.headers.Cookie, 'pt_key=live-key; pt_pin=live-pin');
+        if (url.includes('bff_rightsCenter_interaction')) {
+          if (mode === 'expired') {
+            return makeEgernHttpResponse(200, { code: 'F10002', msg: '用户未登陆' });
+          }
+          if (mode === 'already') {
+            return makeEgernHttpResponse(200, { code: '1711001', msg: '你已经签到过啦～' });
+          }
+          return makeEgernHttpResponse(200, {
+            code: '0',
+            msg: '任务已完成',
+            rs: { rewardsInfo: { successRewards: { 3: [{ quantity: 3, rewardName: '京豆' }] } } },
+          });
+        }
+        if (url.includes('bff_rights_center_index_sign')) {
+          if (mode === 'already') {
+            return makeEgernHttpResponse(200, { code: '1711002', displayMsg: '今天已完成签到哦！' });
+          }
+          return makeEgernHttpResponse(200, { code: '1711000', msg: '成功', rs: {} });
+        }
+        return makeEgernHttpResponse(200, {
+          code: '1711000',
+          msg: '成功',
+          rs: { expireBeans: 230, expireDays: 30, jingBeanValue: '2.39', jingBeans: '239' },
+        });
+      },
+    },
+  };
+
+  // 1) 首次签到成功
+  const r1 = await checkin(ctx, { manual: false, nowMs });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.status, 'success');
+  assert.equal(r1.beanReward, 3);
+  assert.equal(r1.jingBeans, '239');
+  assert.match(r1.message, /京豆 \+3/);
+  assert.match(r1.message, /权益中心签到成功/);
+  assert.match(r1.message, /239 京豆/);
+  assert.equal(calls.length, 3);
+  assert.equal(notices.length, 1);
+
+  // 2) 今日已签
+  mode = 'already';
+  const r2 = await checkin(ctx, { manual: false, nowMs: nowMs + 60_000 });
+  assert.equal(r2.ok, true);
+  assert.equal(r2.status, 'already');
+  assert.equal(r2.alreadySignedIn, true);
+  assert.match(r2.message, /京豆已签/);
+  assert.match(r2.message, /权益中心已签/);
+
+  // 3) 登录态过期
+  mode = 'expired';
+  const r3 = await checkin(ctx, { manual: true, nowMs: nowMs + 120_000 });
+  assert.equal(r3.ok, false);
+  assert.equal(r3.status, 'auth_expired');
+
+  // 4) 缺少登录态 & JD_COOKIE 兜底
+  const emptyStorage = createStorage();
+  const missing = await checkin({ env: {}, storage: emptyStorage, notify() {} }, { manual: true, nowMs });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.status, 'missing_auth');
+
+  const envFallback = await checkin(
+    {
+      env: { JD_COOKIE: 'pt_key=env-key; pt_pin=env-pin' },
+      storage: emptyStorage,
+      notify() {},
+      http: {
+        async post(_url, options) {
+          assert.equal(options.headers.Cookie, 'pt_key=env-key; pt_pin=env-pin');
+          return makeEgernHttpResponse(200, { code: '1711001', msg: '你已经签到过啦～' });
+        },
+      },
+    },
+    { manual: true, nowMs },
+  );
+  assert.equal(envFallback.ok, true);
+});
+
+test('runScheduledCheckin applies random daily window, jitter, fast-skip, and disable override', async () => {
+  const storage = createStorage({
+    'jd.cookies': { pt_key: 'fake-key', pt_pin: 'fake-pin' },
+  });
+  let httpCalls = 0;
+  const sleeps = [];
+  const ctx = {
+    env: {},
+    storage,
+    notify() {},
+    http: {
+      async post(url) {
+        httpCalls += 1;
+        if (url.includes('bff_rightsCenter_interaction')) {
+          return makeEgernHttpResponse(200, {
+            code: '0',
+            rs: { rewardsInfo: { successRewards: { 3: [{ quantity: 2 }] } } },
+          });
+        }
+        return makeEgernHttpResponse(200, { code: '1711000', rs: { jingBeans: '100', jingBeanValue: '1.00' } });
+      },
+    },
+  };
+  const seq = [0.5, 0.4];
+  const randomFn = () => seq.shift() ?? 0;
+  const sleepFn = async (ms) => {
+    sleeps.push(ms);
+  };
+
+  const early = await runScheduledCheckin(ctx, {
+    nowMs: Date.parse('2026-12-20T08:00:00+08:00'),
+    randomFn,
+    sleepFn,
+  });
+  assert.equal(early.skipped, true);
+  assert.equal(early.reason, 'before_random_target');
+  assert.equal(early.targetTime, '09:30');
+  assert.equal(httpCalls, 0);
+
+  const widget = await buildStatusWidget({ env: {}, storage }, Date.parse('2026-12-20T08:05:00+08:00'));
+  assert.match(JSON.stringify(widget), /今日计划 09:30 签到/);
+
+  const done = await runScheduledCheckin(ctx, {
+    nowMs: Date.parse('2026-12-20T09:30:00+08:00'),
+    randomFn,
+    sleepFn,
+  });
+  assert.equal(done.ok, true);
+  assert.equal(httpCalls, 3);
+  assert.deepEqual(sleeps, [6000]);
+
+  const repeat = await runScheduledCheckin(ctx, {
+    nowMs: Date.parse('2026-12-20T09:35:00+08:00'),
+    randomFn,
+    sleepFn,
+  });
+  assert.equal(repeat.skipped, true);
+  assert.equal(repeat.reason, 'already_checked_in');
+  assert.equal(httpCalls, 3);
+
+  const storage2 = createStorage({
+    'jd.cookies': { pt_key: 'fake-key', pt_pin: 'fake-pin' },
+  });
+  const customEarly = await runScheduledCheckin(
+    { ...ctx, env: { JD_RANDOM_WINDOW: '09-12' }, storage: storage2 },
+    { nowMs: Date.parse('2026-12-20T08:50:00+08:00'), randomFn: () => 0.5, sleepFn },
+  );
+  assert.equal(customEarly.skipped, true);
+  assert.equal(customEarly.targetTime, '10:30');
+
+  const bypass = await runScheduledCheckin(
+    { ...ctx, env: { JD_RANDOM_SCHEDULE: 'false' }, storage: storage2 },
+    { nowMs: Date.parse('2026-12-20T08:50:00+08:00'), randomFn: () => 0.5, sleepFn },
+  );
+  assert.equal(bypass.ok, true);
+  assert.equal(httpCalls, 6);
+});
+
+test('virtual HTTP pages and buildStatusWidget render cleanly across families with zero flex and no cookie leaks', async () => {
+  const nowMs = Date.parse('2026-12-20T09:40:00+08:00');
+  const secretKey = 'super-secret-jd-pt-key';
+  const secretPin = 'super-secret-jd-pt-pin';
+  const storage = createStorage({
+    'jd.cookies': { pt_key: secretKey, pt_pin: secretPin },
+    'jd.last_stats': { jingBeans: '239', jingBeanValue: '2.39' },
+    'jd.last_result': {
+      at: new Date(nowMs).toISOString(),
+      date: '2026-12-20',
+      ok: true,
+      status: 'success',
+      message: '京豆 +3 · 权益中心签到成功｜当前 239 京豆（约¥2.39）',
+    },
+  });
+
+  let htmlResp;
+  await jdMain({
+    env: { MODE: 'http-status' },
+    storage,
+    request: { url: 'https://api.m.jd.com/__egern/status', headers: {} },
+    respond(r) {
+      htmlResp = r;
+    },
+  });
+  assert.equal(htmlResp.status, 200);
+  assert.match(htmlResp.headers['Content-Type'], /text\/html/);
+  assert.match(htmlResp.body, /京东每日签到/);
+  assert.match(htmlResp.body, /239 京豆/);
+  assert.doesNotMatch(htmlResp.body, new RegExp(secretKey));
+  assert.doesNotMatch(htmlResp.body, new RegExp(secretPin));
+
+  let jsonResp;
+  await jdMain({
+    env: { MODE: 'http-status' },
+    storage,
+    request: { url: 'https://api.m.jd.com/__egern/status?format=json', headers: {} },
+    respond(r) {
+      jsonResp = r;
+    },
+  });
+  const parsed = JSON.parse(jsonResp.body);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.isComplete, true);
+  assert.equal(parsed.jingBeans, '239');
+  assert.doesNotMatch(jsonResp.body, new RegExp(secretKey));
+  assert.doesNotMatch(jsonResp.body, new RegExp(secretPin));
+
+  function assertNoFlex(node) {
+    assert.equal(node.flex, undefined);
+    if (Array.isArray(node.children)) node.children.forEach(assertNoFlex);
+  }
+
+  for (const family of [
+    'accessoryInline',
+    'accessoryCircular',
+    'accessoryRectangular',
+    'systemSmall',
+    'systemMedium',
+    'systemLarge',
+    'systemExtraLarge',
+  ]) {
+    const widget = await buildStatusWidget({ widgetFamily: family, storage, env: {} }, nowMs);
+    assert.equal(widget.type, 'widget');
+    assertNoFlex(widget);
+    const serialized = JSON.stringify(widget);
+    assert.doesNotMatch(serialized, new RegExp(secretKey));
+    assert.doesNotMatch(serialized, new RegExp(secretPin));
+    assert.match(serialized, /今日已签/);
+  }
+});

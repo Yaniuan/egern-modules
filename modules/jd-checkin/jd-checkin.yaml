@@ -1,0 +1,113 @@
+name: "京东每日签到"
+description: "捕获京东 pt_key/pt_pin 登录态，按随机时间窗口自动完成京豆与权益中心每日签到"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/jd-checkin/README.md"
+icon: "bag.circle"
+compat_arguments:
+  CHECKIN_CRON: "*/5 8-10 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–10:55 每 5 分钟轻检一次，配合随机时间窗口每天随机选点执行一次（已签或未到点毫秒级跳过）。"
+env_schema:
+  JD_CAPTURE:
+    name: "自动抓取登录信息"
+    description: "访问京东 App 时自动捕获 pt_key/pt_pin 登录态 Cookie。关闭后保留已保存凭据，但不再更新。"
+    default_value: "true"
+    options: ["true", "false"]
+  JD_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    description: "提示登录态抓取进行中或已完成；关闭后仍会抓取，只是不弹出提示。"
+    default_value: "true"
+    options: ["true", "false"]
+  JD_CHECKIN_ENABLED:
+    name: "每日自动签到"
+    description: "控制每日计划任务。关闭后不会自动执行签到请求，仍可在网页或手动脚本触发。"
+    default_value: "true"
+    options: ["true", "false"]
+  JD_CHECKIN_NOTIFY:
+    name: "签到结果通知"
+    description: "控制每日签到成功、已签到或失败时的通知提示，不影响签到请求本身。"
+    default_value: "true"
+    options: ["true", "false"]
+  JD_RANDOM_SCHEDULE:
+    name: "随机时间签到"
+    description: "开启后每天在时间窗口内随机挑选一个签到时间点，已签或未到点时毫秒级跳过；关闭后按 Cron 每次直接执行。"
+    default_value: "true"
+    options: ["true", "false"]
+  JD_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    description: "格式为 开始小时-结束小时（UTC+8，如 08-11 表示 08:00–10:59 内随机；需与 CHECKIN_CRON 覆盖时段一致）。"
+    default_value: "08-11"
+  JD_COOKIE:
+    name: "备用京东 Cookie（可选）"
+    description: "仅在本机 Env 填写。未经过 MITM 捕获到 Cookie 时，可手动填入 pt_key=...; pt_pin=... 作为兜底。"
+  JD_POLICY:
+    name: "请求策略组（可选）"
+    description: "填写 Egern 中已有的策略组名称用于访问 api.m.jd.com；留空时使用默认策略。"
+mitm:
+  hostnames:
+    - "api.m.jd.com"
+scriptings:
+  - http_request:
+      name: "京东 · 网页触发立即签到"
+      match: "^https://api\\.m\\.jd\\.com/__egern/checkin(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 30
+  - http_request:
+      name: "京东 · 网页查看状态"
+      match: "^https://api\\.m\\.jd\\.com/__egern/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "京东 · 捕获登录请求"
+      match: "^https://api\\.m\\.jd\\.com/(?!__egern/)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      timeout: 10
+  - http_response:
+      name: "京东 · 保存响应 Cookie"
+      match: "^https://api\\.m\\.jd\\.com/(?!__egern/)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "capture-response-cookie"
+      timeout: 10
+  - schedule:
+      name: "京东 · 每日签到"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "checkin"
+      timeout: 30
+  - generic:
+      name: "京东 · 登录态与签到状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "京东 · 立即签到"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "checkin-manual"
+      timeout: 30
+  - generic:
+      name: "京东 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "京东签到状态"
+    script_name: "京东 · 登录态与签到状态"

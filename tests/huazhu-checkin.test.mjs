@@ -10,6 +10,7 @@ import huazhuMain, {
   checkin,
   runScheduledCheckin,
   buildStatusWidget,
+  inspectDailyCacheValidity,
 } from '../modules/huazhu-checkin/huazhu-checkin.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -624,4 +625,141 @@ test('buildStatusWidget adapts refreshAfter (stops refreshing after daily checki
 
   const afterWin = await buildStatusWidget({ env: {}, storage: emptyStorage }, Date.parse('2026-12-20T12:00:00+08:00'));
   assert.equal(afterWin.refreshAfter, new Date('2026-12-20T12:30:00+08:00').toISOString());
+});
+
+test('unified daily cache validity, cache reuse, expiry display, and refetch failure/success retention', async () => {
+  const nowMs = Date.now();
+  const fmtUtc8 = (ms) => {
+    const d = new Date(ms + 8 * 3600 * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  };
+  const todayDate = fmtUtc8(nowMs).slice(0, 10);
+  const yesterdayMs = nowMs - 24 * 3600 * 1000;
+  const yesterdayDate = fmtUtc8(yesterdayMs).slice(0, 10);
+  const secretToken = 'secret-huazhu-cache-token';
+
+  const assertNoFlex = (node) => {
+    assert.equal(node.flex, undefined);
+    if (Array.isArray(node.children)) node.children.forEach(assertNoFlex);
+  };
+
+  // 1) 未过期：复用缓存，不发网络请求
+  const validRecord = {
+    at: new Date(nowMs - 60_000).toISOString(),
+    date: todayDate,
+    ok: true,
+    status: 'success',
+    message: '今日签到成功，获得 3 积分',
+  };
+  const validStorage = createStorage({
+    'huazhu.cookies': { userToken: secretToken },
+    'huazhu.device_token': 'v2:device-cache',
+    'huazhu.last_success': validRecord,
+    'huazhu.last_result': validRecord,
+    'huazhu.last_stats': { memberPoint: 50, yearSignInCount: 10 },
+  });
+  let validCalls = 0;
+  const validRes = await huazhuMain({
+    env: { MODE: 'http-checkin' },
+    storage: validStorage,
+    request: { url: 'https://appgw.huazhu.com/__egern/checkin', headers: { Accept: 'text/html' } },
+    respond: (p) => p,
+    http: { async get() { validCalls += 1; throw new Error('should not fetch'); } },
+  });
+  assert.equal(validCalls, 0);
+  assert.match(validRes.body, /已复用缓存/);
+  assert.match(validRes.body, /有效（今日已签）/);
+  assert.doesNotMatch(validRes.body, new RegExp(secretToken));
+
+  const schedSkip = await runScheduledCheckin({
+    env: {},
+    storage: validStorage,
+    http: { async get() { validCalls += 1; throw new Error('should not fetch'); } },
+  }, { nowMs });
+  assert.equal(schedSkip.skipped, true);
+  assert.equal(schedSkip.reason, 'already_checked_in');
+  assert.equal(validCalls, 0);
+
+  // 2) 已过期：小组件与网页均明确显示过期与重抓入口
+  const oldSuccess = {
+    at: new Date(yesterdayMs).toISOString(),
+    date: yesterdayDate,
+    ok: true,
+    status: 'success',
+    message: '昨日签到成功，获得 2 积分',
+  };
+  const oldStats = { memberPoint: 47, yearSignInCount: 9 };
+  const expiredStorage = createStorage({
+    'huazhu.cookies': { userToken: secretToken },
+    'huazhu.device_token': 'v2:device-cache',
+    'huazhu.last_success': oldSuccess,
+    'huazhu.last_result': oldSuccess,
+    'huazhu.last_stats': oldStats,
+  });
+  assert.equal(inspectDailyCacheValidity(oldSuccess, oldSuccess, nowMs).isExpired, true);
+
+  const expiredHtml = await huazhuMain({
+    env: { MODE: 'http-status' },
+    storage: expiredStorage,
+    request: { url: 'https://appgw.huazhu.com/__egern/status', headers: {} },
+    respond: (p) => p,
+  });
+  assert.match(expiredHtml.body, /数据已过期/);
+  assert.match(expiredHtml.body, /重新抓取/);
+  assert.match(expiredHtml.body, /昨日签到成功，获得 2 积分/);
+
+  for (const family of ['systemSmall', 'systemMedium', 'systemLarge', 'accessoryRectangular']) {
+    const w = await buildStatusWidget({ env: {}, widgetFamily: family, storage: expiredStorage }, nowMs);
+    assertNoFlex(w);
+    const s = JSON.stringify(w);
+    assert.match(s, /数据已过期/);
+    assert.doesNotMatch(s, /点击.*立即签到/);
+    assert.doesNotMatch(s, new RegExp(secretToken));
+  }
+
+  // 3) 重新抓取失败：保留上次成功数据及统计，并明确标示仍已过期
+  const failHtml = await huazhuMain({
+    env: { MODE: 'http-checkin' },
+    storage: expiredStorage,
+    request: { url: 'https://appgw.huazhu.com/__egern/checkin', headers: { Accept: 'text/html' } },
+    notify() {},
+    respond: (p) => p,
+    http: { async get() { return makeEgernHttpResponse(500, { message: '网关异常' }); } },
+  });
+  assert.match(failHtml.body, /重新抓取失败/);
+  assert.match(failHtml.body, /数据仍已过期/);
+  assert.match(failHtml.body, /昨日签到成功，获得 2 积分/);
+  assert.deepEqual(expiredStorage.getJSON('huazhu.last_success'), oldSuccess);
+  assert.deepEqual(expiredStorage.getJSON('huazhu.last_stats'), oldStats);
+  assert.equal(expiredStorage.getJSON('huazhu.last_result').ok, false);
+
+  const failWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredStorage }, nowMs);
+  assertNoFlex(failWidget);
+  assert.match(JSON.stringify(failWidget), /已过期·失败/);
+  assert.match(JSON.stringify(failWidget), /上次 /);
+
+  // 4) 重新抓取成功：更新缓存、数据和时间，小组件与网页一致
+  const okHtml = await huazhuMain({
+    env: { MODE: 'http-checkin' },
+    storage: expiredStorage,
+    request: { url: 'https://appgw.huazhu.com/__egern/checkin', headers: { Accept: 'text/html' } },
+    notify() {},
+    respond: (p) => p,
+    http: {
+      async get(url) {
+        if (url.endsWith('/game/sign_header')) {
+          return makeEgernHttpResponse(200, { code: 200, content: { signToday: false, memberPoint: 47, yearSignInCount: 9 } });
+        }
+        return makeEgernHttpResponse(200, { code: 200, content: { signResult: true, point: 5, yearSignInCount: 10, riskResult: null } });
+      },
+    },
+  });
+  assert.match(okHtml.body, /今日签到成功，获得 5 积分/);
+  assert.match(okHtml.body, /有效（今日已签）/);
+  assert.equal(expiredStorage.getJSON('huazhu.last_success').ok, true);
+  assert.equal(expiredStorage.getJSON('huazhu.last_success').date, todayDate);
+  const refreshedWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredStorage }, nowMs);
+  assert.match(JSON.stringify(refreshedWidget), /今日已签/);
+  assert.match(JSON.stringify(refreshedWidget), /获得 5 积分/);
 });

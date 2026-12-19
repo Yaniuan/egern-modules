@@ -27,6 +27,7 @@ const KEYS = {
   userAgent: 'huazhu.user_agent',
   clientPlatform: 'huazhu.client_platform',
   lastResult: 'huazhu.last_result',
+  lastSuccess: 'huazhu.last_success',
   lastStats: 'huazhu.last_stats',
   dailyPlan: 'huazhu.daily_plan',
   captureNoticeState: 'huazhu.capture_notice_state',
@@ -98,6 +99,78 @@ async function getOrCreateDailyPlan(ctx, nowMs, randomFn = Math.random) {
 }
 
 /**
+ * 统一判定每日签到缓存有效期（按 UTC+8 自然日计，次日 00:00 过期）。
+ */
+export function inspectDailyCacheValidity(lastSuccess, lastResult, nowMs = Date.now()) {
+  const todayDate = formatUtc8(nowMs).slice(0, 10);
+  const dayStartMs = getUtc8DayStartMs(nowMs);
+  const effectiveSuccess = lastSuccess?.ok ? lastSuccess : (lastResult?.ok ? lastResult : null);
+  const successAtMs = effectiveSuccess?.at ? Date.parse(effectiveSuccess.at) : NaN;
+  const successDate = effectiveSuccess?.date || (Number.isFinite(successAtMs) ? formatUtc8(successAtMs).slice(0, 10) : '');
+  const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
+  const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
+
+  const isValid = Boolean(effectiveSuccess && successDate === todayDate);
+  const isExpired = Boolean(effectiveSuccess && successDate !== todayDate);
+  const isMissing = !effectiveSuccess;
+  const todayFailed = Boolean(lastResult && lastResult.ok === false && lastDate === todayDate);
+  const refetchFailed = Boolean(isExpired && todayFailed);
+
+  let expiresAt = null;
+  if (isValid) {
+    expiresAt = new Date(dayStartMs + 24 * 3600 * 1000).toISOString();
+  } else if (isExpired && successDate) {
+    const successDayStart = Date.parse(`${successDate}T00:00:00+08:00`);
+    if (Number.isFinite(successDayStart)) {
+      expiresAt = new Date(successDayStart + 24 * 3600 * 1000).toISOString();
+    }
+  }
+
+  const validityStatus = isValid
+    ? 'valid'
+    : refetchFailed
+      ? 'expired_refetch_failed'
+      : isExpired
+        ? 'expired'
+        : 'missing';
+
+  const validityLabel = validityStatus === 'valid'
+    ? '有效（今日已签）'
+    : validityStatus === 'expired_refetch_failed'
+      ? '数据已过期 · 重新抓取失败（保留上次成功数据）'
+      : validityStatus === 'expired'
+        ? '数据已过期 · 待重新抓取'
+        : '暂无有效数据 · 待抓取';
+
+  const refetchHint = validityStatus === 'valid'
+    ? ''
+    : validityStatus === 'expired_refetch_failed'
+      ? '重新抓取失败，当前保留上次成功数据且仍已过期，请点击重新抓取'
+      : validityStatus === 'expired'
+        ? '缓存数据已过期，请点击重新抓取更新今日状态'
+        : '暂无签到数据，请点击立即签到抓取';
+
+  return {
+    todayDate,
+    isValid,
+    checkedInToday: isValid,
+    isExpired,
+    isMissing,
+    todayFailed,
+    refetchFailed,
+    validityStatus,
+    validityLabel,
+    refetchHint,
+    expiresAt,
+    lastSuccess: effectiveSuccess,
+    successAtMs,
+    successDate,
+    lastAtMs,
+    lastDate,
+  };
+}
+
+/**
  * 定时签到入口：支持时间窗口内每日随机目标时间与秒级微抖动，已签或未到点毫秒级跳过。
  */
 export async function runScheduledCheckin(ctx, options = {}) {
@@ -106,11 +179,11 @@ export async function runScheduledCheckin(ctx, options = {}) {
     return { skipped: true, reason: 'disabled' };
   }
 
-  const todayDate = formatUtc8(nowMs).slice(0, 10);
+  const lastSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
   const lastResult = await readJSON(ctx, KEYS.lastResult, null);
-  const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
-  const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
-  if (lastResult?.ok && lastDate === todayDate) {
+  const validity = inspectDailyCacheValidity(lastSuccess, lastResult, nowMs);
+  const todayDate = validity.todayDate;
+  if (validity.isValid) {
     return { skipped: true, reason: 'already_checked_in', date: todayDate };
   }
 
@@ -506,6 +579,9 @@ function extractStats(content, prevStats = {}) {
 
 async function recordAndNotify(ctx, record, { manual, notifyTitle }) {
   await writeJSON(ctx, KEYS.lastResult, record);
+  if (record?.ok === true) {
+    await writeJSON(ctx, KEYS.lastSuccess, record);
+  }
   if (manual || settingEnabled(ctx, SETTINGS.checkinNotify)) {
     safeNotify(ctx, {
       title: notifyTitle || '华住会每日签到',
@@ -818,17 +894,31 @@ export async function checkin(ctx, options = {}) {
 
 async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null) {
   const auth = await buildEffectiveAuth(ctx);
+  const storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
   const lastResult = overrideResult || (await readJSON(ctx, KEYS.lastResult, null));
   const stats = await readJSON(ctx, KEYS.lastStats, {});
   const dailyPlan = await readJSON(ctx, KEYS.dailyPlan, null);
   const randomEnabled = settingEnabled(ctx, SETTINGS.randomSchedule, true);
   const randomWindow = parseRandomWindow(getEnvString(ctx, SETTINGS.randomWindow)).key;
 
-  const todayDate = formatUtc8(nowMs).slice(0, 10);
-  const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
-  const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
-  const checkedInToday = Boolean(lastResult?.ok && lastDate === todayDate);
-  const todayFailed = Boolean(lastResult && lastResult.ok === false && lastDate === todayDate);
+  const effectiveLastSuccessArg = overrideResult?.ok === true ? overrideResult : storedSuccess;
+  const validity = inspectDailyCacheValidity(effectiveLastSuccessArg, lastResult, nowMs);
+  const {
+    todayDate,
+    checkedInToday,
+    isExpired,
+    todayFailed,
+    refetchFailed,
+    validityStatus,
+    validityLabel,
+    refetchHint,
+    expiresAt: cacheExpiresAt,
+    lastSuccess,
+    successAtMs,
+    successDate,
+    lastAtMs,
+    lastDate,
+  } = validity;
   const plannedTime = !checkedInToday && randomEnabled && dailyPlan?.date === todayDate && dailyPlan?.targetTime
     ? dailyPlan.targetTime
     : null;
@@ -838,12 +928,18 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
   if (checkedInToday) {
     badgeLabel = '今日已签';
     badgeTone = 'ok';
+  } else if (refetchFailed) {
+    badgeLabel = lastResult?.status === 'expired' ? '已过期·失效' : '已过期·失败';
+    badgeTone = 'error';
   } else if (todayFailed) {
     badgeLabel = lastResult?.status === 'expired' ? '登录失效' : '签到异常';
     badgeTone = 'error';
   } else if (!auth.hasUserToken) {
     badgeLabel = '未登录';
     badgeTone = 'error';
+  } else if (isExpired) {
+    badgeLabel = '数据已过期';
+    badgeTone = 'warn';
   }
 
   const authStatus = auth.hasUserToken && auth.hasDeviceToken
@@ -868,17 +964,31 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     ? (lastDate === todayDate ? formatUtc8(lastAtMs).slice(11) : formatUtc8(lastAtMs).slice(5))
     : '--';
 
-  const todayStatusText = checkedInToday
-    ? (lastResult?.message || '今日已签到')
-    : todayFailed
-      ? (lastResult?.message || '今日签到异常')
-      : plannedTime
-        ? `今日计划 ${plannedTime} 签到`
-        : '今日尚未签到';
+  const lastSuccessTimeShort = Number.isFinite(successAtMs)
+    ? (successDate === todayDate ? formatUtc8(successAtMs).slice(11) : formatUtc8(successAtMs).slice(5))
+    : '--';
 
-  const lastSummary = lastResult?.message
-    ? `${lastResult.message} (${formatUtc8(lastAtMs || nowMs)})`
-    : '暂无签到记录';
+  const lastSuccessSummary = lastSuccess?.message
+    ? `${lastSuccess.message} (${formatUtc8(successAtMs)})`
+    : '暂无成功记录';
+
+  const todayStatusText = checkedInToday
+    ? (lastSuccess?.message || '今日已签到')
+    : refetchFailed
+      ? `数据已过期 · 重新抓取失败（${lastResult?.message || '请求异常'}）`
+      : todayFailed
+        ? (lastResult?.message || '今日签到异常')
+        : isExpired
+          ? (plannedTime ? `数据已过期 · 今日计划 ${plannedTime} 签到` : '数据已过期 · 待重新抓取')
+          : plannedTime
+            ? `今日计划 ${plannedTime} 签到`
+            : '今日尚未签到';
+
+  const lastSummary = refetchFailed
+    ? `上次成功：${lastSuccessSummary}｜本次失败：${lastResult.message}`
+    : lastResult?.message
+      ? `${lastResult.message} (${formatUtc8(lastAtMs || nowMs)})`
+      : '暂无签到记录';
 
   const pointSummaryParts = [];
   if (Number.isFinite(stats?.memberPoint)) pointSummaryParts.push(`${stats.memberPoint} 积分`);
@@ -891,6 +1001,16 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     cookieCount: auth.cookieCount,
     checkedInToday,
     todayFailed,
+    isExpired,
+    refetchFailed,
+    validityStatus,
+    validityLabel,
+    refetchHint,
+    expiresAt: cacheExpiresAt,
+    lastSuccess: lastSuccess || null,
+    lastSuccessAt: lastSuccess?.at || null,
+    lastSuccessTimeShort,
+    lastSuccessSummary,
     badgeLabel,
     badgeTone,
     authStatus,
@@ -918,9 +1038,22 @@ function escapeHtml(value) {
 }
 
 function renderHtmlPage(title, statusData, actionResult = null) {
-  const banner = actionResult
-    ? `<div class="banner ${actionResult.ok ? 'ok' : 'error'}">${escapeHtml(actionResult.message)}</div>`
-    : '';
+  let banner = '';
+  if (actionResult) {
+    if (actionResult.reusedCache) {
+      banner = `<div class="banner ok">${escapeHtml(actionResult.bannerMessage || `今日数据仍在有效期内（复用缓存，未重复抓取）：${actionResult.message}`)}</div>`;
+    } else if (actionResult.ok) {
+      banner = `<div class="banner ok">${escapeHtml(actionResult.message)}</div>`;
+    } else if (statusData.refetchFailed) {
+      banner = `<div class="banner error">重新抓取失败：${escapeHtml(actionResult.message)}（已保留上次成功数据，数据仍已过期）</div>`;
+    } else {
+      banner = `<div class="banner error">${escapeHtml(actionResult.message)}</div>`;
+    }
+  } else if (statusData.refetchFailed) {
+    banner = `<div class="banner error">数据已过期 · 最近一次重新抓取失败（${escapeHtml(statusData.lastResult?.message || '未知错误')}），当前保留上次成功数据，请重新抓取。</div>`;
+  } else if (statusData.isExpired) {
+    banner = `<div class="banner warn">数据已过期：当前仅保留 ${escapeHtml(statusData.lastSuccess?.date || '')} 的上次成功数据，请点击「重新抓取」更新今日状态。</div>`;
+  }
   const toneClass = statusData.authTone;
   const planText = !statusData.randomScheduleEnabled
     ? '固定 Cron 定时'
@@ -929,6 +1062,11 @@ function renderHtmlPage(title, statusData, actionResult = null) {
       : statusData.plannedTime
         ? `${statusData.plannedTime}（随机窗口 ${statusData.randomWindow}）`
         : `随机窗口 ${statusData.randomWindow}（待生成）`;
+  const primaryAction = statusData.isExpired
+    ? `<a class="btn" href="${VIRTUAL_CHECKIN_URL}">重新抓取（立即签到）</a>`
+    : statusData.checkedInToday
+      ? `<a class="btn" href="${VIRTUAL_CHECKIN_URL}">立即签到（复用缓存）</a><a class="btn sec" href="${VIRTUAL_CHECKIN_URL}?force=1">强制重新抓取</a>`
+      : `<a class="btn" href="${VIRTUAL_CHECKIN_URL}">立即签到</a>`;
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -946,6 +1084,7 @@ function renderHtmlPage(title, statusData, actionResult = null) {
   .banner.ok, .ok { color:#15803d; }
   .banner.ok { background:rgba(21,128,61,.12); }
   .warn { color:#b45309; }
+  .banner.warn { background:rgba(180,83,9,.12); }
   .banner.error, .error { color:#b91c1c; }
   .banner.error { background:rgba(185,28,28,.12); }
   .row { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--bd); font-size:14px; }
@@ -962,13 +1101,15 @@ function renderHtmlPage(title, statusData, actionResult = null) {
   <div class="card">
     <h1>${escapeHtml(title)}</h1>
     ${banner}
+    <div class="row"><span class="k">数据状态</span><span class="v ${statusData.badgeTone}">${escapeHtml(statusData.validityLabel)}</span></div>
     <div class="row"><span class="k">登录态</span><span class="v ${toneClass}">${escapeHtml(statusData.authStatus)}</span></div>
     <div class="row"><span class="k">积分统计</span><span class="v">${escapeHtml(statusData.statsSummary)}</span></div>
     <div class="row"><span class="k">Cookie</span><span class="v">${statusData.cookieCount} 项</span></div>
     <div class="row"><span class="k">签到计划</span><span class="v">${escapeHtml(planText)}</span></div>
+    <div class="row"><span class="k">上次成功</span><span class="v">${escapeHtml(statusData.lastSuccessSummary)}</span></div>
     <div class="row"><span class="k">最近结果</span><span class="v">${escapeHtml(statusData.lastSummary)}</span></div>
     <div class="actions">
-      <a class="btn" href="${VIRTUAL_CHECKIN_URL}">立即签到</a>
+      ${primaryAction}
       <a class="btn sec" href="${VIRTUAL_STATUS_URL}">刷新状态</a>
     </div>
   </div>
@@ -1174,7 +1315,7 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
     };
   } else {
     const rows = [
-      makeWidgetRow('今日状态', snap.todayStatusText, snap.checkedInToday ? badgeTone.fg : primaryFg, { size: isLarge ? 13 : 12, weight: 'semibold' }),
+      makeWidgetRow('今日状态', snap.todayStatusText, (snap.checkedInToday || snap.isExpired || snap.todayFailed) ? badgeTone.fg : primaryFg, { size: isLarge ? 13 : 12, weight: 'semibold' }),
       makeWidgetRow('登录凭证', snap.authShortStatus, authTone.fg, { size: isLarge ? 13 : 12, weight: 'semibold' }),
       makeWidgetRow('积分与年签', snap.statsSummary, primaryFg, { size: isLarge ? 12.5 : 11.5, weight: 'medium', family: 'Menlo' }),
     ];
@@ -1192,15 +1333,23 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
     };
   }
 
+  const footerLeft = snap.isExpired
+    ? (isSmall
+      ? (snap.refetchFailed ? '已过期 · 抓取失败' : '数据已过期')
+      : (snap.refetchFailed ? '数据已过期 · 保留上次成功数据 · 请在状态页重抓' : '数据已过期 · 可在状态页重新抓取'))
+    : (isSmall ? '每日自动签到' : '每日定时自动签到 · MITM 捕获');
+  const footerRight = snap.isExpired
+    ? `上次 ${snap.lastSuccessTimeShort}`
+    : (isSmall ? snap.lastTimeShort : `刷新 ${formatUtc8(nowMs).slice(11)}`);
   const footer = isSmall
     ? {
       type: 'stack',
       direction: 'row',
       alignItems: 'center',
       children: [
-        makeWidgetText('每日自动签到', { size: 10 }, mutedFg),
+        makeWidgetText(footerLeft, { size: 10 }, mutedFg),
         { type: 'spacer' },
-        makeWidgetText(snap.lastTimeShort, { size: 10, family: 'Menlo' }, mutedFg),
+        makeWidgetText(footerRight, { size: 10, family: 'Menlo' }, mutedFg),
       ],
     }
     : {
@@ -1208,9 +1357,9 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
       direction: 'row',
       alignItems: 'center',
       children: [
-        makeWidgetText('每日定时自动签到 · MITM 捕获', { size: isLarge ? 11 : 10 }, mutedFg),
+        makeWidgetText(footerLeft, { size: isLarge ? 11 : 10 }, mutedFg),
         { type: 'spacer' },
-        makeWidgetText(`刷新 ${formatUtc8(nowMs).slice(11)}`, { size: isLarge ? 11 : 10, family: 'Menlo' }, mutedFg, { textAlign: 'right' }),
+        makeWidgetText(footerRight, { size: isLarge ? 11 : 10, family: 'Menlo' }, mutedFg, { textAlign: 'right' }),
       ],
     };
 
@@ -1265,27 +1414,41 @@ export default async function (ctx = {}) {
   }
 
   if (mode === 'http-checkin') {
+    const nowMs = Date.now();
+    const force = /[?&]force=(?:1|true)(?:&|$)/i.test(String(ctx?.request?.url || ''));
+    const storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+    const storedResult = await readJSON(ctx, KEYS.lastResult, null);
+    const preValidity = inspectDailyCacheValidity(storedSuccess, storedResult, nowMs);
     let actionResult;
-    try {
-      actionResult = await checkin(ctx, { manual: true });
-    } catch (error) {
-      const message = sanitizeMessage(error instanceof Error ? error.message : String(error));
+    if (preValidity.isValid && !force) {
       actionResult = {
-        at: new Date().toISOString(),
-        date: formatUtc8(Date.now()).slice(0, 10),
-        ok: false,
-        status: 'error',
-        message,
+        ...preValidity.lastSuccess,
+        reusedCache: true,
+        cached: true,
+        bannerMessage: `今日数据仍在有效期内，已复用缓存（未重复抓取）：${preValidity.lastSuccess.message}`,
       };
-      await writeJSON(ctx, KEYS.lastResult, actionResult);
-      safeNotify(ctx, {
-        title: '华住会每日签到失败',
-        body: message,
-        sound: true,
-        duration: 8,
-      });
+    } else {
+      try {
+        actionResult = await checkin(ctx, { manual: true, nowMs });
+      } catch (error) {
+        const message = sanitizeMessage(error instanceof Error ? error.message : String(error));
+        actionResult = {
+          at: new Date(nowMs).toISOString(),
+          date: formatUtc8(nowMs).slice(0, 10),
+          ok: false,
+          status: 'error',
+          message,
+        };
+        await writeJSON(ctx, KEYS.lastResult, actionResult);
+        safeNotify(ctx, {
+          title: '华住会每日签到失败',
+          body: message,
+          sound: true,
+          duration: 8,
+        });
+      }
     }
-    const snap = await getStatusSnapshot(ctx, Date.now(), actionResult);
+    const snap = await getStatusSnapshot(ctx, nowMs, actionResult);
     if (wantsJsonResponse(ctx)) {
       return sendSyntheticResponse(ctx, {
         status: 200,

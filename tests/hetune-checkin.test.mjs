@@ -11,6 +11,7 @@ import hetuneMain, {
   checkin,
   runScheduledCheckin,
   buildStatusWidget,
+  inspectDailyCacheValidity,
 } from '../modules/hetune-checkin/hetune-checkin.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -489,4 +490,163 @@ test('buildStatusWidget adapts refreshAfter (stops refreshing after daily checki
 
   const afterWin = await buildStatusWidget({ env: {}, storage: emptyStorage }, Date.parse('2026-12-20T12:00:00+08:00'));
   assert.equal(afterWin.refreshAfter, new Date('2026-12-20T12:30:00+08:00').toISOString());
+});
+
+test('unified daily cache validity, cache reuse, expiry display, and refetch failure/success retention', async () => {
+  const nowMs = Date.now();
+  const fmtUtc8 = (ms) => {
+    const d = new Date(ms + 8 * 3600 * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  };
+  const todayDate = fmtUtc8(nowMs).slice(0, 10);
+  const yesterdayMs = nowMs - 24 * 3600 * 1000;
+  const yesterdayDate = fmtUtc8(yesterdayMs).slice(0, 10);
+  const secretAccess = 'secret-cache-test-access';
+  const secretRefresh = 'secret-cache-test-refresh';
+
+  const assertNoFlex = (node) => {
+    assert.equal(node.flex, undefined);
+    if (Array.isArray(node.children)) node.children.forEach(assertNoFlex);
+  };
+
+  // 1) 未过期：复用缓存，不发网络请求
+  const validRecord = {
+    at: new Date(nowMs - 60_000).toISOString(),
+    date: todayDate,
+    ok: true,
+    status: 200,
+    message: '今日签到成功，到账 $0.25',
+  };
+  const validStorage = createStorage({
+    'hetune.access_token': secretAccess,
+    'hetune.refresh_token': secretRefresh,
+    'hetune.token_expires_at': String(nowMs + 3600_000),
+    'hetune.last_success': validRecord,
+    'hetune.last_result': validRecord,
+  });
+  let validHttpCalls = 0;
+  const validHttpRes = await hetuneMain({
+    env: { MODE: 'http-checkin' },
+    storage: validStorage,
+    request: { url: 'https://hetune.top/__egern/checkin', headers: { Accept: 'text/html' } },
+    respond: (p) => p,
+    http: { async post() { validHttpCalls += 1; throw new Error('should not fetch'); } },
+  });
+  assert.equal(validHttpCalls, 0);
+  assert.match(validHttpRes.body, /已复用缓存/);
+  assert.match(validHttpRes.body, /有效（今日已签）/);
+  assert.match(validHttpRes.body, /\?force=1/);
+  assert.doesNotMatch(validHttpRes.body, new RegExp(secretAccess));
+  assert.doesNotMatch(validHttpRes.body, new RegExp(secretRefresh));
+
+  const validJsonRes = await hetuneMain({
+    env: { MODE: 'http-checkin' },
+    storage: validStorage,
+    request: { url: 'https://hetune.top/__egern/checkin?format=json', headers: {} },
+    respond: (p) => p,
+    http: { async post() { validHttpCalls += 1; throw new Error('should not fetch'); } },
+  });
+  assert.equal(validHttpCalls, 0);
+  assert.equal(JSON.parse(validJsonRes.body).result.reusedCache, true);
+
+  const schedSkip = await runScheduledCheckin({
+    env: {},
+    storage: validStorage,
+    http: { async post() { validHttpCalls += 1; throw new Error('should not fetch'); } },
+  }, { nowMs });
+  assert.equal(schedSkip.skipped, true);
+  assert.equal(schedSkip.reason, 'already_checked_in');
+  assert.equal(validHttpCalls, 0);
+
+  // 2) 已过期：小组件与网页均明确显示过期与重抓入口
+  const oldSuccess = {
+    at: new Date(yesterdayMs).toISOString(),
+    date: yesterdayDate,
+    ok: true,
+    status: 200,
+    message: '昨日签到成功，到账 $0.18',
+  };
+  const expiredStorage = createStorage({
+    'hetune.access_token': secretAccess,
+    'hetune.refresh_token': secretRefresh,
+    'hetune.token_expires_at': String(nowMs + 3600_000),
+    'hetune.last_success': oldSuccess,
+    'hetune.last_result': oldSuccess,
+  });
+  const expiredValidity = inspectDailyCacheValidity(oldSuccess, oldSuccess, nowMs);
+  assert.equal(expiredValidity.isExpired, true);
+  assert.equal(expiredValidity.validityStatus, 'expired');
+
+  const expiredHtml = await hetuneMain({
+    env: { MODE: 'http-status' },
+    storage: expiredStorage,
+    request: { url: 'https://hetune.top/__egern/status', headers: {} },
+    respond: (p) => p,
+  });
+  assert.match(expiredHtml.body, /数据已过期/);
+  assert.match(expiredHtml.body, /重新抓取/);
+  assert.match(expiredHtml.body, /昨日签到成功，到账 \$0\.18/);
+  assert.match(expiredHtml.body, /https:\/\/hetune\.top\/__egern\/checkin/);
+
+  for (const family of ['systemSmall', 'systemMedium', 'systemLarge', 'accessoryRectangular']) {
+    const w = await buildStatusWidget({ env: {}, widgetFamily: family, storage: expiredStorage }, nowMs);
+    assertNoFlex(w);
+    const s = JSON.stringify(w);
+    assert.match(s, /数据已过期/);
+    assert.doesNotMatch(s, /点击.*立即签到/);
+    assert.doesNotMatch(s, new RegExp(secretAccess));
+  }
+
+  // 3) 重新抓取失败：保留上次成功数据及原时间，并明确标示仍已过期
+  const failHtml = await hetuneMain({
+    env: { MODE: 'http-checkin' },
+    storage: expiredStorage,
+    request: { url: 'https://hetune.top/__egern/checkin', headers: { Accept: 'text/html' } },
+    notify() {},
+    respond: (p) => p,
+    http: { async post() { return makeEgernHttpResponse(500, { message: '上游服务异常' }); } },
+  });
+  assert.match(failHtml.body, /重新抓取失败/);
+  assert.match(failHtml.body, /数据仍已过期/);
+  assert.match(failHtml.body, /昨日签到成功，到账 \$0\.18/);
+  assert.deepEqual(expiredStorage.getJSON('hetune.last_success'), oldSuccess);
+  assert.equal(expiredStorage.getJSON('hetune.last_result').ok, false);
+
+  const failJsonStatus = await hetuneMain({
+    env: { MODE: 'http-status' },
+    storage: expiredStorage,
+    request: { url: 'https://hetune.top/__egern/status?format=json', headers: {} },
+    respond: (p) => p,
+  });
+  const failParsed = JSON.parse(failJsonStatus.body);
+  assert.equal(failParsed.isExpired, true);
+  assert.equal(failParsed.refetchFailed, true);
+  assert.equal(failParsed.validityStatus, 'expired_refetch_failed');
+  assert.equal(failParsed.lastSuccessAt, oldSuccess.at);
+
+  const failWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredStorage }, nowMs);
+  assertNoFlex(failWidget);
+  const failWidgetText = JSON.stringify(failWidget);
+  assert.match(failWidgetText, /已过期·失败/);
+  assert.match(failWidgetText, /数据已过期/);
+  assert.match(failWidgetText, /上次 /);
+  assert.doesNotMatch(failWidgetText, /刷新 \d{2}:\d{2}/);
+
+  // 4) 重新抓取成功：更新缓存、数据和时间，小组件与网页一致
+  const okHtml = await hetuneMain({
+    env: { MODE: 'http-checkin' },
+    storage: expiredStorage,
+    request: { url: 'https://hetune.top/__egern/checkin', headers: { Accept: 'text/html' } },
+    notify() {},
+    respond: (p) => p,
+    http: { async post() { return makeEgernHttpResponse(200, { code: 0, data: { credited: true, amount: 0.42 } }); } },
+  });
+  assert.match(okHtml.body, /今日签到成功，到账 \$0\.42/);
+  assert.match(okHtml.body, /有效（今日已签）/);
+  assert.equal(expiredStorage.getJSON('hetune.last_success').ok, true);
+  assert.equal(expiredStorage.getJSON('hetune.last_success').date, todayDate);
+  const refreshedWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredStorage }, nowMs);
+  assert.match(JSON.stringify(refreshedWidget), /今日已签/);
+  assert.match(JSON.stringify(refreshedWidget), /今日签到成功，到账 \$0\.42/);
 });

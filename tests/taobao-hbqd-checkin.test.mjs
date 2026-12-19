@@ -13,6 +13,7 @@ import taobaoMain, {
   checkin,
   runScheduledCheckin,
   buildStatusWidget,
+  inspectDailyCacheValidity,
 } from '../modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -588,4 +589,139 @@ test('buildStatusWidget adapts refreshAfter (stops refreshing after daily checki
 
   const afterWin = await buildStatusWidget({ env: {}, storage: emptyStorage }, Date.parse('2026-12-20T12:00:00+08:00'));
   assert.equal(afterWin.refreshAfter, new Date('2026-12-20T12:30:00+08:00').toISOString());
+});
+
+test('unified daily cache validity, cache reuse, expiry display, and refetch failure/success retention', async () => {
+  const nowMs = Date.now();
+  const fmtUtc8 = (ms) => {
+    const d = new Date(ms + 8 * 3600 * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  };
+  const todayDate = fmtUtc8(nowMs).slice(0, 10);
+  const yesterdayMs = nowMs - 24 * 3600 * 1000;
+  const yesterdayDate = fmtUtc8(yesterdayMs).slice(0, 10);
+  const secretCookie2 = 'secret-tb-cache-cookie2';
+
+  const assertNoFlex = (node) => {
+    assert.equal(node.flex, undefined);
+    if (Array.isArray(node.children)) node.children.forEach(assertNoFlex);
+  };
+
+  // 1) 未过期：复用缓存，不发网络请求
+  const validRecord = {
+    at: new Date(nowMs - 60_000).toISOString(),
+    date: todayDate,
+    ok: true,
+    status: 'success',
+    message: '今日签到成功（第 2/5 天） · 40000 元宝',
+  };
+  const validStorage = createStorage({
+    'taobao.hbqd.cookies': {
+      cookie2: secretCookie2,
+      sgcookie: 'sg-cache',
+      _m_h5_tk: 'h5tk_123',
+    },
+    'taobao.hbqd.last_success': validRecord,
+    'taobao.hbqd.last_result': validRecord,
+    'taobao.hbqd.last_stats': { currentProgress: 2, totalProgress: 5, amount: 40000 },
+  });
+  let validCalls = 0;
+  const validRes = await taobaoMain({
+    env: { MODE: 'http-checkin' },
+    storage: validStorage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/checkin', headers: { Accept: 'text/html' } },
+    respond: (p) => p,
+    http: { async get() { validCalls += 1; throw new Error('should not fetch'); } },
+  });
+  assert.equal(validCalls, 0);
+  assert.match(validRes.body, /已复用缓存/);
+  assert.match(validRes.body, /有效（今日已签）/);
+  assert.doesNotMatch(validRes.body, new RegExp(secretCookie2));
+
+  const schedSkip = await runScheduledCheckin({
+    env: {},
+    storage: validStorage,
+    http: { async get() { validCalls += 1; throw new Error('should not fetch'); } },
+  }, { nowMs });
+  assert.equal(schedSkip.skipped, true);
+  assert.equal(schedSkip.reason, 'already_checked_in');
+  assert.equal(validCalls, 0);
+
+  // 2) 已过期：小组件与网页均明确显示过期与重抓入口
+  const oldSuccess = {
+    at: new Date(yesterdayMs).toISOString(),
+    date: yesterdayDate,
+    ok: true,
+    status: 'success',
+    message: '昨日签到成功（第 1/5 天） · 39200 元宝',
+  };
+  const oldStats = { currentProgress: 1, totalProgress: 5, amount: 39200 };
+  const expiredStorage = createStorage({
+    'taobao.hbqd.cookies': {
+      cookie2: secretCookie2,
+      sgcookie: 'sg-cache',
+      _m_h5_tk: 'h5tk_123',
+    },
+    'taobao.hbqd.last_success': oldSuccess,
+    'taobao.hbqd.last_result': oldSuccess,
+    'taobao.hbqd.last_stats': oldStats,
+  });
+  assert.equal(inspectDailyCacheValidity(oldSuccess, oldSuccess, nowMs).isExpired, true);
+
+  const expiredHtml = await taobaoMain({
+    env: { MODE: 'http-status' },
+    storage: expiredStorage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/status', headers: {} },
+    respond: (p) => p,
+  });
+  assert.match(expiredHtml.body, /数据已过期/);
+  assert.match(expiredHtml.body, /重新抓取/);
+  assert.match(expiredHtml.body, /昨日签到成功（第 1\/5 天）/);
+
+  for (const family of ['systemSmall', 'systemMedium', 'systemLarge', 'accessoryRectangular']) {
+    const w = await buildStatusWidget({ env: {}, widgetFamily: family, storage: expiredStorage }, nowMs);
+    assertNoFlex(w);
+    const s = JSON.stringify(w);
+    assert.match(s, /数据已过期/);
+    assert.doesNotMatch(s, /点击.*立即签到/);
+    assert.doesNotMatch(s, new RegExp(secretCookie2));
+  }
+
+  // 3) 重新抓取失败：保留上次成功数据及统计，并明确标示仍已过期
+  const failHtml = await taobaoMain({
+    env: { MODE: 'http-checkin' },
+    storage: expiredStorage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/checkin', headers: { Accept: 'text/html' } },
+    notify() {},
+    respond: (p) => p,
+    http: { async get() { return makeEgernHttpResponse(500, { ret: ['FAIL_SYS_SERVICE_ERROR::服务异常'] }); } },
+  });
+  assert.match(failHtml.body, /重新抓取失败/);
+  assert.match(failHtml.body, /数据仍已过期/);
+  assert.match(failHtml.body, /昨日签到成功（第 1\/5 天）/);
+  assert.deepEqual(expiredStorage.getJSON('taobao.hbqd.last_success'), oldSuccess);
+  assert.deepEqual(expiredStorage.getJSON('taobao.hbqd.last_stats'), oldStats);
+  assert.equal(expiredStorage.getJSON('taobao.hbqd.last_result').ok, false);
+
+  const failWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredStorage }, nowMs);
+  assertNoFlex(failWidget);
+  assert.match(JSON.stringify(failWidget), /已过期·失败/);
+  assert.match(JSON.stringify(failWidget), /上次 /);
+
+  // 4) 重新抓取成功：更新缓存、数据和时间，小组件与网页一致
+  const okHtml = await taobaoMain({
+    env: { MODE: 'http-checkin' },
+    storage: expiredStorage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/checkin', headers: { Accept: 'text/html' } },
+    notify() {},
+    respond: (p) => p,
+    http: { async get() { return makeEgernHttpResponse(200, makeSuccessMajorpagePayload()); } },
+  });
+  assert.match(okHtml.body, /今日签到成功/);
+  assert.match(okHtml.body, /有效（今日已签）/);
+  assert.equal(expiredStorage.getJSON('taobao.hbqd.last_success').ok, true);
+  assert.equal(expiredStorage.getJSON('taobao.hbqd.last_success').date, todayDate);
+  const refreshedWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredStorage }, nowMs);
+  assert.match(JSON.stringify(refreshedWidget), /今日已签/);
 });

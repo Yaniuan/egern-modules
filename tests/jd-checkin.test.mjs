@@ -10,6 +10,7 @@ import jdMain, {
   checkin,
   runScheduledCheckin,
   buildStatusWidget,
+  inspectDailyCacheValidity,
 } from '../modules/jd-checkin/jd-checkin.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -471,4 +472,149 @@ test('buildStatusWidget adapts refreshAfter (stops refreshing after daily checki
 
   const afterWin = await buildStatusWidget({ env: {}, storage: emptyStorage }, Date.parse('2026-12-20T12:00:00+08:00'));
   assert.equal(afterWin.refreshAfter, new Date('2026-12-20T12:30:00+08:00').toISOString());
+});
+
+test('unified daily cache validity, cache reuse, expiry display, and refetch failure/success retention', async () => {
+  const nowMs = Date.now();
+  const fmtUtc8 = (ms) => {
+    const d = new Date(ms + 8 * 3600 * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  };
+  const todayDate = fmtUtc8(nowMs).slice(0, 10);
+  const yesterdayMs = nowMs - 24 * 3600 * 1000;
+  const yesterdayDate = fmtUtc8(yesterdayMs).slice(0, 10);
+  const secretKey = 'secret-jd-cache-key';
+  const secretPin = 'secret-jd-cache-pin';
+
+  const assertNoFlex = (node) => {
+    assert.equal(node.flex, undefined);
+    if (Array.isArray(node.children)) node.children.forEach(assertNoFlex);
+  };
+
+  // 1) 未过期：复用缓存，不发网络请求
+  const validRecord = {
+    at: new Date(nowMs - 60_000).toISOString(),
+    date: todayDate,
+    ok: true,
+    status: 'success',
+    message: '京豆 +5 · 权益中心签到成功｜当前 250 京豆（约¥2.50）',
+  };
+  const validStorage = createStorage({
+    'jd.cookies': { pt_key: secretKey, pt_pin: secretPin },
+    'jd.last_success': validRecord,
+    'jd.last_result': validRecord,
+    'jd.last_stats': { jingBeans: '250', jingBeanValue: '2.50' },
+  });
+  let validCalls = 0;
+  const validRes = await jdMain({
+    env: { MODE: 'http-checkin' },
+    storage: validStorage,
+    request: { url: 'https://api.m.jd.com/__egern/checkin', headers: { Accept: 'text/html' } },
+    respond: (p) => p,
+    http: { async post() { validCalls += 1; throw new Error('should not fetch'); } },
+  });
+  assert.equal(validCalls, 0);
+  assert.match(validRes.body, /已复用缓存/);
+  assert.match(validRes.body, /有效（今日已签）/);
+  assert.doesNotMatch(validRes.body, new RegExp(secretKey));
+
+  const schedSkip = await runScheduledCheckin({
+    env: {},
+    storage: validStorage,
+    http: { async post() { validCalls += 1; throw new Error('should not fetch'); } },
+  }, { nowMs });
+  assert.equal(schedSkip.skipped, true);
+  assert.equal(schedSkip.reason, 'already_checked_in');
+  assert.equal(validCalls, 0);
+
+  // 2) 已过期：小组件与网页均明确显示过期与重抓入口
+  const oldSuccess = {
+    at: new Date(yesterdayMs).toISOString(),
+    date: yesterdayDate,
+    ok: true,
+    status: 'success',
+    message: '昨日京豆 +2｜当前 245 京豆（约¥2.45）',
+  };
+  const oldStats = { jingBeans: '245', jingBeanValue: '2.45' };
+  const expiredStorage = createStorage({
+    'jd.cookies': { pt_key: secretKey, pt_pin: secretPin },
+    'jd.last_success': oldSuccess,
+    'jd.last_result': oldSuccess,
+    'jd.last_stats': oldStats,
+  });
+  assert.equal(inspectDailyCacheValidity(oldSuccess, oldSuccess, nowMs).isExpired, true);
+
+  const expiredHtml = await jdMain({
+    env: { MODE: 'http-status' },
+    storage: expiredStorage,
+    request: { url: 'https://api.m.jd.com/__egern/status', headers: {} },
+    respond: (p) => p,
+  });
+  assert.match(expiredHtml.body, /数据已过期/);
+  assert.match(expiredHtml.body, /重新抓取/);
+  assert.match(expiredHtml.body, /昨日京豆 \+2/);
+
+  for (const family of ['systemSmall', 'systemMedium', 'systemLarge', 'accessoryRectangular']) {
+    const w = await buildStatusWidget({ env: {}, widgetFamily: family, storage: expiredStorage }, nowMs);
+    assertNoFlex(w);
+    const s = JSON.stringify(w);
+    assert.match(s, /数据已过期/);
+    assert.doesNotMatch(s, /点击.*立即签到/);
+    assert.doesNotMatch(s, new RegExp(secretKey));
+  }
+
+  // 3) 重新抓取失败：保留上次成功数据及京豆统计，并明确标示仍已过期
+  const failHtml = await jdMain({
+    env: { MODE: 'http-checkin' },
+    storage: expiredStorage,
+    request: { url: 'https://api.m.jd.com/__egern/checkin', headers: { Accept: 'text/html' } },
+    notify() {},
+    respond: (p) => p,
+    http: { async post() { return makeEgernHttpResponse(500, { msg: '服务器繁忙' }); } },
+  });
+  assert.match(failHtml.body, /重新抓取失败/);
+  assert.match(failHtml.body, /数据仍已过期/);
+  assert.match(failHtml.body, /昨日京豆 \+2/);
+  assert.deepEqual(expiredStorage.getJSON('jd.last_success'), oldSuccess);
+  assert.deepEqual(expiredStorage.getJSON('jd.last_stats'), oldStats);
+  assert.equal(expiredStorage.getJSON('jd.last_result').ok, false);
+
+  const failWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredStorage }, nowMs);
+  assertNoFlex(failWidget);
+  assert.match(JSON.stringify(failWidget), /已过期·失败/);
+  assert.match(JSON.stringify(failWidget), /上次 /);
+
+  // 4) 重新抓取成功：更新缓存、数据和时间，小组件与网页一致
+  const okHtml = await jdMain({
+    env: { MODE: 'http-checkin' },
+    storage: expiredStorage,
+    request: { url: 'https://api.m.jd.com/__egern/checkin', headers: { Accept: 'text/html' } },
+    notify() {},
+    respond: (p) => p,
+    http: {
+      async post(url) {
+        if (url.includes('bff_rightsCenter_interaction')) {
+          return makeEgernHttpResponse(200, {
+            code: '0',
+            rs: { rewardsInfo: { successRewards: { bean: [{ quantity: 6 }] } } },
+          });
+        }
+        if (url.includes('bff_rights_center_index_sign')) {
+          return makeEgernHttpResponse(200, { code: '1711000' });
+        }
+        return makeEgernHttpResponse(200, {
+          code: '1711000',
+          rs: { jingBeans: 251, jingBeanValue: '2.51' },
+        });
+      },
+    },
+  });
+  assert.match(okHtml.body, /京豆 \+6/);
+  assert.match(okHtml.body, /有效（今日已签）/);
+  assert.equal(expiredStorage.getJSON('jd.last_success').ok, true);
+  assert.equal(expiredStorage.getJSON('jd.last_success').date, todayDate);
+  const refreshedWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredStorage }, nowMs);
+  assert.match(JSON.stringify(refreshedWidget), /今日已签/);
+  assert.match(JSON.stringify(refreshedWidget), /京豆 \+6/);
 });

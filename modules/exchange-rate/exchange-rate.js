@@ -7,6 +7,8 @@ const FALLBACK_RETRY_MINUTES = 5;
 const HTTP_TIMEOUT_MS = 6000;
 const CACHE_KEY_PREFIX = 'egern_fx_cache_v1_';
 const HISTORY_KEY_PREFIX = 'egern_fx_history_v1_';
+const EXTREME_CACHE_KEY_PREFIX = 'egern_fx_extreme_cache_v1_';
+const EXTREME_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const ALERT_STATE_KEY = 'egern_fx_alert_state_v1';
 const DEFAULT_ALERT_LOOKBACK_DAYS = 30;
 const MIN_ALERT_LOOKBACK_DAYS = 2;
@@ -76,6 +78,16 @@ const PALETTE = {
     error: {
       bg: { light: '#FEE2E2', dark: '#451A1A' },
       fg: { light: '#B91C1C', dark: '#F87171' },
+    },
+  },
+  extreme: {
+    high: {
+      bg: { light: '#FEE2E2', dark: '#451A1A' },
+      fg: { light: '#DC2626', dark: '#F87171' },
+    },
+    low: {
+      bg: { light: '#E7F6EC', dark: '#163522' },
+      fg: { light: '#15803D', dark: '#4ADE80' },
     },
   },
 };
@@ -747,6 +759,86 @@ async function readAlertState(ctx) {
   }
 }
 
+function getExtremeCacheKey(config) {
+  return `${EXTREME_CACHE_KEY_PREFIX}${config.baseCurrency}_${config.displayMode}_${config.alertLookbackDays}`;
+}
+
+async function readExtremeCache(ctx, config) {
+  if (!ctx?.storage || typeof ctx.storage.getJSON !== 'function') return null;
+  try {
+    const cached = await ctx.storage.getJSON(getExtremeCacheKey(config));
+    if (!cached || typeof cached !== 'object' || !Number.isFinite(cached.checkedAt)) return null;
+    if (!cached.map || typeof cached.map !== 'object' || Array.isArray(cached.map)) return null;
+    return cached;
+  } catch {
+    return null;
+  }
+}
+
+async function writeExtremeCache(ctx, config, map, checkedAt) {
+  if (!ctx?.storage || typeof ctx.storage.setJSON !== 'function') return;
+  try {
+    await ctx.storage.setJSON(getExtremeCacheKey(config), {
+      checkedAt,
+      map,
+    });
+  } catch {
+    // 忽略极值缓存写入异常
+  }
+}
+
+/**
+ * 为小组件加载各币种近 N 天极值状态（优先命中 6 小时缓存，不额外触发实时源请求，异常时静默回退）。
+ */
+export async function loadExtremeMap(ctx = {}, config = parseConfig({}), nowMs = Date.now()) {
+  const cached = await readExtremeCache(ctx, config);
+  const currencies = Array.isArray(config.currencies) ? config.currencies : [];
+  if (
+    cached
+    && nowMs - cached.checkedAt >= 0
+    && nowMs - cached.checkedAt < EXTREME_CACHE_TTL_MS
+    && currencies.every((code) => Object.prototype.hasOwnProperty.call(cached.map, code))
+  ) {
+    return cached.map;
+  }
+
+  try {
+    const todayDate = formatUtc8DateTime(nowMs, true).slice(0, 10);
+    const startDate = shiftIsoDate(todayDate, -(config.alertLookbackDays + 5));
+    const frankHistory = await fetchFrankfurterHistory(ctx, config, startDate, todayDate, currencies);
+    const localSeries = await readLocalHistory(ctx, config.baseCurrency);
+
+    const map = {};
+    for (const code of currencies) {
+      const hasFrankPoints = Boolean(
+        frankHistory?.series?.some((entry) => Number.isFinite(entry.rates?.[code]) && entry.rates[code] > 0),
+      );
+      if (hasFrankPoints) {
+        map[code] = evaluateCurrencyExtreme({
+          code,
+          displayMode: config.displayMode,
+          lookbackDays: config.alertLookbackDays,
+          series: frankHistory.series,
+          source: 'frankfurter',
+        });
+      } else {
+        map[code] = evaluateCurrencyExtreme({
+          code,
+          displayMode: config.displayMode,
+          lookbackDays: config.alertLookbackDays,
+          series: localSeries,
+          source: 'local',
+        });
+      }
+    }
+
+    await writeExtremeCache(ctx, config, map, nowMs);
+    return map;
+  } catch {
+    return cached?.map || {};
+  }
+}
+
 async function writeAlertState(ctx, keys) {
   if (!ctx?.storage || typeof ctx.storage.setJSON !== 'function') return;
   try {
@@ -840,6 +932,13 @@ export async function runAlertCheck(ctx = {}, options = {}) {
       );
     }
   }
+
+  const extremeMap = {};
+  for (const item of results) {
+    extremeMap[item.code] = item;
+  }
+  const existingExtremeCache = await readExtremeCache(ctx, config);
+  await writeExtremeCache(ctx, config, { ...(existingExtremeCache?.map || {}), ...extremeMap }, nowMs);
 
   const triggered = results.filter((r) => {
     if (r.status !== 'high' && r.status !== 'low') return false;
@@ -1079,7 +1178,20 @@ export async function loadRates(ctx, config, nowMs = Date.now(), providers = PRO
   }
 }
 
-function buildRows(result, config) {
+function normalizeExtreme(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.status !== 'high' && raw.status !== 'low') return null;
+  return {
+    status: raw.status,
+    lookbackDays: Number(raw.lookbackDays) || DEFAULT_ALERT_LOOKBACK_DAYS,
+    currentDate: raw.currentDate || '',
+    prevMax: raw.prevMax ?? null,
+    prevMin: raw.prevMin ?? null,
+    source: raw.source || '',
+  };
+}
+
+function buildRows(result, config, extremeMap = null) {
   const baseMeta = getCurrencyMeta(config.baseCurrency);
   return config.currencies.map((code) => {
     const meta = getCurrencyMeta(code);
@@ -1092,6 +1204,9 @@ function buildRows(result, config) {
     const compactRateText = config.displayMode === 'from_base'
       ? `${formattedRate} ${code}`
       : `${formattedRate} ${baseMeta.symbol || config.baseCurrency}`;
+    const extreme = extremeMap && typeof extremeMap === 'object'
+      ? normalizeExtreme(extremeMap[code])
+      : null;
     return {
       code,
       name: meta.name,
@@ -1100,8 +1215,38 @@ function buildRows(result, config) {
       formattedRate,
       ratioText,
       compactRateText,
+      extreme,
     };
   });
+}
+
+function makeExtremeBadge(extreme, variant = 'pill') {
+  if (!extreme || (extreme.status !== 'high' && extreme.status !== 'low')) return null;
+  const tone = PALETTE.extreme[extreme.status];
+  const isHigh = extreme.status === 'high';
+  let label = isHigh ? '新高' : '新低';
+  let size = 9;
+  let padding = [1, 4, 1, 4];
+  if (variant === 'compact') {
+    label = isHigh ? '高' : '低';
+    size = 8.5;
+    padding = [1, 3, 1, 3];
+  } else if (variant === 'full') {
+    label = `${extreme.lookbackDays}日${isHigh ? '新高' : '新低'}`;
+    size = 9.5;
+    padding = [1.5, 5, 1.5, 5];
+  }
+  return {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    padding,
+    borderRadius: 999,
+    backgroundColor: tone.bg,
+    children: [
+      makeText(label, { size, weight: 'semibold' }, tone.fg),
+    ],
+  };
 }
 
 function makeText(text, font, textColor, extra = {}) {
@@ -1163,7 +1308,10 @@ function renderAccessoryInline(result, config, rows) {
   } else if (result.isStale) {
     text = `${first.code} ${first.formattedRate} ${config.baseCurrency} (离线缓存)`;
   } else {
-    text = first.ratioText;
+    const extSuffix = first.extreme
+      ? ` (近${first.extreme.lookbackDays}日${first.extreme.status === 'high' ? '新高' : '新低'})`
+      : '';
+    text = `${first.ratioText}${extSuffix}`;
   }
   return {
     type: 'widget',
@@ -1226,6 +1374,13 @@ function renderAccessoryRectangular(result, config, rows) {
         children: [
           makeText(row.name, { size: 'caption2', weight: 'medium' }, PALETTE.secondary),
           makeText(row.code, { size: 10, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
+          ...(row.extreme
+            ? [makeText(
+              row.extreme.status === 'high' ? '新高' : '新低',
+              { size: 9, weight: 'semibold' },
+              PALETTE.extreme[row.extreme.status].fg,
+            )]
+            : []),
           { type: 'spacer' },
           makeText(
             row.formattedRate.padStart(maxRateWidth, ' '),
@@ -1472,6 +1627,7 @@ function makeGridCell(row, metrics, nameWidth, maxRateWidth) {
     children: [
       makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
       makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
+      ...(row.extreme ? [makeExtremeBadge(row.extreme, 'compact')] : []),
       { type: 'spacer' },
       makeText(
         row.formattedRate.padStart(maxRateWidth, ' '),
@@ -1559,6 +1715,7 @@ function renderStandardWidget(result, config, rows, family) {
           ],
         },
         makeText(row.name, { size: metrics.nameSize, weight: 'regular' }, PALETTE.secondary),
+        ...(row.extreme ? [makeExtremeBadge(row.extreme, 'compact')] : []),
         { type: 'spacer' },
         makeText(
           row.formattedRate.padStart(maxRateWidth, ' '),
@@ -1614,6 +1771,7 @@ function renderStandardWidget(result, config, rows, family) {
       children: [
         makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
         makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
+        ...(row.extreme ? [makeExtremeBadge(row.extreme, 'full')] : []),
         { type: 'spacer' },
         makeText(
           buildAlignedRatioText(row, config, maxRateWidth),
@@ -1639,6 +1797,7 @@ function renderStandardWidget(result, config, rows, family) {
       children: [
         makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
         makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
+        ...(row.extreme ? [makeExtremeBadge(row.extreme, 'pill')] : []),
         { type: 'spacer' },
         makeText(
           buildAlignedRatioText(row, config, maxRateWidth),
@@ -1663,6 +1822,8 @@ function renderStandardWidget(result, config, rows, family) {
   const truncationSuffix = rows.length > visibleRows.length
     ? ` · 显示 ${visibleRows.length}/${rows.length} 种`
     : '';
+  const hasVisibleExtreme = visibleRows.some((r) => r.extreme);
+  const extremePrefix = hasVisibleExtreme ? `近${config.alertLookbackDays}日极值 · ` : '';
 
   const footerText = result.isStale
     ? `离线缓存 · 原更新 ${footerTime} · 网络异常已回退`
@@ -1670,7 +1831,7 @@ function renderStandardWidget(result, config, rows, family) {
       ? `将于 ${FALLBACK_RETRY_MINUTES} 分钟后自动重试`
       : isSmall
         ? `${config.baseCurrency} · ${footerTime}${truncationSuffix}`
-        : `数据源: ${result.sourceShortName || '未知'} · 更新: ${footerTime} · 每${config.refreshMinutes}分钟${truncationSuffix}`;
+        : `${extremePrefix}数据源: ${result.sourceShortName || '未知'} · 更新: ${footerTime} · 每${config.refreshMinutes}分钟${truncationSuffix}`;
 
   const footer = {
     type: 'stack',
@@ -1699,8 +1860,8 @@ function renderStandardWidget(result, config, rows, family) {
 /**
  * 根据查询结果与 Egern 小组件尺寸渲染 Widget DSL。
  */
-export function renderWidget(result, config, widgetFamily = 'systemMedium') {
-  const rows = buildRows(result, config);
+export function renderWidget(result, config, widgetFamily = 'systemMedium', extremeMap = null) {
+  const rows = buildRows(result, config, extremeMap);
   if (widgetFamily === 'accessoryInline') {
     return renderAccessoryInline(result, config, rows);
   }
@@ -1725,6 +1886,7 @@ export default async function (ctx = {}) {
   }
   const config = parseConfig(ctx.env || {});
   const result = await loadRates(ctx, config, nowMs);
+  const extremeMap = await loadExtremeMap(ctx, config, nowMs);
   const family = ctx.widgetFamily || 'systemMedium';
-  return renderWidget(result, config, family);
+  return renderWidget(result, config, family, extremeMap);
 }

@@ -23,6 +23,7 @@ import widgetMain, {
   readLocalHistory,
   evaluateCurrencyExtreme,
   runAlertCheck,
+  loadExtremeMap,
 } from '../modules/exchange-rate/exchange-rate.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -818,4 +819,145 @@ test('runAlertCheck handles Frankfurter alerts, dedup, ALERT_TYPES, ALERT_ENABLE
   });
   assertValidWidgetDsl(manualWidget);
   assert.match(collectNodeText(manualWidget).join(' '), /汇率极值检查/);
+});
+
+test('renderWidget displays extreme pills across widget families without breaking Menlo alignment or flex safety', () => {
+  const result = {
+    status: 'live',
+    cacheLabel: '实时',
+    isCached: false,
+    isStale: false,
+    base: 'CNY',
+    rates: { USD: 0.149, HKD: 1.17, EUR: 0.138, JPY: 24.1 },
+    sourceShortName: 'ER-API',
+    fetchedAt: Date.parse('2026-12-19T10:00:00+08:00'),
+    refreshAfterMs: Date.parse('2026-12-19T11:00:00+08:00'),
+  };
+  const cfg = parseConfig({
+    BASE_CURRENCY: 'CNY',
+    CURRENCIES: 'USD,HKD,EUR,JPY',
+    ALERT_LOOKBACK_DAYS: '30',
+  });
+  const extremeMap = {
+    USD: { status: 'high', lookbackDays: 30, currentDate: '2026-12-18', prevMax: 6.7, source: 'frankfurter' },
+    HKD: { status: 'low', lookbackDays: 30, currentDate: '2026-12-18', prevMin: 0.86, source: 'frankfurter' },
+    EUR: { status: 'normal', lookbackDays: 30 },
+    JPY: { status: 'unknown', lookbackDays: 30, reason: 'insufficient_coverage' },
+  };
+
+  // systemMedium (1-column): 新高 / 新低 pills, normal/unknown have none, footer includes 近30日极值
+  const medium = renderWidget(result, cfg, 'systemMedium', extremeMap);
+  assertValidWidgetDsl(medium);
+  const mediumText = collectNodeText(medium).join(' ');
+  assert.match(mediumText, /新高/);
+  assert.match(mediumText, /新低/);
+  assert.match(mediumText, /近30日极值/);
+  const medRows = medium.children[1].children;
+  assert.equal(medRows[0].children.length, 5); // name, code, badge, spacer, rate
+  assert.equal(medRows[1].children.length, 5);
+  assert.equal(medRows[2].children.length, 4); // normal: no extra node
+  assert.equal(medRows[3].children.length, 4); // unknown: no extra node
+  assert.equal(medRows[0].children[2].children[0].textColor.light, '#DC2626'); // high = red
+  assert.equal(medRows[1].children[2].children[0].textColor.light, '#15803D'); // low = green
+  for (const row of medRows) {
+    const rateNode = row.children[row.children.length - 1];
+    assert.equal(rateNode.font.family, 'Menlo');
+    assert.equal(rateNode.textAlign, 'right');
+  }
+
+  // systemLarge: 30日新高 / 30日新低
+  const large = renderWidget(result, cfg, 'systemLarge', extremeMap);
+  assertValidWidgetDsl(large);
+  const largeText = collectNodeText(large).join(' ');
+  assert.match(largeText, /30日新高/);
+  assert.match(largeText, /30日新低/);
+  assert.match(largeText, /近30日极值/);
+
+  // systemSmall: compact 高 / 低
+  const small = renderWidget(result, cfg, 'systemSmall', extremeMap);
+  assertValidWidgetDsl(small);
+  const smallText = collectNodeText(small).join(' ');
+  assert.match(smallText, / 高 /);
+  assert.match(smallText, / 低 /);
+
+  // systemMedium 2-column grid (7 currencies): compact 高 / 低
+  const cfg7 = parseConfig({
+    BASE_CURRENCY: 'CNY',
+    CURRENCIES: 'USD,HKD,EUR,JPY,GBP,AUD,CAD',
+    ALERT_LOOKBACK_DAYS: '30',
+  });
+  const res7 = { ...result, rates: { USD: 0.149, HKD: 1.17, EUR: 0.138, JPY: 24.1, GBP: 0.116, AUD: 0.225, CAD: 0.213 } };
+  const med7 = renderWidget(res7, cfg7, 'systemMedium', extremeMap);
+  assertValidWidgetDsl(med7);
+  const med7Text = collectNodeText(med7).join(' ');
+  assert.match(med7Text, / 高 /);
+  assert.match(med7Text, / 低 /);
+
+  // accessoryInline & accessoryRectangular
+  const inline = renderWidget(result, cfg, 'accessoryInline', extremeMap);
+  assertValidWidgetDsl(inline);
+  assert.match(collectNodeText(inline).join(' '), /近30日新高/);
+
+  const rect = renderWidget(result, cfg, 'accessoryRectangular', extremeMap);
+  assertValidWidgetDsl(rect);
+  const rectText = collectNodeText(rect).join(' ');
+  assert.match(rectText, /新高/);
+  assert.match(rectText, /新低/);
+});
+
+test('loadExtremeMap caches evaluations, mixes Frankfurter + local history, and degrades silently on outage', async () => {
+  const nowMs = Date.parse('2026-12-10T09:00:00+08:00');
+  const storage = createMemoryStorage();
+  const cfg = parseConfig({ BASE_CURRENCY: 'CNY', CURRENCIES: 'USD,TWD', ALERT_LOOKBACK_DAYS: '7' });
+
+  for (const [date, rate] of [
+    ['2026-12-04', 4.6],
+    ['2026-12-06', 4.55],
+    ['2026-12-08', 4.5],
+    ['2026-12-10', 4.3],
+  ]) {
+    await recordLocalHistory({ storage }, 'CNY', date, { TWD: rate });
+  }
+
+  let httpCalls = 0;
+  const ctx = {
+    env: cfg,
+    storage,
+    http: {
+      async get(url) {
+        httpCalls += 1;
+        assert.match(url, /api\.frankfurter\.dev\/v1\//);
+        return createMockResponse(200, {
+          amount: 1,
+          base: 'CNY',
+          rates: {
+            '2026-12-04': { USD: 0.15 },
+            '2026-12-07': { USD: 0.148 },
+            '2026-12-09': { USD: 0.14 },
+          },
+        });
+      },
+    },
+  };
+
+  // First call fetches Frankfurter once and evaluates TWD from local history
+  const map1 = await loadExtremeMap(ctx, cfg, nowMs);
+  assert.equal(httpCalls, 1);
+  assert.equal(map1.USD.status, 'high');
+  assert.equal(map1.USD.source, 'frankfurter');
+  assert.equal(map1.TWD.status, 'high');
+  assert.equal(map1.TWD.source, 'local');
+
+  // Second call within 6h hits cache (zero HTTP calls)
+  const map2 = await loadExtremeMap(ctx, cfg, nowMs + 60_000);
+  assert.equal(httpCalls, 1);
+  assert.equal(map2.USD.status, 'high');
+
+  // Network outage on empty cache degrades gracefully without throwing
+  const emptyMap = await loadExtremeMap({
+    storage: createMemoryStorage(),
+    http: { async get() { throw new Error('offline'); } },
+  }, cfg, nowMs);
+  assert.equal(emptyMap.USD.status, 'unknown');
+  assert.equal(emptyMap.TWD.status, 'unknown');
 });

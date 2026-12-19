@@ -141,6 +141,14 @@ function statusStyleFor(dataStatus) {
       icon: 'clock.arrow.circlepath',
     };
   }
+  if (dataStatus === 'expired') {
+    return {
+      color: '#FBBF24',
+      bg: '#FBBF241A',
+      border: '#FBBF2440',
+      icon: 'clock.badge.exclamationmark',
+    };
+  }
   if (dataStatus === 'error' || dataStatus === 'quote-error') {
     return {
       color: '#FF6B6B',
@@ -460,14 +468,14 @@ function computeRefreshSeconds({ marketStatus, dataStatus, rows = [], env = {}, 
   if (marketStatus === '开市') {
     if (dataStatus === 'empty') return ERROR_REFRESH_SECONDS;
     const baseOpen = readRefreshInterval(env, OPEN_REFRESH_SECONDS);
-    if (['partial', 'delayed', 'quote-error', 'error', 'loading'].includes(dataStatus)) {
+    if (['partial', 'delayed', 'expired', 'quote-error', 'error', 'loading'].includes(dataStatus)) {
       return Math.max(MIN_REFRESH_SECONDS, Math.min(baseOpen, FAST_RECOVERY_REFRESH_SECONDS));
     }
     return baseOpen;
   }
   const untilOpen = secondsUntilNextSessionOpen(now, env);
   let base = CLOSED_REFRESH_SECONDS;
-  if (dataStatus === 'error' || dataStatus === 'loading') {
+  if (dataStatus === 'error' || dataStatus === 'expired' || dataStatus === 'loading') {
     base = ERROR_REFRESH_SECONDS;
   } else if (rows.length > 0 && rows.some((row) => !row.latestNavFetched) && isPostMarketSettlementWindow(now, env)) {
     base = POST_MARKET_SETTLE_REFRESH_SECONDS;
@@ -808,6 +816,7 @@ function resolveDataStatus(rows, marketStatus, requestState) {
 function statusLabelFor(marketStatus, dataStatus) {
   if (dataStatus === 'loading') return '加载中';
   if (dataStatus === 'error') return marketStatus === '开市' ? '开市 · 更新失败' : '休市 · 更新失败';
+  if (dataStatus === 'expired') return `${marketStatus} · 数据已过期`;
   if (dataStatus === 'quote-error') return '开市 · 行情源请求失败';
   if (dataStatus === 'live') return '开市 · 实时';
   if (dataStatus === 'partial') return '开市 · 部分实时';
@@ -824,6 +833,7 @@ function freshnessText(marketStatus, dataStatus, updatedAt, rows) {
   if (dataStatus === 'partial') return `部分实时 ${liveCount}/${rows.length} · 最后成功 ${time}`;
   if (dataStatus === 'delayed') return `数据延迟 · 最后成功 ${time}`;
   if (dataStatus === 'error') return `更新失败 · 最后成功 ${time}`;
+  if (dataStatus === 'expired') return `数据已过期 · 上次成功 ${time} · 请重新抓取`;
   if (dataStatus === 'loading') return '加载中 · 等待首次成功更新';
   if (dataStatus === 'closed') return `休市 · 最后成功 ${time}`;
   if (dataStatus === 'empty') return `无持仓 · 最近请求 ${time}`;
@@ -1463,9 +1473,11 @@ function stateCardNode(state, resolvedDataStatus, tokenState, family) {
 
 function cacheNoticeNode(resolvedDataStatus, updatedAt = '--') {
   const hasTime = updatedAt && updatedAt !== '--';
-  const noticeText = resolvedDataStatus === 'quote-error'
-    ? (hasTime ? `行情源请求失败，展示 ${updatedAt} 可用数据或缓存` : '行情源请求失败，当前展示可用数据或缓存')
-    : (hasTime ? `当前显示 ${updatedAt} 缓存，稍后自动重试` : '当前显示缓存数据，稍后将自动重试');
+  const noticeText = resolvedDataStatus === 'expired'
+    ? (hasTime ? `数据已过期（上次成功 ${updatedAt}），请打开 /__egern/refresh 重新抓取` : '数据已过期，请打开 /__egern/refresh 重新抓取')
+    : resolvedDataStatus === 'quote-error'
+      ? (hasTime ? `行情源请求失败，展示 ${updatedAt} 可用数据或缓存` : '行情源请求失败，当前展示可用数据或缓存')
+      : (hasTime ? `当前显示 ${updatedAt} 缓存，稍后自动重试` : '当前显示缓存数据，稍后将自动重试');
   return {
     type: 'stack',
     direction: 'row',
@@ -1616,7 +1628,7 @@ function makeWidget(rows, updatedAt, state, marketStatus, refreshSeconds, family
     }
 
     if (
-      (resolvedDataStatus === 'error' || resolvedDataStatus === 'quote-error')
+      (resolvedDataStatus === 'error' || resolvedDataStatus === 'quote-error' || resolvedDataStatus === 'expired')
       && (family === 'systemLarge' || family === 'systemExtraLarge' || (!denseLayout && family === 'systemMedium'))
       && displayRows.length <= 8
     ) {
@@ -2650,9 +2662,12 @@ async function writeCache(ctx, value) {
   }
 }
 
-function isCacheCompatible(cache, { token, base, configuredAccountId }) {
-  if (!cache || !Array.isArray(cache.rows) || !cache.savedAt) return false;
-  if (Date.now() - cache.savedAt >= CACHE_TTL_SECONDS * 1000) return false;
+const VIRTUAL_STATUS_URL = `${DEFAULT_BASE}/__egern/status`;
+const VIRTUAL_REFRESH_URL = `${DEFAULT_BASE}/__egern/refresh`;
+const FRESH_CACHE_STATUSES = new Set(['live', 'partial', 'closed', 'empty']);
+
+function isSameAccountCache(cache, { token, base, configuredAccountId }) {
+  if (!cache || !Array.isArray(cache.rows) || !Number.isFinite(cache.savedAt)) return false;
   if (!token) return false;
   const currentTokenKey = md5(`${base}:${token}`);
   if (cache.tokenKey && cache.tokenKey !== currentTokenKey) return false;
@@ -2660,17 +2675,183 @@ function isCacheCompatible(cache, { token, base, configuredAccountId }) {
   return true;
 }
 
-export default async function (ctx) {
-  const env = ctx.env || {};
-  if (env.MODE === 'capture-request') {
-    return captureRequest(ctx);
+export function inspectCacheValidity(cache, { token, base, configuredAccountId, nowMs = Date.now() }) {
+  if (!isSameAccountCache(cache, { token, base, configuredAccountId })) {
+    return {
+      sameAccountCache: null,
+      isFresh: false,
+      isExpired: false,
+      expiresAt: null,
+      ttlSeconds: null,
+    };
   }
-  if (env.MODE === 'capture-auth-response') {
-    return captureAuthResponse(ctx);
+  const expiresAt = Number.isFinite(cache.expiresAt) ? cache.expiresAt : null;
+  const ttlSeconds = Number.isFinite(cache.ttlSeconds) && cache.ttlSeconds > 0 ? cache.ttlSeconds : null;
+  const maxAgeExpired = nowMs - cache.savedAt >= CACHE_TTL_SECONDS * 1000;
+  const isExpired = (expiresAt !== null && nowMs >= expiresAt) || maxAgeExpired;
+  const isFresh = expiresAt !== null && !isExpired && FRESH_CACHE_STATUSES.has(cache.dataStatus);
+  return {
+    sameAccountCache: cache,
+    isFresh,
+    isExpired,
+    expiresAt,
+    ttlSeconds,
+  };
+}
+
+function resolveCachedUpdatedAt(cache) {
+  if (!cache) return '--';
+  return cache.updatedAt || (cache.lastSuccessAt ? localTime(new Date(cache.lastSuccessAt)) : '--');
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function sanitizePublicMessage(rawMsg, secretToken = '') {
+  let msg = String(rawMsg || '').trim();
+  if (secretToken) {
+    msg = msg.split(secretToken).join('***');
+  }
+  return msg.replace(/(?:ios|Bearer)\s*[: ]\s*[A-Za-z0-9._-]{8,}/gi, '***').slice(0, 140);
+}
+
+function wantsJsonResponse(ctx) {
+  const url = String(ctx?.request?.url || '');
+  if (/[?&]format=json(?:&|$)/i.test(url)) return true;
+  const accept = getHeader(ctx?.request?.headers, 'accept');
+  return /application\/json/i.test(accept) && !/text\/html/i.test(accept);
+}
+
+function sendSyntheticResponse(ctx, { status = 200, headers = {}, body = '' }) {
+  const payload = { status, headers, body };
+  if (ctx && typeof ctx.respond === 'function') {
+    return ctx.respond(payload);
+  }
+  return { response: payload };
+}
+
+function buildPublicSnapshot(data) {
+  const statusLabel = statusLabelFor(data.marketStatus, data.dataStatus);
+  const summaryAmount = aggregateDailyAmount(
+    data.dataStatus === 'partial' ? data.rows.filter((r) => r.dailyChangeIsLive === true) : data.rows,
+  );
+  return {
+    ok: !data.isExpired && data.dataStatus !== 'error' && data.dataStatus !== 'quote-error',
+    dataStatus: data.dataStatus,
+    statusLabel,
+    marketStatus: data.marketStatus,
+    fromCache: Boolean(data.fromCache),
+    isExpired: Boolean(data.isExpired),
+    refetchFailed: Boolean(data.refetchFailed),
+    hasCache: Boolean(data.hasCache),
+    updatedAt: data.updatedAt || '--',
+    lastSuccessAt: Number.isFinite(data.lastSuccessAt) ? data.lastSuccessAt : null,
+    expiresAt: Number.isFinite(data.expiresAt) ? data.expiresAt : null,
+    expiresAtText: Number.isFinite(data.expiresAt) ? localTime(new Date(data.expiresAt)) : '--',
+    ttlSeconds: Number.isFinite(data.ttlSeconds) ? data.ttlSeconds : null,
+    refreshUrl: VIRTUAL_REFRESH_URL,
+    statusUrl: VIRTUAL_STATUS_URL,
+    summaryAmount: summaryAmount === null ? null : formatNumber(summaryAmount),
+    errorMessage: data.errorMessage || '',
+    rows: (data.rows || []).map((row) => ({
+      id: row.id || '',
+      name: row.name || '',
+      dailyChangeAmount: row.dailyChangeAmount === null || row.dailyChangeAmount === undefined ? null : formatNumber(row.dailyChangeAmount),
+      dailyChangePct: row.dailyChangePct === null || row.dailyChangePct === undefined ? null : formatNumber(row.dailyChangePct, '%'),
+      dailyChangeIsLive: Boolean(row.dailyChangeIsLive),
+    })),
+  };
+}
+
+function renderWebPage(title, snapshot, actionMode = 'status') {
+  const isExpired = snapshot.isExpired;
+  const isError = snapshot.refetchFailed || snapshot.dataStatus === 'error' || snapshot.dataStatus === 'quote-error';
+  let banner = '';
+  if (actionMode === 'refresh') {
+    if (snapshot.refetchFailed || isExpired) {
+      const reason = snapshot.errorMessage ? `（${escapeHtml(snapshot.errorMessage)}）` : '';
+      banner = `<div class="banner warn">重新抓取失败${reason}，已保留上次成功数据，但<strong>数据仍已过期</strong>，请稍后重试。</div>`;
+    } else if (isError) {
+      const reason = snapshot.errorMessage ? `（${escapeHtml(snapshot.errorMessage)}）` : '';
+      banner = `<div class="banner error">重新抓取失败${reason}。</div>`;
+    } else {
+      banner = '<div class="banner ok">已重新抓取并更新缓存，当前数据有效（与小组件同步）。</div>';
+    }
+  } else if (isExpired) {
+    banner = '<div class="banner warn">当前缓存数据已过期，未自动发起抓取。请点击下方「重新抓取」更新数据。</div>';
+  } else if (snapshot.fromCache && snapshot.hasCache) {
+    banner = '<div class="banner ok">当前复用有效缓存，未重复发起抓取。</div>';
+  } else if (!snapshot.hasCache) {
+    banner = '<div class="banner neutral">暂无可用缓存数据，请点击「重新抓取」获取最新持仓。</div>';
   }
 
+  const rowsHtml = snapshot.rows.length
+    ? snapshot.rows.map((r) => (
+      `<div class="row"><span class="k">${escapeHtml(r.name)}</span><span class="v mono">${escapeHtml(r.dailyChangeAmount ?? '--')} · ${escapeHtml(r.dailyChangePct ?? '--')}</span></div>`
+    )).join('')
+    : '<div class="empty">暂无持仓数据</div>';
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${escapeHtml(title)}</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7fb; --card:#ffffff; --fg:#111827; --muted:#6b7280; --bd:#e5e7eb; --accent:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111318; --card:#1b1f27; --fg:#f3f4f6; --muted:#9ca3af; --bd:#2b313d; --accent:#60a5fa; } }
+  body { margin:0; padding:20px 16px; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:var(--bg); color:var(--fg); }
+  .wrap { max-width:520px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:14px; padding:18px; }
+  h1 { font-size:18px; margin:0 0 12px; }
+  .banner { padding:10px 12px; border-radius:10px; font-size:13px; line-height:1.5; margin-bottom:14px; }
+  .banner.ok { color:#15803d; background:rgba(21,128,61,.12); }
+  .banner.warn { color:#b45309; background:rgba(180,83,9,.14); }
+  .banner.error { color:#b91c1c; background:rgba(185,28,28,.12); }
+  .banner.neutral { color:var(--muted); background:rgba(107,114,128,.12); }
+  .row { display:flex; justify-content:space-between; gap:12px; padding:8px 0; border-bottom:1px solid var(--bd); font-size:13.5px; }
+  .row:last-of-type { border-bottom:none; }
+  .k { color:var(--muted); flex-shrink:0; max-width:58%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .v { text-align:right; font-weight:500; }
+  .mono { font-family:Menlo,ui-monospace,monospace; }
+  .empty { color:var(--muted); text-align:center; padding:14px 0; font-size:13px; }
+  .actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }
+  a.btn { flex:1; min-width:110px; text-align:center; padding:10px 12px; border-radius:10px; text-decoration:none; font-size:14px; font-weight:600; background:var(--accent); color:#fff; }
+  a.btn.sec { background:transparent; color:var(--fg); border:1px solid var(--bd); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>${escapeHtml(title)}</h1>
+    ${banner}
+    <div class="row"><span class="k">状态</span><span class="v">${escapeHtml(snapshot.statusLabel)}${isExpired ? '（已过期）' : ''}</span></div>
+    <div class="row"><span class="k">数据来源</span><span class="v">${snapshot.fromCache ? '本地缓存' : (snapshot.hasCache ? '本次抓取' : '无数据')}</span></div>
+    <div class="row"><span class="k">上次更新时间</span><span class="v mono">${escapeHtml(snapshot.updatedAt)}</span></div>
+    <div class="row"><span class="k">有效期至</span><span class="v mono">${escapeHtml(snapshot.expiresAtText)}</span></div>
+    <div class="row"><span class="k">当日汇总</span><span class="v mono">${escapeHtml(snapshot.summaryAmount ?? '--')}</span></div>
+    <div style="margin-top:10px;border-top:1px solid var(--bd);padding-top:4px;">${rowsHtml}</div>
+    <div class="actions">
+      <a class="btn" href="${VIRTUAL_REFRESH_URL}">重新抓取</a>
+      <a class="btn sec" href="${VIRTUAL_STATUS_URL}">刷新状态</a>
+    </div>
+  </div>
+</div>
+</body>
+</html>`;
+}
+
+/**
+ * 统一的数据有效期检查、缓存复用与重新抓取入口（小组件与网页视图共用）。
+ */
+export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwork = true } = {}) {
+  const env = ctx.env || {};
   const api = env.YJB_API === 'old' ? 'old' : 'new';
-  const family = ctx.widgetFamily || 'systemMedium';
   const options = displayOptions(env);
   const widgetUrl = pickText(env.YJB_WIDGET_URL).trim();
   const manualToken = pickText(env.YJB_TOKEN).trim();
@@ -2687,22 +2868,105 @@ export default async function (ctx) {
   };
   const parsedNow = ctx && ctx.now ? new Date(ctx.now) : new Date();
   const now = !Number.isNaN(parsedNow.getTime()) ? parsedNow : new Date();
+  const nowMs = now.getTime();
   const tokenState = createTokenState(token);
+  const rawCache = await readCache(ctx);
+  const cacheState = inspectCacheValidity(rawCache, { token, base, configuredAccountId, nowMs });
+  const sameAccountCache = cacheState.sameAccountCache;
+
+  // 1) 未过期缓存：小组件和网页均直接复用，不重复发起抓取
+  if (!forceRefresh && cacheState.isFresh) {
+    const cachedRows = sameAccountCache.rows.map((r) => ({ ...r }));
+    const cachedMarketStatus = sameAccountCache.marketStatus || resolveMarketStatus(cachedRows, effectiveEnv, now);
+    const cachedUpdatedAt = resolveCachedUpdatedAt(sameAccountCache);
+    const cachedDataStatus = sameAccountCache.dataStatus;
+    const remainingSeconds = Math.max(
+      MIN_REFRESH_SECONDS,
+      Math.ceil((cacheState.expiresAt - nowMs) / 1000),
+    );
+    if (token) {
+      tokenState.status = 'valid';
+      tokenState.at = cachedUpdatedAt;
+    }
+    return {
+      rows: cachedRows,
+      state: '缓存有效',
+      updatedAt: cachedUpdatedAt,
+      lastSuccessAt: sameAccountCache.lastSuccessAt ?? null,
+      expiresAt: cacheState.expiresAt,
+      ttlSeconds: cacheState.ttlSeconds,
+      marketStatus: cachedMarketStatus,
+      dataStatus: cachedDataStatus,
+      refreshSeconds: remainingSeconds,
+      tokenState,
+      options,
+      widgetUrl,
+      now,
+      fromCache: true,
+      isExpired: false,
+      refetchFailed: false,
+      errorMessage: '',
+      hasCache: true,
+    };
+  }
+
+  // 2) 被动视图（网页 status）：不自动抓取，如实展示过期或无缓存状态
+  if (!allowNetwork) {
+    if (sameAccountCache) {
+      const cachedRows = normalizeCachedRows(sameAccountCache.rows);
+      const cachedMarketStatus = sameAccountCache.marketStatus || resolveMarketStatus(cachedRows, effectiveEnv, now);
+      const cachedUpdatedAt = resolveCachedUpdatedAt(sameAccountCache);
+      return {
+        rows: cachedRows,
+        state: '数据已过期',
+        updatedAt: cachedUpdatedAt,
+        lastSuccessAt: sameAccountCache.lastSuccessAt ?? null,
+        expiresAt: cacheState.expiresAt,
+        ttlSeconds: cacheState.ttlSeconds,
+        marketStatus: cachedMarketStatus,
+        dataStatus: 'expired',
+        refreshSeconds: computeRefreshSeconds({ marketStatus: cachedMarketStatus, dataStatus: 'expired', rows: cachedRows, env: effectiveEnv, tokenState, now }),
+        tokenState,
+        options,
+        widgetUrl,
+        now,
+        fromCache: true,
+        isExpired: true,
+        refetchFailed: false,
+        errorMessage: '',
+        hasCache: true,
+      };
+    }
+    return {
+      rows: [],
+      state: token ? '暂无缓存' : '未配置登录令牌',
+      updatedAt: '--',
+      lastSuccessAt: null,
+      expiresAt: null,
+      ttlSeconds: null,
+      marketStatus: fallbackMarketStatus(effectiveEnv, now),
+      dataStatus: 'empty',
+      refreshSeconds: computeRefreshSeconds({ marketStatus: fallbackMarketStatus(effectiveEnv, now), dataStatus: 'empty', rows: [], env: effectiveEnv, tokenState, now }),
+      tokenState,
+      options,
+      widgetUrl,
+      now,
+      fromCache: false,
+      isExpired: false,
+      refetchFailed: false,
+      errorMessage: '',
+      hasCache: false,
+    };
+  }
+
+  // 3) 需要重新抓取
   const scope = createRunScope(FETCH_DEADLINE_MS);
-  let rows = [];
-  let state = '加载中';
-  let updatedAt = '--';
-  let marketStatus = fallbackMarketStatus(effectiveEnv, now);
-  let dataStatus = 'loading';
-  let refreshSeconds = computeRefreshSeconds({ marketStatus, dataStatus, rows, env: effectiveEnv, tokenState, now });
-  let usableCache = null;
+  const marketFallback = fallbackMarketStatus(effectiveEnv, now);
 
   try {
-    const rawCache = await readCache(ctx);
-    usableCache = isCacheCompatible(rawCache, { token, base, configuredAccountId }) ? rawCache : null;
     const fetchPromise = (api === 'old'
       ? fetchOld(ctx, effectiveEnv, tokenState, scope, now)
-      : fetchNew(ctx, effectiveEnv, tokenState, usableCache, scope, now))
+      : fetchNew(ctx, effectiveEnv, tokenState, sameAccountCache, scope, now))
       .then((value) => ({ ok: true, value }))
       .catch((error) => ({ ok: false, error }));
     let timeoutId;
@@ -2711,34 +2975,66 @@ export default async function (ctx) {
     });
     const outcome = await Promise.race([fetchPromise, timeoutPromise]);
     clearTimeout(timeoutId);
+
     if (outcome.pending) {
       scope.dispose();
-      if (usableCache) {
-        const cachedRows = normalizeCachedRows(usableCache.rows);
-        const cachedStatus = usableCache.marketStatus || resolveMarketStatus(cachedRows, effectiveEnv, now);
-        const cachedUpdatedAt = usableCache.updatedAt || (usableCache.lastSuccessAt ? localTime(new Date(usableCache.lastSuccessAt)) : '--');
-        const cachedDataStatus = resolveDataStatus(cachedRows, cachedStatus, 'error');
-        const cachedRefresh = computeRefreshSeconds({
-          marketStatus: cachedStatus,
-          dataStatus: cachedDataStatus,
+      if (sameAccountCache) {
+        const cachedRows = normalizeCachedRows(sameAccountCache.rows);
+        const cachedStatus = sameAccountCache.marketStatus || resolveMarketStatus(cachedRows, effectiveEnv, now);
+        const cachedUpdatedAt = resolveCachedUpdatedAt(sameAccountCache);
+        const nextStatus = cacheState.isExpired ? 'expired' : resolveDataStatus(cachedRows, cachedStatus, 'error');
+        return {
           rows: cachedRows,
-          env: effectiveEnv,
+          state: cacheState.isExpired ? '数据已过期 · 抓取超时' : '缓存',
+          updatedAt: cachedUpdatedAt,
+          lastSuccessAt: sameAccountCache.lastSuccessAt ?? null,
+          expiresAt: cacheState.expiresAt,
+          ttlSeconds: cacheState.ttlSeconds,
+          marketStatus: cachedStatus,
+          dataStatus: nextStatus,
+          refreshSeconds: computeRefreshSeconds({ marketStatus: cachedStatus, dataStatus: nextStatus, rows: cachedRows, env: effectiveEnv, tokenState, now }),
           tokenState,
+          options,
+          widgetUrl,
           now,
-        });
-        return makeWidget(cachedRows, cachedUpdatedAt, '缓存', cachedStatus, cachedRefresh, family, options, cachedDataStatus, tokenState, widgetUrl, now);
+          fromCache: true,
+          isExpired: cacheState.isExpired,
+          refetchFailed: true,
+          errorMessage: '请求超时',
+          hasCache: true,
+        };
       }
-      const loadingRefresh = computeRefreshSeconds({ marketStatus, dataStatus: 'loading', rows: [], env: effectiveEnv, tokenState, now });
-      return makeWidget([], '--', '加载中', marketStatus, loadingRefresh, family, options, 'loading', tokenState, widgetUrl, now);
+      return {
+        rows: [],
+        state: '加载中',
+        updatedAt: '--',
+        lastSuccessAt: null,
+        expiresAt: null,
+        ttlSeconds: null,
+        marketStatus: marketFallback,
+        dataStatus: 'loading',
+        refreshSeconds: computeRefreshSeconds({ marketStatus: marketFallback, dataStatus: 'loading', rows: [], env: effectiveEnv, tokenState, now }),
+        tokenState,
+        options,
+        widgetUrl,
+        now,
+        fromCache: false,
+        isExpired: false,
+        refetchFailed: true,
+        errorMessage: '请求超时',
+        hasCache: false,
+      };
     }
+
     if (!outcome.ok) throw outcome.error;
     const fetched = outcome.value;
     const fetchedRows = Array.isArray(fetched) ? fetched : fetched.rows || [];
-    rows = mergeCachedRows(fetchedRows, usableCache && usableCache.rows);
-    marketStatus = Array.isArray(fetched) ? resolveMarketStatus(rows, effectiveEnv, now) : fetched.marketStatus || resolveMarketStatus(rows, effectiveEnv, now);
+    const rows = mergeCachedRows(fetchedRows, sameAccountCache && sameAccountCache.rows);
+    const marketStatus = Array.isArray(fetched)
+      ? resolveMarketStatus(rows, effectiveEnv, now)
+      : fetched.marketStatus || resolveMarketStatus(rows, effectiveEnv, now);
     const lastSuccessAt = Date.now();
-    updatedAt = localTime(new Date(lastSuccessAt));
-    state = '实时';
+    const updatedAt = localTime(new Date(lastSuccessAt));
     const quoteDiagnostics = fetched.quoteDiagnostics;
     const quoteRequestState = quoteDiagnostics
       && quoteDiagnostics.usable === 0
@@ -2746,17 +3042,44 @@ export default async function (ctx) {
       && quoteDiagnostics.empty === 0
       ? 'quote-error'
       : 'success';
-    dataStatus = resolveDataStatus(rows, marketStatus, quoteRequestState);
-    refreshSeconds = computeRefreshSeconds({ marketStatus, dataStatus, rows, env: effectiveEnv, tokenState, now });
+    const dataStatus = resolveDataStatus(rows, marketStatus, quoteRequestState);
+    const refreshSeconds = computeRefreshSeconds({ marketStatus, dataStatus, rows, env: effectiveEnv, tokenState, now });
+    const ttlSeconds = Math.min(CACHE_TTL_SECONDS, Math.max(MIN_REFRESH_SECONDS, refreshSeconds));
+    const expiresAt = lastSuccessAt + ttlSeconds * 1000;
+
     await writeCache(ctx, {
       rows,
       marketStatus,
       updatedAt,
       lastSuccessAt,
       savedAt: lastSuccessAt,
-      accountId: fetched.accountId || (usableCache && usableCache.accountId) || '',
-      tokenKey: fetched.tokenKey || (usableCache && usableCache.tokenKey) || '',
+      expiresAt,
+      ttlSeconds,
+      dataStatus,
+      accountId: fetched.accountId || (sameAccountCache && sameAccountCache.accountId) || '',
+      tokenKey: fetched.tokenKey || (sameAccountCache && sameAccountCache.tokenKey) || '',
     });
+
+    return {
+      rows,
+      state: '实时',
+      updatedAt,
+      lastSuccessAt,
+      expiresAt,
+      ttlSeconds,
+      marketStatus,
+      dataStatus,
+      refreshSeconds,
+      tokenState,
+      options,
+      widgetUrl,
+      now,
+      fromCache: false,
+      isExpired: false,
+      refetchFailed: false,
+      errorMessage: '',
+      hasCache: true,
+    };
   } catch (error) {
     if (usedCapturedToken && tokenState.status === 'invalid' && authRecord) {
       try {
@@ -2769,20 +3092,121 @@ export default async function (ctx) {
         // Ignore storage write errors while surfacing the invalid token state.
       }
     }
-    if (usableCache) {
-      rows = normalizeCachedRows(usableCache.rows);
-      updatedAt = usableCache.updatedAt || (usableCache.lastSuccessAt ? localTime(new Date(usableCache.lastSuccessAt)) : '--');
-      marketStatus = usableCache.marketStatus || resolveMarketStatus(rows, effectiveEnv, now);
-      state = `缓存 · ${String(error.message || '请求失败').slice(0, 22)}`;
-      dataStatus = resolveDataStatus(rows, marketStatus, 'error');
-    } else {
-      state = String(error.message || '请求失败').slice(0, 28);
-      dataStatus = resolveDataStatus(rows, marketStatus, 'error');
+    const cleanErr = sanitizePublicMessage(error && error.message ? error.message : '请求失败', token);
+    if (sameAccountCache) {
+      const cachedRows = normalizeCachedRows(sameAccountCache.rows);
+      const cachedUpdatedAt = resolveCachedUpdatedAt(sameAccountCache);
+      const cachedMarketStatus = sameAccountCache.marketStatus || resolveMarketStatus(cachedRows, effectiveEnv, now);
+      const nextStatus = cacheState.isExpired ? 'expired' : resolveDataStatus(cachedRows, cachedMarketStatus, 'error');
+      return {
+        rows: cachedRows,
+        state: cacheState.isExpired ? '数据已过期 · 重新抓取失败' : `缓存 · ${cleanErr.slice(0, 22)}`,
+        updatedAt: cachedUpdatedAt,
+        lastSuccessAt: sameAccountCache.lastSuccessAt ?? null,
+        expiresAt: cacheState.expiresAt,
+        ttlSeconds: cacheState.ttlSeconds,
+        marketStatus: cachedMarketStatus,
+        dataStatus: nextStatus,
+        refreshSeconds: computeRefreshSeconds({ marketStatus: cachedMarketStatus, dataStatus: nextStatus, rows: cachedRows, env: effectiveEnv, tokenState, now }),
+        tokenState,
+        options,
+        widgetUrl,
+        now,
+        fromCache: true,
+        isExpired: cacheState.isExpired,
+        refetchFailed: true,
+        errorMessage: cleanErr,
+        hasCache: true,
+      };
     }
-    refreshSeconds = computeRefreshSeconds({ marketStatus, dataStatus, rows, env: effectiveEnv, tokenState, now });
+    const errStatus = resolveDataStatus([], marketFallback, 'error');
+    return {
+      rows: [],
+      state: cleanErr.slice(0, 28),
+      updatedAt: '--',
+      lastSuccessAt: null,
+      expiresAt: null,
+      ttlSeconds: null,
+      marketStatus: marketFallback,
+      dataStatus: errStatus,
+      refreshSeconds: computeRefreshSeconds({ marketStatus: marketFallback, dataStatus: errStatus, rows: [], env: effectiveEnv, tokenState, now }),
+      tokenState,
+      options,
+      widgetUrl,
+      now,
+      fromCache: false,
+      isExpired: false,
+      refetchFailed: true,
+      errorMessage: cleanErr,
+      hasCache: false,
+    };
   } finally {
     scope.dispose();
   }
+}
 
-  return makeWidget(rows, updatedAt, state, marketStatus, refreshSeconds, family, options, dataStatus, tokenState, widgetUrl, now);
+export async function handleHttpStatus(ctx = {}) {
+  const data = await loadFundData(ctx, { forceRefresh: false, allowNetwork: false });
+  const snapshot = buildPublicSnapshot(data);
+  if (wantsJsonResponse(ctx)) {
+    return sendSyntheticResponse(ctx, {
+      status: 200,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      body: JSON.stringify(snapshot),
+    });
+  }
+  return sendSyntheticResponse(ctx, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    body: renderWebPage('养基宝持仓 · 数据状态', snapshot, 'status'),
+  });
+}
+
+export async function handleHttpRefresh(ctx = {}) {
+  const data = await loadFundData(ctx, { forceRefresh: true, allowNetwork: true });
+  const snapshot = buildPublicSnapshot(data);
+  if (wantsJsonResponse(ctx)) {
+    return sendSyntheticResponse(ctx, {
+      status: 200,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      body: JSON.stringify(snapshot),
+    });
+  }
+  return sendSyntheticResponse(ctx, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    body: renderWebPage('养基宝持仓 · 重新抓取结果', snapshot, 'refresh'),
+  });
+}
+
+export default async function (ctx) {
+  const env = ctx.env || {};
+  if (env.MODE === 'capture-request') {
+    return captureRequest(ctx);
+  }
+  if (env.MODE === 'capture-auth-response') {
+    return captureAuthResponse(ctx);
+  }
+  if (env.MODE === 'http-status') {
+    return handleHttpStatus(ctx);
+  }
+  if (env.MODE === 'http-refresh') {
+    return handleHttpRefresh(ctx);
+  }
+
+  const family = ctx.widgetFamily || 'systemMedium';
+  const data = await loadFundData(ctx, { forceRefresh: false, allowNetwork: true });
+  return makeWidget(
+    data.rows,
+    data.updatedAt,
+    data.state,
+    data.marketStatus,
+    data.refreshSeconds,
+    family,
+    data.options,
+    data.dataStatus,
+    data.tokenState,
+    data.widgetUrl,
+    data.now,
+  );
 }

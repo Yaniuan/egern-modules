@@ -6,6 +6,10 @@ import widget, {
   captureRequest,
   captureAuthResponse,
   parseCapturedToken,
+  inspectCacheValidity,
+  loadFundData,
+  handleHttpStatus,
+  handleHttpRefresh,
 } from '../modules/yjb-fund/yjb-fund.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -777,8 +781,10 @@ async function testAccountIdCacheAndInFlightDeduplication() {
   assert.equal(userAccountCalls, 1, 'second run reuses cached accountId without querying /users/v1/user-account');
 
   activeAccount = 2;
-  const thirdTexts = textNodes(await widget(makeCtx())).map((n) => n.text);
-  assert.equal(userAccountCalls, 2, 'stale cached account failure should re-discover accountId');
+  const expiredCtx = makeCtx();
+  expiredCtx.now = new Date(Date.now() + 61_000);
+  const thirdTexts = textNodes(await widget(expiredCtx)).map((n) => n.text);
+  assert.equal(userAccountCalls, 2, 'stale cached account failure after TTL expiry should re-discover accountId');
   assert(thirdTexts.some((t) => t.includes('新发现账户基金')));
 }
 
@@ -931,6 +937,7 @@ async function testAuthFailureShortCircuitsCachedAccountAndQuoteFallbacks() {
   const auth401Tree = await widget({
     env: { YJB_TOKEN: 'tok', YJB_SIGNING_SECRET: 'test' },
     widgetFamily: 'systemMedium',
+    now: new Date(Date.now() + 61_000),
     storage: sharedStorage,
     http: {
       get: async (url) => {
@@ -1224,7 +1231,7 @@ async function testManifest() {
     assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
   }
   const scriptUrls = [...yamlText.matchAll(/script_url:\s*([^\s]+)/g)].map((m) => m[1]);
-  assert.equal(scriptUrls.length, 3);
+  assert.equal(scriptUrls.length, 5);
   for (const url of scriptUrls) {
     assert.match(
       url,
@@ -1233,6 +1240,9 @@ async function testManifest() {
   }
   assert.match(yamlText, /MODE:\s*capture-request/);
   assert.match(yamlText, /MODE:\s*capture-auth-response/);
+  assert.match(yamlText, /MODE:\s*http-status/);
+  assert.match(yamlText, /MODE:\s*http-refresh/);
+  assert.match(yamlText, /\(\?!__egern\/\)/);
 
   const scriptName = yamlText.match(/-\s+generic:\s*\n\s*name:\s*([^\n]+)/)?.[1]?.trim();
   const widgetScriptName = yamlText.match(/widgets:\s*\n\s*-\s*name:[^\n]+\n\s*script_name:\s*([^\n]+)/)?.[1]?.trim();
@@ -1601,5 +1611,150 @@ await testHangingHttpRequestRespectsPerRequestTimeout();
 await testBatchMetadataTimestampDoesNotSkipLiveQuote();
 await testHolidayAndTemporaryClosureFallback();
 await testAuthFailureAndEmptyRefreshBackoff();
+async function testUnifiedCacheValidityAndRefetchFlow() {
+  const secretToken = 'secret-yjb-token-unified-ttl-123456';
+  const store = storage();
+  let httpCalls = 0;
+  let shouldFail = false;
+  let currentMoney = 12.5;
+  let currentPct = 1.25;
+
+  const makeCtx = (extra = {}) => ({
+    env: { YJB_TOKEN: secretToken, YJB_SIGNING_SECRET: 'test', YJB_REFRESH_SECONDS: '60', ...(extra.env || {}) },
+    widgetFamily: extra.widgetFamily || 'systemMedium',
+    now: extra.now,
+    request: extra.request,
+    storage: store,
+    respond: extra.respond || ((payload) => payload),
+    http: {
+      get: async (url) => {
+        httpCalls += 1;
+        if (shouldFail) throw new Error(`upstream boom ${secretToken}`);
+        if (url.includes('/users/v1/user-account')) return response({ list: [{ id: 1 }] });
+        if (url.includes('/fund-accounts/')) return response({ list: [{ fund_id: 101, money: 1000, market_status: 'open' }] });
+        if (url.includes('/increase-rate')) {
+          return response({ weighted_increase_rate: currentPct, increase_amount: currentMoney, market_status: 'open' });
+        }
+        throw new Error(url);
+      },
+      post: async (url) => {
+        httpCalls += 1;
+        if (shouldFail) throw new Error(`upstream boom ${secretToken}`);
+        return url.includes('/market/v1/fund/batch')
+          ? response([{ fund_id: 101, short_name: '统一缓存基金' }])
+          : response([]);
+      },
+    },
+  });
+
+  // 1) Initial widget run fetches live data and writes expiresAt / ttlSeconds / dataStatus
+  const t0 = new Date();
+  const w1 = await widget(makeCtx({ now: t0 }));
+  assert(httpCalls > 0, 'initial run should fetch live data');
+  const saved1 = await store.getJSON('yjb-fund-widget-cache-v2');
+  assert(saved1 && Number.isFinite(saved1.expiresAt) && saved1.expiresAt > t0.getTime(), 'cache must store future expiresAt');
+  assert.equal(saved1.dataStatus, 'live');
+  assert(textNodes(w1).some((n) => n.text.includes('+12.50')));
+
+  // 2) Before expiry: widget AND web status reuse cache with ZERO HTTP requests
+  const callsAfterInitial = httpCalls;
+  const freshNow = new Date(saved1.expiresAt - 5000);
+  const wFresh = await widget(makeCtx({ now: freshNow }));
+  assert.equal(httpCalls, callsAfterInitial, 'fresh widget run must reuse cache without HTTP requests');
+  assert(textNodes(wFresh).some((n) => n.text.includes('+12.50')));
+
+  const statusFreshJson = await handleHttpStatus(makeCtx({
+    now: freshNow,
+    request: { url: 'https://app-api.yangjibao.com/__egern/status?format=json', headers: {} },
+  }));
+  assert.equal(httpCalls, callsAfterInitial, 'fresh web status must reuse cache without HTTP requests');
+  const parsedFresh = JSON.parse(statusFreshJson.body);
+  assert.equal(parsedFresh.fromCache, true);
+  assert.equal(parsedFresh.isExpired, false);
+  assert.equal(parsedFresh.dataStatus, 'live');
+  assert.equal(parsedFresh.rows[0].dailyChangeAmount, '+12.50');
+  assert.doesNotMatch(statusFreshJson.body, new RegExp(secretToken));
+
+  const statusFreshHtml = await handleHttpStatus(makeCtx({
+    now: freshNow,
+    request: { url: 'https://app-api.yangjibao.com/__egern/status', headers: { Accept: 'text/html' } },
+  }));
+  assert.match(statusFreshHtml.body, /复用有效缓存/);
+  assert.doesNotMatch(statusFreshHtml.body, new RegExp(secretToken));
+
+  // 3) After expiry: web status shows expired + refetch link WITHOUT fetching
+  const expiredNow = new Date(saved1.expiresAt + 5000);
+  const validity = inspectCacheValidity(saved1, {
+    token: secretToken,
+    base: 'https://app-api.yangjibao.com',
+    configuredAccountId: '',
+    nowMs: expiredNow.getTime(),
+  });
+  assert.equal(validity.isFresh, false);
+  assert.equal(validity.isExpired, true);
+
+  const statusExpiredHtml = await handleHttpStatus(makeCtx({
+    now: expiredNow,
+    request: { url: 'https://app-api.yangjibao.com/__egern/status', headers: { Accept: 'text/html' } },
+  }));
+  assert.equal(httpCalls, callsAfterInitial, 'passive web status must not fetch when expired');
+  assert.match(statusExpiredHtml.body, /数据已过期/);
+  assert.match(statusExpiredHtml.body, /\/__egern\/refresh/);
+  assert.doesNotMatch(statusExpiredHtml.body, new RegExp(secretToken));
+
+  // 4) Failed refetch (web + widget) preserves last successful data, does NOT advance expiresAt, and keeps expired status
+  shouldFail = true;
+  const origExpiresAt = saved1.expiresAt;
+  const origUpdatedAt = saved1.updatedAt;
+  const refreshFailRes = await handleHttpRefresh(makeCtx({
+    now: expiredNow,
+    request: { url: 'https://app-api.yangjibao.com/__egern/refresh', headers: { Accept: 'text/html' } },
+  }));
+  assert(httpCalls > callsAfterInitial, 'manual refresh must attempt refetch');
+  assert.match(refreshFailRes.body, /重新抓取失败/);
+  assert.match(refreshFailRes.body, /数据仍已过期/);
+  assert.match(refreshFailRes.body, /\+12\.50/);
+  assert.doesNotMatch(refreshFailRes.body, new RegExp(secretToken));
+
+  const savedAfterFail = await store.getJSON('yjb-fund-widget-cache-v2');
+  assert.equal(savedAfterFail.expiresAt, origExpiresAt, 'failed refetch must not extend expiresAt');
+  assert.equal(savedAfterFail.updatedAt, origUpdatedAt, 'failed refetch must not overwrite updatedAt');
+
+  const wExpiredFail = await widget(makeCtx({ now: expiredNow, widgetFamily: 'systemLarge' }));
+  const wExpiredTexts = textNodes(wExpiredFail).map((n) => n.text);
+  assert(wExpiredTexts.some((t) => t.includes('数据已过期')), 'widget must explicitly display expired state on failed refetch');
+  assert(wExpiredTexts.some((t) => t.includes('__egern/refresh')), 'widget notice must prompt refetch endpoint');
+  assert(wExpiredTexts.some((t) => t.includes('+12.50')), 'widget must retain last successful data');
+  assert(!wExpiredTexts.some((t) => t.includes('开市 · 实时')), 'widget must not label failed expired data as live');
+
+  // 5) Successful refetch updates cache, data, updatedAt, expiresAt, and syncs widget + web status
+  shouldFail = false;
+  currentMoney = 28.8;
+  currentPct = 2.88;
+  const refreshOkJson = await handleHttpRefresh(makeCtx({
+    now: new Date(expiredNow.getTime() + 1000),
+    request: { url: 'https://app-api.yangjibao.com/__egern/refresh?format=json', headers: {} },
+  }));
+  const parsedOk = JSON.parse(refreshOkJson.body);
+  assert.equal(parsedOk.ok, true);
+  assert.equal(parsedOk.isExpired, false);
+  assert.equal(parsedOk.fromCache, false);
+  assert.equal(parsedOk.rows[0].dailyChangeAmount, '+28.80');
+  assert(parsedOk.expiresAt > origExpiresAt, 'successful refetch must advance expiresAt');
+
+  const callsAfterRecovery = httpCalls;
+  const wRecovered = await widget(makeCtx({ now: new Date(parsedOk.expiresAt - 2000) }));
+  assert.equal(httpCalls, callsAfterRecovery, 'recovered widget run should reuse updated cache');
+  assert(textNodes(wRecovered).some((n) => n.text.includes('+28.80')));
+  const statusRecovered = await loadFundData(makeCtx({ now: new Date(parsedOk.expiresAt - 2000) }), {
+    forceRefresh: false,
+    allowNetwork: false,
+  });
+  assert.equal(httpCalls, callsAfterRecovery);
+  assert.equal(statusRecovered.isExpired, false);
+  assert.equal(statusRecovered.rows[0].dailyChangeAmount, 28.8);
+}
+
 await testTypographyAndAlignmentAcrossFamilies();
-console.log('PASS: all 33 test suites passed (families, dot grouping, precision/rounding, 1001/401 isolation, cache isolation, per-request timeout, holiday/closure fallback, adaptive refresh, lifecycle scope, typography/alignment, DSL validity)');
+await testUnifiedCacheValidityAndRefetchFlow();
+console.log('PASS: all 34 test suites passed (families, dot grouping, precision/rounding, 1001/401 isolation, cache isolation, per-request timeout, holiday/closure fallback, adaptive refresh, lifecycle scope, typography/alignment, unified cache/refetch, DSL validity)');

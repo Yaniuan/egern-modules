@@ -5,8 +5,8 @@ homepage: "https://github.com/Yaniuan/egern-modules"
 manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/huazhu-checkin/README.md"
 icon: "building.2.crop.circle"
 compat_arguments:
-  CHECKIN_CRON: "0 8 * * *"
-compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00 执行，按设备时区运行。"
+  CHECKIN_CRON: "*/5 8-10 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–10:55 每 5 分钟轻检一次，配合随机时间窗口每天随机选点执行一次（已签或未到点毫秒级跳过）。"
 env_schema:
   HUAZHU_CAPTURE:
     name: "自动抓取登录信息"
@@ -28,6 +28,15 @@ env_schema:
     description: "控制每日签到成功、已签到或失败时的通知提示，不影响签到请求本身。"
     default_value: "true"
     options: ["true", "false"]
+  HUAZHU_RANDOM_SCHEDULE:
+    name: "随机时间签到"
+    description: "开启后每天在时间窗口内随机挑选一个签到时间点，已签或未到点时毫秒级跳过；关闭后按 Cron 每次直接执行。"
+    default_value: "true"
+    options: ["true", "false"]
+  HUAZHU_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    description: "格式为 开始小时-结束小时（UTC+8，如 08-11 表示 08:00–10:59 内随机；需与 CHECKIN_CRON 覆盖时段一致）。"
+    default_value: "08-11"
   HUAZHU_USER_TOKEN:
     name: "备用 userToken（可选）"
     description: "仅在本机 Env 填写。未经过 MITM 捕获到 Cookie 时，可手动填入 userToken 作为兜底。"
@@ -44,7 +53,7 @@ scriptings:
   - http_request:
       name: "华住会 · 网页触发立即签到"
       match: "^https://appgw\\.huazhu\\.com/__egern/checkin(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261219-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261220-1"
       update_interval: 300
       env:
         MODE: "http-checkin"
@@ -52,7 +61,7 @@ scriptings:
   - http_request:
       name: "华住会 · 网页查看状态"
       match: "^https://appgw\\.huazhu\\.com/__egern/status(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261219-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261220-1"
       update_interval: 300
       env:
         MODE: "http-status"
@@ -60,7 +69,7 @@ scriptings:
   - http_request:
       name: "华住会 · 捕获登录请求"
       match: "^https://appgw\\.huazhu\\.com/(?!__egern/)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261219-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261220-1"
       update_interval: 300
       env:
         MODE: "capture-request"
@@ -68,7 +77,7 @@ scriptings:
   - http_response:
       name: "华住会 · 保存响应 Cookie"
       match: "^https://appgw\\.huazhu\\.com/(?!__egern/)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261219-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261220-1"
       update_interval: 300
       env:
         MODE: "capture-response-cookie"
@@ -76,28 +85,28 @@ scriptings:
   - schedule:
       name: "华住会 · 每日签到"
       cron: "{{{CHECKIN_CRON}}}"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261219-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261220-1"
       update_interval: 300
       env:
         MODE: "checkin"
       timeout: 30
   - generic:
       name: "华住会 · 登录态与签到状态"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261219-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261220-1"
       update_interval: 300
       env:
         MODE: "status"
       timeout: 10
   - generic:
       name: "华住会 · 立即签到"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261219-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261220-1"
       update_interval: 300
       env:
         MODE: "checkin-manual"
       timeout: 30
   - generic:
       name: "华住会 · 通知测试"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261219-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.js?v=20261220-1"
       update_interval: 300
       env:
         MODE: "notification-test"

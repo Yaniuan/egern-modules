@@ -11,6 +11,7 @@ import taobaoMain, {
   captureRequest,
   captureResponseCookie,
   checkin,
+  runScheduledCheckin,
   buildStatusWidget,
 } from '../modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js';
 
@@ -133,11 +134,14 @@ test('taobao-hbqd-checkin manifest follows repo naming, MITM, scripting, and wid
     'TAOBAO_CAPTURE_NOTIFY',
     'TAOBAO_CHECKIN_ENABLED',
     'TAOBAO_CHECKIN_NOTIFY',
+    'TAOBAO_RANDOM_SCHEDULE',
+    'TAOBAO_RANDOM_WINDOW',
     'TAOBAO_COOKIE',
     'TAOBAO_POLICY',
   ]) {
     assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
   }
+  assert.match(yamlText, /CHECKIN_CRON:\s*"\*\/5 8-10 \* \* \*"/);
 
   for (const mode of [
     'http-checkin',
@@ -486,4 +490,84 @@ test('virtual HTTP pages and buildStatusWidget render cleanly without leaking co
     assert.doesNotMatch(serialized, new RegExp(secretCookie2));
     assert.match(serialized, /今日已签/);
   }
+});
+
+test('runScheduledCheckin applies random daily window, jitter, fast-skip, and disable override', async () => {
+  const storage = createStorage({
+    'taobao.hbqd.cookies': {
+      cookie2: 'fake-c2',
+      sgcookie: 'fake-sg',
+      _m_h5_tk: 'fake-tok_1',
+    },
+  });
+  let httpCalls = 0;
+  const sleeps = [];
+  const ctx = {
+    env: {},
+    storage,
+    notify() {},
+    http: {
+      async get() {
+        httpCalls += 1;
+        return makeEgernHttpResponse(200, makeSuccessMajorpagePayload());
+      },
+    },
+  };
+  const seq = [0.5, 0.4];
+  const randomFn = () => seq.shift() ?? 0;
+  const sleepFn = async (ms) => {
+    sleeps.push(ms);
+  };
+
+  const early = await runScheduledCheckin(ctx, {
+    nowMs: Date.parse('2026-12-20T08:00:00+08:00'),
+    randomFn,
+    sleepFn,
+  });
+  assert.equal(early.skipped, true);
+  assert.equal(early.reason, 'before_random_target');
+  assert.equal(early.targetTime, '09:30');
+  assert.equal(httpCalls, 0);
+
+  const widget = await buildStatusWidget({ env: {}, storage }, Date.parse('2026-12-20T08:05:00+08:00'));
+  assert.match(JSON.stringify(widget), /今日计划 09:30 签到/);
+
+  const done = await runScheduledCheckin(ctx, {
+    nowMs: Date.parse('2026-12-20T09:30:00+08:00'),
+    randomFn,
+    sleepFn,
+  });
+  assert.equal(done.ok, true);
+  assert.equal(httpCalls, 1);
+  assert.deepEqual(sleeps, [6000]);
+
+  const repeat = await runScheduledCheckin(ctx, {
+    nowMs: Date.parse('2026-12-20T09:35:00+08:00'),
+    randomFn,
+    sleepFn,
+  });
+  assert.equal(repeat.skipped, true);
+  assert.equal(repeat.reason, 'already_checked_in');
+  assert.equal(httpCalls, 1);
+
+  const storage2 = createStorage({
+    'taobao.hbqd.cookies': {
+      cookie2: 'fake-c2',
+      sgcookie: 'fake-sg',
+      _m_h5_tk: 'fake-tok_1',
+    },
+  });
+  const customEarly = await runScheduledCheckin(
+    { ...ctx, env: { TAOBAO_RANDOM_WINDOW: '09-12' }, storage: storage2 },
+    { nowMs: Date.parse('2026-12-20T08:50:00+08:00'), randomFn: () => 0.5, sleepFn },
+  );
+  assert.equal(customEarly.skipped, true);
+  assert.equal(customEarly.targetTime, '10:30');
+
+  const bypass = await runScheduledCheckin(
+    { ...ctx, env: { TAOBAO_RANDOM_SCHEDULE: 'false' }, storage: storage2 },
+    { nowMs: Date.parse('2026-12-20T08:50:00+08:00'), randomFn: () => 0.5, sleepFn },
+  );
+  assert.equal(bypass.ok, true);
+  assert.equal(httpCalls, 2);
 });

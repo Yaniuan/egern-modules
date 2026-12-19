@@ -35,7 +35,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-chec
      - 查看登录态、积分统计与最近签到结果：`https://appgw.huazhu.com/__egern/status`（追加 `?format=json` 返回 JSON）
      - 一键触发立即签到：`https://appgw.huazhu.com/__egern/checkin`（追加 `?format=json` 返回 JSON）
    - **方式 B（桌面 / 锁屏小组件，仅展示状态）**：在 iOS 桌面或锁屏添加 Egern 小组件并选择 **「华住会签到状态」**，可查看今日是否已签、凭证完整度、当前积分与年度累计签到次数。
-5. **每日自动执行**：默认每天 `08:00` 按设备本地时区通过 `schedule` 执行一次签到。需调整时间时，修改模块参数 `CHECKIN_CRON`（标准 5 字段 Cron，例如 `30 8 * * *`）。
+5. **每日随机时间自动执行**：默认 `CHECKIN_CRON` 为 `*/5 8-10 * * *`（`08:00–10:55` 每 5 分钟轻检一次），配合默认开启的 `HUAZHU_RANDOM_SCHEDULE`，脚本每天会在 `HUAZHU_RANDOM_WINDOW`（默认 `08-11`，即 `08:00–10:59`）内随机挑选一个目标时间点并附带 `0–14` 秒随机抖动后执行一次签到；未到点或今日已签时毫秒级跳过，不发网络请求。如需改为固定时间，可将 `HUAZHU_RANDOM_SCHEDULE` 设为 `false` 并调整 `CHECKIN_CRON`（如 `30 8 * * *`）。
 
 > **重要前提**：Egern 的 `schedule` 定时脚本与 `__egern/*` 虚拟控制页均依赖 **Egern VPN 与 MITM 处于运行状态**。
 
@@ -47,6 +47,8 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-chec
 | `HUAZHU_CAPTURE_NOTIFY` | `true` | 登录态抓取完成或状态变化时发送系统通知。 |
 | `HUAZHU_CHECKIN_ENABLED` | `true` | 控制每日 `schedule` 自动任务是否执行（不影响手动访问 `/__egern/checkin`）。 |
 | `HUAZHU_CHECKIN_NOTIFY` | `true` | 每日自动签到成功、已签或异常时发送系统通知。 |
+| `HUAZHU_RANDOM_SCHEDULE` | `true` | 开启后每天在时间窗口内随机选点执行一次签到（附带 `0–14` 秒微抖动），已签或未到点毫秒级跳过；关闭后按 `CHECKIN_CRON` 每次直接执行。 |
+| `HUAZHU_RANDOM_WINDOW` | `08-11` | 随机时间窗口（UTC+8 小时范围 `开始-结束`，如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
 | `HUAZHU_USER_TOKEN` | *(留空)* | 可选备用 `userToken`（直接填 token 值或 `userToken=...`）；仅保存在本机模块 Env，作兜底使用。 |
 | `HUAZHU_DEVICE_TOKEN` | *(留空)* | 可选备用 `deviceToken`；仅保存在本机模块 Env，在未通过 MITM 捕获到 `/game/sign_in` 时作兜底。 |
 | `HUAZHU_POLICY` | *(留空)* | 可选，指定请求 `appgw.huazhu.com` 使用的 Egern 策略组名称；留空使用默认策略。 |

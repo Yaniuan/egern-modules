@@ -9,6 +9,7 @@ import hetuneMain, {
   captureRefreshRequest,
   captureAuthResponse,
   checkin,
+  runScheduledCheckin,
   buildStatusWidget,
 } from '../modules/hetune-checkin/hetune-checkin.js';
 
@@ -80,11 +81,14 @@ test('hetune-checkin module YAML has unified metadata and 10 script entries poin
     'HETUNE_CAPTURE_NOTIFY',
     'HETUNE_CHECKIN_ENABLED',
     'HETUNE_CHECKIN_NOTIFY',
+    'HETUNE_RANDOM_SCHEDULE',
+    'HETUNE_RANDOM_WINDOW',
     'HETUNE_REFRESH_TOKEN',
     'HETUNE_POLICY',
   ]) {
     assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
   }
+  assert.match(yamlText, /CHECKIN_CRON:\s*"\*\/5 8-10 \* \* \*"/);
 
   assert.match(yamlText, /MODE:\s*"http-checkin"/);
   assert.match(yamlText, /MODE:\s*"http-status"/);
@@ -387,4 +391,84 @@ test('http-checkin and http-status trigger endpoints respond via ctx.respond wit
   assert.equal(parsed.hasRefreshToken, true);
   assert.doesNotMatch(jsonStatus.body, new RegExp(secretAccess));
   assert.doesNotMatch(jsonStatus.body, new RegExp(secretRefresh));
+});
+
+test('runScheduledCheckin applies random daily window, jitter, fast-skip, and disable override', async () => {
+  const storage = createStorage({
+    'hetune.access_token': 'valid-access',
+    'hetune.refresh_token': 'valid-refresh',
+    'hetune.token_expires_at': String(Date.parse('2026-12-21T00:00:00+08:00')),
+  });
+  let httpCalls = 0;
+  const sleeps = [];
+  const ctx = {
+    env: {},
+    storage,
+    notify() {},
+    http: {
+      async post() {
+        httpCalls += 1;
+        return makeEgernHttpResponse(200, { code: 0, data: { credited: true, amount: 0.2 } });
+      },
+    },
+  };
+  const seq = [0.5, 0.4];
+  const randomFn = () => seq.shift() ?? 0;
+  const sleepFn = async (ms) => {
+    sleeps.push(ms);
+  };
+
+  // 1) 窗口内 08:00 触发，随机目标应落在 09:30（0.5 * 180 = 90min），未到点跳过
+  const early = await runScheduledCheckin(ctx, {
+    nowMs: Date.parse('2026-12-20T08:00:00+08:00'),
+    randomFn,
+    sleepFn,
+  });
+  assert.equal(early.skipped, true);
+  assert.equal(early.reason, 'before_random_target');
+  assert.equal(early.targetTime, '09:30');
+  assert.equal(httpCalls, 0);
+
+  const widget = await buildStatusWidget({ env: {}, storage }, Date.parse('2026-12-20T08:05:00+08:00'));
+  assert.match(JSON.stringify(widget), /今日计划 09:30 签到/);
+
+  // 2) 到点后带秒级抖动执行（floor(0.4 * 15) = 6s）
+  const done = await runScheduledCheckin(ctx, {
+    nowMs: Date.parse('2026-12-20T09:30:00+08:00'),
+    randomFn,
+    sleepFn,
+  });
+  assert.equal(done.ok, true);
+  assert.equal(httpCalls, 1);
+  assert.deepEqual(sleeps, [6000]);
+
+  // 3) 同日已签后直接毫秒级跳过
+  const repeat = await runScheduledCheckin(ctx, {
+    nowMs: Date.parse('2026-12-20T09:35:00+08:00'),
+    randomFn,
+    sleepFn,
+  });
+  assert.equal(repeat.skipped, true);
+  assert.equal(repeat.reason, 'already_checked_in');
+  assert.equal(httpCalls, 1);
+
+  // 4) 自定义窗口 09-12 与关闭随机模式
+  const storage2 = createStorage({
+    'hetune.access_token': 'valid-access',
+    'hetune.refresh_token': 'valid-refresh',
+    'hetune.token_expires_at': String(Date.parse('2026-12-21T00:00:00+08:00')),
+  });
+  const customEarly = await runScheduledCheckin(
+    { ...ctx, env: { HETUNE_RANDOM_WINDOW: '09-12' }, storage: storage2 },
+    { nowMs: Date.parse('2026-12-20T08:50:00+08:00'), randomFn: () => 0.5, sleepFn },
+  );
+  assert.equal(customEarly.skipped, true);
+  assert.equal(customEarly.targetTime, '10:30');
+
+  const bypass = await runScheduledCheckin(
+    { ...ctx, env: { HETUNE_RANDOM_SCHEDULE: 'false' }, storage: storage2 },
+    { nowMs: Date.parse('2026-12-20T08:50:00+08:00'), randomFn: () => 0.5, sleepFn },
+  );
+  assert.equal(bypass.ok, true);
+  assert.equal(httpCalls, 2);
 });

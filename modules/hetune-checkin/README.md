@@ -34,7 +34,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-chec
      - 查看登录态与最近签到结果：`https://hetune.top/__egern/status`（加 `?format=json` 可返回 JSON 供快捷指令调用）
      - 一键触发立即签到：`https://hetune.top/__egern/checkin`（加 `?format=json` 可返回 JSON）
    - **方式 B（桌面小组件，仅查看状态）**：在桌面添加 Egern 小组件并选择 **「河图签到状态」**，可直接在桌面查看今日是否已签、登录凭证和有效期；点击小组件会打开 Egern（如需手动补签请用方式 A）。
-5. **每日自动执行**：默认每天 `08:00` 按设备本地时间通过 `schedule` 自动签到。需修改时间时，在模块配置中调整 `CHECKIN_CRON`（标准 5 字段 Cron，例如 `30 9 * * *`）。
+5. **每日随机时间自动执行**：默认 `CHECKIN_CRON` 为 `*/5 8-10 * * *`（`08:00–10:55` 每 5 分钟轻检一次），配合默认开启的 `HETUNE_RANDOM_SCHEDULE`，脚本每天会在 `HETUNE_RANDOM_WINDOW`（默认 `08-11`，即 `08:00–10:59`）内随机挑选一个目标时间点并附带 `0–14` 秒随机抖动后执行一次签到；未到点或今日已签时毫秒级跳过，不发网络请求。如需改为固定时间，可将 `HETUNE_RANDOM_SCHEDULE` 设为 `false` 并调整 `CHECKIN_CRON`（如 `30 9 * * *`）。
 
 > **重要前提**：Egern 的 `schedule` 定时脚本与 `__egern/*` 本地触发页都依赖 **Egern VPN 与 MITM 处于运行状态**。若设备在设定时间点关闭了 Egern，系统不会在后台触发定时签到；可以在开启 Egern 后用 Safari 打开 `https://hetune.top/__egern/checkin` 补签。
 
@@ -46,6 +46,8 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-chec
 | `HETUNE_CAPTURE_NOTIFY` | `true` | 捕获到登录态变化时弹出系统通知。 |
 | `HETUNE_CHECKIN_ENABLED` | `true` | 控制每日 `schedule` 定时任务是否执行（不影响手动运行「河图 · 立即签到」）。 |
 | `HETUNE_CHECKIN_NOTIFY` | `true` | 每日定时签到成功或失败时弹出通知。 |
+| `HETUNE_RANDOM_SCHEDULE` | `true` | 开启后每天在时间窗口内随机选点执行一次签到（附带 `0–14` 秒微抖动），已签或未到点毫秒级跳过；关闭后按 `CHECKIN_CRON` 每次直接执行。 |
+| `HETUNE_RANDOM_WINDOW` | `08-11` | 随机时间窗口（UTC+8 小时范围 `开始-结束`，如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
 | `HETUNE_REFRESH_TOKEN` | *(留空)* | 可选备用 `refresh_token`，仅保存在本机模块 Env；本地未通过 MITM 捕获到刷新令牌时自动使用该值续签。 |
 | `HETUNE_POLICY` | *(留空)* | 可选，指定请求 `hetune.top` 所用的 Egern 策略组名称；留空则使用默认策略。 |
 
@@ -57,6 +59,6 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-chec
 
 ## 排查
 
-- **之前老版本提示错误或一直没签到**：旧版脚本使用了 Egern `ctx.http` 未保证提供的 `response.ok` 字段，导致 HTTP 200 也会误判失败。请在 Egern 中更新/重新导入本模块（脚本 URL 已带 `?v=20261214-6`），然后在 Safari 打开 `https://hetune.top/__egern/status` 或 `https://hetune.top/__egern/checkin` 验证。
+- **之前老版本提示错误或一直没签到**：旧版脚本使用了 Egern `ctx.http` 未保证提供的 `response.ok` 字段，导致 HTTP 200 也会误判失败。请在 Egern 中更新/重新导入本模块（脚本 URL 已带 `?v=20261220-1`），然后在 Safari 打开 `https://hetune.top/__egern/status` 或 `https://hetune.top/__egern/checkin` 验证。
 - **提示「未捕获到河图登录态」**：确认 Egern VPN 与 MITM 开关均已打开且已信任证书，并在浏览器中访问 `hetune.top` 重新登录一次，或填入 `HETUNE_REFRESH_TOKEN`。
 - **日志/截图安全**：分享截图或排查日志前请勿包含 Cookie、`access_token` 或 `refresh_token`。

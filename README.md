@@ -40,6 +40,8 @@ egern-modules/
 ```
 
 > **命名与扩展规范**：新增模块统一使用 `modules/<slug>/<slug>.yaml`、`modules/<slug>/<slug>.js`、`modules/<slug>/README.md` 与 `tests/<slug>.test.mjs`，并将 YAML 中的 `author` 设为 `Yaniuan`、`homepage` 与 `manual` 指向本仓库对应位置。
+>
+> **签到模块随机时间规范（方案 A，永久默认）**：所有现有及新增每日签到模块统一采用「时间窗口 + 每日随机目标时间 + 秒级抖动」策略：默认 `CHECKIN_CRON: "*/5 8-10 * * *"`，声明 `<PREFIX>_RANDOM_SCHEDULE`（默认 `true`）与 `<PREFIX>_RANDOM_WINDOW`（默认 `"08-11"`）；每日首次触发生成当天随机时间点并附带 `0–14` 秒随机抖动，今日已签或未到点时毫秒级跳过，同时在网页状态页与小组件展示「今日计划 HH:MM 签到」。
 
 ---
 
@@ -78,7 +80,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-chec
 ```
 
 - 适用场景：`hetune.top` 会员中心每日自动签到（需开启并信任 `hetune.top` 的 Egern MITM 证书）。
-- 主要功能：自动捕获 Cookie、Bearer 访问令牌和刷新令牌；支持 `CHECKIN_CRON` 自定义签到时间（默认 `0 8 * * *`）；提供抓取开关、抓取通知、每日签到开关、签到结果通知 4 个模块开关及「河图 · 通知测试」脚本。
+- 主要功能：自动捕获 Cookie、Bearer 访问令牌和刷新令牌；默认开启随机时间窗口签到（`*/5 8-10 * * *` + `08-11` 随机选点与 `0–14` 秒抖动，支持 `HETUNE_RANDOM_SCHEDULE` 关闭改回固定 Cron）；提供抓取开关、抓取通知、每日签到开关、签到结果通知与「河图 · 通知测试」脚本。
 - 使用步骤、凭据说明与排查见：[modules/hetune-checkin/README.md](./modules/hetune-checkin/README.md)
 
 ### 3. 华住会每日签到 (`huazhu-checkin`)
@@ -88,7 +90,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-chec
 ```
 
 - 适用场景：华住会微信小程序每日自动签到（需开启并信任 `appgw.huazhu.com` 的 Egern MITM 证书）。
-- 主要功能：自动合并捕获多段 HTTP/2 Cookie（`userToken`）与 `/game/sign_in` 的 `deviceToken`；每日签到前自动调用 `/game/sign_header` 预检，未签时请求 `/game/sign_in`；提供 `https://appgw.huazhu.com/__egern/status` 与 `/checkin` 网页控制页及桌面状态小组件。
+- 主要功能：自动合并捕获多段 HTTP/2 Cookie（`userToken`）与 `/game/sign_in` 的 `deviceToken`；每日签到前自动调用 `/game/sign_header` 预检，未签时请求 `/game/sign_in`；默认开启随机时间窗口签到（`*/5 8-10 * * *` + `08-11` 随机选点与 `0–14` 秒抖动）；提供 `https://appgw.huazhu.com/__egern/status` 与 `/checkin` 网页控制页及桌面状态小组件。
 - 使用步骤、环境变量与风控说明见：[modules/huazhu-checkin/README.md](./modules/huazhu-checkin/README.md)
 
 ### 4. 淘宝红包每日签到 (`taobao-hbqd-checkin`)
@@ -98,7 +100,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd
 ```
 
 - 适用场景：淘宝 App 红包签到每日自动签到（需开启并信任 `acs.m.taobao.com` 与 `h5api.m.taobao.com` 的 Egern MITM 证书）。
-- 主要功能：自动合并捕获多段 HTTP/2 Cookie 与页面参数，内置纯 JS RFC 1321 MD5 实现通过 H5 MTOP 接口（`appKey=12574478`）自动刷新 `_m_h5_tk` 并完成 `mtop.taobao.irises.hbqd.majorpage/1.0/` 签到；提供 `https://h5api.m.taobao.com/__egern/status` 与 `/checkin` 网页控制页及桌面状态小组件。
+- 主要功能：自动合并捕获多段 HTTP/2 Cookie 与页面参数，内置纯 JS RFC 1321 MD5 实现通过 H5 MTOP 接口（`appKey=12574478`）自动刷新 `_m_h5_tk` 并完成 `mtop.taobao.irises.hbqd.majorpage/1.0/` 签到；默认开启随机时间窗口签到（`*/5 8-10 * * *` + `08-11` 随机选点与 `0–14` 秒抖动）；提供 `https://h5api.m.taobao.com/__egern/status` 与 `/checkin` 网页控制页及桌面状态小组件。
 - 使用步骤、环境变量与风控说明见：[modules/taobao-hbqd-checkin/README.md](./modules/taobao-hbqd-checkin/README.md)
 
 ### 5. 养基宝持仓 (`yjb-fund`)

@@ -8,6 +8,7 @@ import huazhuMain, {
   captureRequest,
   captureResponseCookie,
   checkin,
+  runScheduledCheckin,
   buildStatusWidget,
 } from '../modules/huazhu-checkin/huazhu-checkin.js';
 
@@ -78,12 +79,15 @@ test('huazhu-checkin manifest follows repo naming, MITM, scripting, and widget c
     'HUAZHU_CAPTURE_NOTIFY',
     'HUAZHU_CHECKIN_ENABLED',
     'HUAZHU_CHECKIN_NOTIFY',
+    'HUAZHU_RANDOM_SCHEDULE',
+    'HUAZHU_RANDOM_WINDOW',
     'HUAZHU_USER_TOKEN',
     'HUAZHU_DEVICE_TOKEN',
     'HUAZHU_POLICY',
   ]) {
     assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
   }
+  assert.match(yamlText, /CHECKIN_CRON:\s*"\*\/5 8-10 \* \* \*"/);
 
   assert.match(yamlText, /MODE:\s*"http-checkin"/);
   assert.match(yamlText, /MODE:\s*"http-status"/);
@@ -519,4 +523,87 @@ test('status mode builds valid Widget DSL across all 7 families with zero flex a
   assert.match(mediumText, /今日已签/);
   assert.match(mediumText, /完整（含设备指纹）/);
   assert.match(mediumText, /15 积分 · 年签 9 天/);
+});
+
+test('runScheduledCheckin applies random daily window, jitter, fast-skip, and disable override', async () => {
+  const storage = createStorage({
+    'huazhu.cookies': { userToken: 'fake-token' },
+    'huazhu.device_token': 'fake-device',
+  });
+  let httpCalls = 0;
+  const sleeps = [];
+  const ctx = {
+    env: {},
+    storage,
+    notify() {},
+    http: {
+      async get(url) {
+        httpCalls += 1;
+        if (url.endsWith('/game/sign_header')) {
+          return makeEgernHttpResponse(200, {
+            code: 200,
+            content: { point: 3, signToday: false, memberPoint: 10, yearSignInCount: 5 },
+          });
+        }
+        return makeEgernHttpResponse(200, {
+          code: 200,
+          content: { signResult: true, point: 3, memberPoint: 13, yearSignInCount: 6 },
+        });
+      },
+    },
+  };
+  const seq = [0.5, 0.4];
+  const randomFn = () => seq.shift() ?? 0;
+  const sleepFn = async (ms) => {
+    sleeps.push(ms);
+  };
+
+  const early = await runScheduledCheckin(ctx, {
+    nowMs: Date.parse('2026-12-20T08:00:00+08:00'),
+    randomFn,
+    sleepFn,
+  });
+  assert.equal(early.skipped, true);
+  assert.equal(early.reason, 'before_random_target');
+  assert.equal(early.targetTime, '09:30');
+  assert.equal(httpCalls, 0);
+
+  const widget = await buildStatusWidget({ env: {}, storage }, Date.parse('2026-12-20T08:05:00+08:00'));
+  assert.match(JSON.stringify(widget), /今日计划 09:30 签到/);
+
+  const done = await runScheduledCheckin(ctx, {
+    nowMs: Date.parse('2026-12-20T09:30:00+08:00'),
+    randomFn,
+    sleepFn,
+  });
+  assert.equal(done.ok, true);
+  assert.equal(httpCalls, 2);
+  assert.deepEqual(sleeps, [6000]);
+
+  const repeat = await runScheduledCheckin(ctx, {
+    nowMs: Date.parse('2026-12-20T09:35:00+08:00'),
+    randomFn,
+    sleepFn,
+  });
+  assert.equal(repeat.skipped, true);
+  assert.equal(repeat.reason, 'already_checked_in');
+  assert.equal(httpCalls, 2);
+
+  const storage2 = createStorage({
+    'huazhu.cookies': { userToken: 'fake-token' },
+    'huazhu.device_token': 'fake-device',
+  });
+  const customEarly = await runScheduledCheckin(
+    { ...ctx, env: { HUAZHU_RANDOM_WINDOW: '09-12' }, storage: storage2 },
+    { nowMs: Date.parse('2026-12-20T08:50:00+08:00'), randomFn: () => 0.5, sleepFn },
+  );
+  assert.equal(customEarly.skipped, true);
+  assert.equal(customEarly.targetTime, '10:30');
+
+  const bypass = await runScheduledCheckin(
+    { ...ctx, env: { HUAZHU_RANDOM_SCHEDULE: 'false' }, storage: storage2 },
+    { nowMs: Date.parse('2026-12-20T08:50:00+08:00'), randomFn: () => 0.5, sleepFn },
+  );
+  assert.equal(bypass.ok, true);
+  assert.equal(httpCalls, 4);
 });

@@ -4,6 +4,8 @@ const SETTINGS = {
   captureNotify: 'HETUNE_CAPTURE_NOTIFY',
   checkinEnabled: 'HETUNE_CHECKIN_ENABLED',
   checkinNotify: 'HETUNE_CHECKIN_NOTIFY',
+  randomSchedule: 'HETUNE_RANDOM_SCHEDULE',
+  randomWindow: 'HETUNE_RANDOM_WINDOW',
   refreshTokenEnv: 'HETUNE_REFRESH_TOKEN',
   policy: 'HETUNE_POLICY',
 };
@@ -13,11 +15,112 @@ const KEYS = {
   tokenExpiresAt: 'hetune.token_expires_at',
   cookies: 'hetune.cookies',
   lastResult: 'hetune.last_result',
+  dailyPlan: 'hetune.daily_plan',
   captureNoticeState: 'hetune.capture_notice_state',
   captureCompleteness: 'hetune.capture_completeness',
 };
 const HTTP_TIMEOUT_MS = 15000;
 const PROACTIVE_REFRESH_MARGIN_MS = 60 * 1000;
+const DEFAULT_RANDOM_WINDOW = '08-11';
+const MAX_JITTER_SEC = 14;
+
+function parseRandomWindow(raw) {
+  const text = String(raw || '').trim();
+  const match = text.match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
+  if (match) {
+    const startHour = Number(match[1]);
+    const endHour = Number(match[2]);
+    if (
+      Number.isInteger(startHour) &&
+      Number.isInteger(endHour) &&
+      startHour >= 0 &&
+      endHour <= 24 &&
+      startHour < endHour
+    ) {
+      return {
+        startHour,
+        endHour,
+        key: `${String(startHour).padStart(2, '0')}-${String(endHour).padStart(2, '0')}`,
+      };
+    }
+  }
+  return { startHour: 8, endHour: 11, key: DEFAULT_RANDOM_WINDOW };
+}
+
+function sleepMs(ms) {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+}
+
+function getUtc8DayStartMs(nowMs) {
+  const dateStr = formatUtc8(nowMs).slice(0, 10);
+  return Date.parse(`${dateStr}T00:00:00+08:00`);
+}
+
+async function getOrCreateDailyPlan(ctx, nowMs, randomFn = Math.random) {
+  const todayDate = formatUtc8(nowMs).slice(0, 10);
+  const window = parseRandomWindow(getEnvString(ctx, SETTINGS.randomWindow));
+  const cached = await readJSON(ctx, KEYS.dailyPlan, null);
+  if (
+    cached &&
+    cached.date === todayDate &&
+    cached.window === window.key &&
+    Number.isFinite(cached.targetAtMs)
+  ) {
+    return cached;
+  }
+
+  const dayStartMs = getUtc8DayStartMs(nowMs);
+  const totalMinutes = (window.endHour - window.startHour) * 60;
+  const offsetMin = Math.min(totalMinutes - 1, Math.max(0, Math.floor(randomFn() * totalMinutes)));
+  const jitterSec = Math.min(MAX_JITTER_SEC, Math.max(0, Math.floor(randomFn() * (MAX_JITTER_SEC + 1))));
+  const targetAtMs = dayStartMs + window.startHour * 3600 * 1000 + offsetMin * 60 * 1000;
+  const targetTime = formatUtc8(targetAtMs).slice(11);
+  const plan = {
+    date: todayDate,
+    window: window.key,
+    targetAtMs,
+    targetTime,
+    jitterSec,
+  };
+  await writeJSON(ctx, KEYS.dailyPlan, plan);
+  return plan;
+}
+
+/**
+ * 定时签到入口：支持时间窗口内每日随机目标时间与秒级微抖动，已签或未到点毫秒级跳过。
+ */
+export async function runScheduledCheckin(ctx, options = {}) {
+  const { nowMs = Date.now(), randomFn = Math.random, sleepFn = sleepMs } = options;
+  if (!settingEnabled(ctx, SETTINGS.checkinEnabled)) {
+    return { skipped: true, reason: 'disabled' };
+  }
+
+  const todayDate = formatUtc8(nowMs).slice(0, 10);
+  const lastResult = await readJSON(ctx, KEYS.lastResult, null);
+  const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
+  const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
+  if (lastResult?.ok && lastDate === todayDate) {
+    return { skipped: true, reason: 'already_checked_in', date: todayDate };
+  }
+
+  if (settingEnabled(ctx, SETTINGS.randomSchedule, true)) {
+    const plan = await getOrCreateDailyPlan(ctx, nowMs, randomFn);
+    if (nowMs < plan.targetAtMs) {
+      return {
+        skipped: true,
+        reason: 'before_random_target',
+        date: todayDate,
+        targetTime: plan.targetTime,
+        targetAtMs: plan.targetAtMs,
+      };
+    }
+    if (plan.jitterSec > 0) {
+      await sleepFn(Math.min(plan.jitterSec, MAX_JITTER_SEC) * 1000);
+    }
+  }
+
+  return checkin(ctx, { manual: false, nowMs });
+}
 
 function settingEnabled(ctx, name, fallback = true) {
   const value = ctx?.env?.[name];
@@ -543,12 +646,18 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
   const jar = await readJSON(ctx, KEYS.cookies, {});
   const cookieCount = Object.keys(jar || {}).length;
   const lastResult = overrideResult || (await readJSON(ctx, KEYS.lastResult, null));
+  const dailyPlan = await readJSON(ctx, KEYS.dailyPlan, null);
+  const randomEnabled = settingEnabled(ctx, SETTINGS.randomSchedule, true);
+  const randomWindow = parseRandomWindow(getEnvString(ctx, SETTINGS.randomWindow)).key;
 
   const todayDate = formatUtc8(nowMs).slice(0, 10);
   const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
   const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
   const checkedInToday = Boolean(lastResult?.ok && lastDate === todayDate);
   const todayFailed = Boolean(lastResult && lastResult.ok === false && lastDate === todayDate);
+  const plannedTime = !checkedInToday && randomEnabled && dailyPlan?.date === todayDate && dailyPlan?.targetTime
+    ? dailyPlan.targetTime
+    : null;
 
   let badgeLabel = '待签到';
   let badgeTone = 'warn';
@@ -597,7 +706,9 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     ? (lastResult?.message || '今日已签到')
     : todayFailed
       ? (lastResult?.message || '今日签到异常')
-      : '今日尚未签到';
+      : plannedTime
+        ? `今日计划 ${plannedTime} 签到`
+        : '今日尚未签到';
 
   const lastSummary = lastResult?.message
     ? `${lastResult.message} (${formatUtc8(lastAtMs || nowMs)})`
@@ -619,6 +730,9 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     lastTimeShort,
     todayStatusText,
     lastSummary,
+    plannedTime,
+    randomScheduleEnabled: randomEnabled,
+    randomWindow,
   };
 }
 
@@ -635,6 +749,13 @@ function renderHtmlPage(title, statusData, actionResult = null) {
     ? `<div class="banner ${actionResult.ok ? 'ok' : 'error'}">${escapeHtml(actionResult.message)}</div>`
     : '';
   const toneClass = statusData.authTone;
+  const planText = !statusData.randomScheduleEnabled
+    ? '固定 Cron 定时'
+    : statusData.checkedInToday
+      ? '今日已完成'
+      : statusData.plannedTime
+        ? `${statusData.plannedTime}（随机窗口 ${statusData.randomWindow}）`
+        : `随机窗口 ${statusData.randomWindow}（待生成）`;
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -671,6 +792,7 @@ function renderHtmlPage(title, statusData, actionResult = null) {
     <div class="row"><span class="k">登录态</span><span class="v ${toneClass}">${escapeHtml(statusData.authStatus)}</span></div>
     <div class="row"><span class="k">令牌有效期</span><span class="v">${escapeHtml(statusData.expiresText)}</span></div>
     <div class="row"><span class="k">Cookie</span><span class="v">${statusData.cookieCount} 项</span></div>
+    <div class="row"><span class="k">签到计划</span><span class="v">${escapeHtml(planText)}</span></div>
     <div class="row"><span class="k">最近结果</span><span class="v">${escapeHtml(statusData.lastSummary)}</span></div>
     <div class="actions">
       <a class="btn" href="https://hetune.top/__egern/checkin">立即签到</a>
@@ -1007,7 +1129,7 @@ export default async function (ctx = {}) {
       }
       case 'checkin':
       default:
-        return await checkin(ctx, { manual: false });
+        return await runScheduledCheckin(ctx);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

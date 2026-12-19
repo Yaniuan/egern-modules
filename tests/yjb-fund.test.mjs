@@ -1504,17 +1504,21 @@ async function testTypographyAndAlignmentAcrossFamilies() {
         (c) => c.type === 'stack' && c.direction === 'row' && c.children?.[0]?.children?.[0]?.text === '●',
       );
       assert.equal(rowNodes.length, 4, `${family}: expected 4 dense rows`);
-      const metricSizes = rowNodes.map((r) => {
+      const metricInfo = rowNodes.map((r) => {
         assert.equal(r.alignItems, 'center', `${family}: dense row must vertically center`);
         assert.equal(r.children[1].type, 'spacer', `${family}: dense row must separate name & metric with spacer`);
-        const metricNode = r.children[2].children[0];
+        const pill = r.children[2];
+        assert(Number.isFinite(pill.width) && pill.width > 0, `${family}: dense pill must use fixed uniform width`);
+        assert.equal(pill.children[0].type, 'spacer', `${family}: dense pill must right-align text via spacer`);
+        const metricNode = pill.children[1];
         assert.equal(metricNode.font.family, 'Menlo', `${family}: metric pill must use Menlo`);
         assert.equal(metricNode.textAlign, 'right', `${family}: metric pill must align right`);
         assert(metricNode.minScale <= 0.8 && metricNode.minScale >= 0.7, `${family}: metric pill minScale should avoid over-shrinking`);
-        return metricNode.font.size;
+        return { size: metricNode.font.size, width: pill.width };
       });
-      // Every dense row shares identical font size and keeps exact unpadded copy
-      assert(metricSizes.every((s) => s === metricSizes[0]), `${family}: metric font sizes must match`);
+      // Every dense row shares identical font size AND identical pill width
+      assert(metricInfo.every((m) => m.size === metricInfo[0].size), `${family}: metric font sizes must match`);
+      assert(metricInfo.every((m) => m.width === metricInfo[0].width), `${family}: dense pill widths must match`);
     } else if (family === 'systemSmall' || family === 'accessoryRectangular' || family === 'accessoryCircular') {
       const metricNodes = nodes.filter((n) => /当日涨幅/.test(n.text));
       assert(metricNodes.length > 0, `${family}: missing metric nodes`);

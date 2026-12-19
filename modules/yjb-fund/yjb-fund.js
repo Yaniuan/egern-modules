@@ -1054,6 +1054,36 @@ function disabledFieldPill(compact) {
   };
 }
 
+function measureMetricWidth(textStr, fontSize) {
+  let width = 0;
+  for (const ch of String(textStr || '')) {
+    if (/[\u3000-\u9FFF\uFF00-\uFFEF]/.test(ch)) {
+      width += fontSize;
+    } else {
+      width += fontSize * 0.62;
+    }
+  }
+  return width;
+}
+
+function computeDensePillWidth(visibleRows, options, metrics, family) {
+  const padH = Array.isArray(metrics?.pillPadding) ? Number(metrics.pillPadding[1]) || 0 : Number(metrics?.pillPadding) || 0;
+  const maxWidthByFamily = family === 'systemExtraLarge'
+    ? 230
+    : family === 'systemLarge'
+      ? 168
+      : 162;
+  let maxTextWidth = 0;
+  for (const row of visibleRows || []) {
+    const res = dailyChangeValue(row, true, THEME, options);
+    if (!res.fields.length) continue;
+    const str = res.fields.map((field) => field.text).join(' · ');
+    maxTextWidth = Math.max(maxTextWidth, measureMetricWidth(str, metrics.metricSize));
+  }
+  if (maxTextWidth <= 0) return null;
+  return Math.min(maxWidthByFamily, Math.ceil(maxTextWidth + padH * 2 + 6));
+}
+
 function resolveDenseMetrics(family, rowCount) {
   if (family === 'systemMedium') {
     if (rowCount <= 4) {
@@ -1062,8 +1092,8 @@ function resolveDenseMetrics(family, rowCount) {
         rowRadius: 7,
         rowGap: 2,
         nameSize: 10,
-        metricSize: 9,
-        pillPadding: [1, 5],
+        metricSize: 7.5,
+        pillPadding: [1, 4],
       };
     }
     return {
@@ -1071,7 +1101,37 @@ function resolveDenseMetrics(family, rowCount) {
       rowRadius: 6,
       rowGap: 1.5,
       nameSize: 9.5,
-      metricSize: 8.5,
+      metricSize: 7.5,
+      pillPadding: [1, 4],
+    };
+  }
+  if (family === 'systemExtraLarge') {
+    if (rowCount <= 5) {
+      return {
+        rowPadding: [7, 10],
+        rowRadius: 10,
+        rowGap: 5,
+        nameSize: 12,
+        metricSize: 10.5,
+        pillPadding: [2, 6],
+      };
+    }
+    if (rowCount <= 8) {
+      return {
+        rowPadding: [5, 9],
+        rowRadius: 8,
+        rowGap: 4,
+        nameSize: 11,
+        metricSize: 10,
+        pillPadding: [2, 5],
+      };
+    }
+    return {
+      rowPadding: [3, 8],
+      rowRadius: 6,
+      rowGap: 2.5,
+      nameSize: 10,
+      metricSize: 9,
       pillPadding: [1, 4],
     };
   }
@@ -1081,8 +1141,8 @@ function resolveDenseMetrics(family, rowCount) {
       rowRadius: 10,
       rowGap: 5,
       nameSize: 12,
-      metricSize: 10.5,
-      pillPadding: [2, 6],
+      metricSize: 8.5,
+      pillPadding: [2, 5],
     };
   }
   if (rowCount <= 8) {
@@ -1091,8 +1151,8 @@ function resolveDenseMetrics(family, rowCount) {
       rowRadius: 8,
       rowGap: 4,
       nameSize: 11,
-      metricSize: 10,
-      pillPadding: [2, 5],
+      metricSize: 8,
+      pillPadding: [2, 4],
     };
   }
   return {
@@ -1100,7 +1160,7 @@ function resolveDenseMetrics(family, rowCount) {
     rowRadius: 6,
     rowGap: 2.5,
     nameSize: 10,
-    metricSize: 9,
+    metricSize: 7.5,
     pillPadding: [1, 4],
   };
 }
@@ -1219,7 +1279,7 @@ function holdingRow(row, family, colors, options, liveWindow = true, marketStatu
   };
 }
 
-function denseHoldingRow(row, colors, options, liveWindow = true, marketStatus = '开市', index = 0, metrics = null) {
+function denseHoldingRow(row, colors, options, liveWindow = true, marketStatus = '开市', index = 0, metrics = null, pillWidth = null) {
   const m = metrics || resolveDenseMetrics('systemLarge', 6);
   const result = dailyChangeValue(row, true, colors, options);
   const name = fundNameNode(row, m.nameSize, 'medium', colors, 1, 0.6, liveWindow, marketStatus);
@@ -1229,17 +1289,19 @@ function denseHoldingRow(row, colors, options, liveWindow = true, marketStatus =
       type: 'stack',
       direction: 'row',
       alignItems: 'center',
+      ...(Number.isFinite(pillWidth) && pillWidth > 0 ? { width: pillWidth } : {}),
       padding: m.pillPadding,
       borderRadius: 6,
       backgroundColor: pillBgFor(effectiveRowMetric(row)),
       children: [
+        { type: 'spacer' },
         text(
           result.fields.map((field) => field.text).join(' · '),
           m.metricSize,
           'semibold',
           result.dailyChangeColor,
           1,
-          0.75,
+          0.8,
           { textAlign: 'right', fontFamily: 'Menlo' },
         ),
       ],
@@ -1514,8 +1576,9 @@ function makeWidget(rows, updatedAt, state, marketStatus, refreshSeconds, family
       const visible = displayRows.slice(0, maxDenseRows);
       visibleCount = visible.length;
       denseMetrics = resolveDenseMetrics(family, visible.length);
+      const pillWidth = computeDensePillWidth(visible, options, denseMetrics, family);
       visible.forEach((row, index) => {
-        children.push(denseHoldingRow(row, colors, options, liveWindow, marketStatus, index, denseMetrics));
+        children.push(denseHoldingRow(row, colors, options, liveWindow, marketStatus, index, denseMetrics, pillWidth));
       });
       if (displayRows.length > visible.length) {
         children.push(text(

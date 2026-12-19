@@ -1066,102 +1066,106 @@ function measureMetricWidth(textStr, fontSize) {
   return width;
 }
 
-function computeDensePillWidth(visibleRows, options, metrics, family) {
+function clampNum(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function round1(value) {
+  return Math.round(value * 10) / 10;
+}
+
+function computeDenseMetricColumns(visibleRows, options) {
+  let maxAmountLen = 1;
+  let maxPctLen = 1;
+  for (const row of visibleRows || []) {
+    if (options.showDailyAmount) {
+      const amtStr = row.dailyChangeAmount === null ? '--' : formatNumber(row.dailyChangeAmount);
+      maxAmountLen = Math.max(maxAmountLen, amtStr.length);
+    }
+    if (options.showDailyPct) {
+      const pctStr = row.dailyChangePct === null ? '--' : formatNumber(row.dailyChangePct, '%');
+      maxPctLen = Math.max(maxPctLen, pctStr.length);
+    }
+  }
+  return { maxAmountLen, maxPctLen };
+}
+
+function formatDenseMetricText(row, options, cols) {
+  const candidates = [];
+  if (options.showDailyAmount) {
+    const raw = row.dailyChangeAmount === null ? '--' : formatNumber(row.dailyChangeAmount);
+    const padded = cols ? raw.padStart(cols.maxAmountLen, ' ') : raw;
+    candidates.push(`当日涨幅金额 ${padded}`);
+  }
+  if (options.showDailyPct) {
+    const raw = row.dailyChangePct === null ? '--' : formatNumber(row.dailyChangePct, '%');
+    const padded = cols ? raw.padStart(cols.maxPctLen, ' ') : raw;
+    candidates.push(`当日涨幅 ${padded}`);
+  }
+  const fields = candidates.slice(0, options.maxFields);
+  return fields.join(' · ');
+}
+
+function computeDensePillWidth(visibleRows, options, metrics, family, cols = null) {
   const padH = Array.isArray(metrics?.pillPadding) ? Number(metrics.pillPadding[1]) || 0 : Number(metrics?.pillPadding) || 0;
   const maxWidthByFamily = family === 'systemExtraLarge'
-    ? 230
+    ? 236
     : family === 'systemLarge'
-      ? 168
-      : 162;
+      ? 184
+      : 172;
   let maxTextWidth = 0;
   for (const row of visibleRows || []) {
-    const res = dailyChangeValue(row, true, THEME, options);
-    if (!res.fields.length) continue;
-    const str = res.fields.map((field) => field.text).join(' · ');
+    const str = formatDenseMetricText(row, options, cols);
+    if (!str) continue;
     maxTextWidth = Math.max(maxTextWidth, measureMetricWidth(str, metrics.metricSize));
   }
   if (maxTextWidth <= 0) return null;
   return Math.min(maxWidthByFamily, Math.ceil(maxTextWidth + padH * 2 + 6));
 }
 
-function resolveDenseMetrics(family, rowCount) {
+function resolveDenseMetrics(family, rowCount, hasOverflowNote = false) {
+  const count = Math.max(1, Number(rowCount) || 1);
+  const overflowH = hasOverflowNote ? 13 : 0;
   if (family === 'systemMedium') {
-    if (rowCount <= 4) {
-      return {
-        rowPadding: [2, 8],
-        rowRadius: 7,
-        rowGap: 2,
-        nameSize: 10,
-        metricSize: 7.5,
-        pillPadding: [1, 4],
-      };
-    }
+    const availH = Math.max(48, 156 - 73 - overflowH);
+    const rowGap = clampNum(round1(availH / (count * 12)), 1.5, 4);
+    const targetRowH = (availH - rowGap * (count + 2)) / count;
+    const nameSize = clampNum(round1(targetRowH * 0.52), 9.5, 11.5);
+    const metricSize = 7.5;
+    const pillPadY = targetRowH >= 20 ? 2 : 1;
+    const rowPadY = clampNum(round1((targetRowH - Math.max(nameSize, metricSize + pillPadY * 2) - 2) / 2), 1.5, 6);
+    const rowRadius = targetRowH >= 22 ? 8 : 6;
     return {
-      rowPadding: [1.5, 7],
-      rowRadius: 6,
-      rowGap: 1.5,
-      nameSize: 9.5,
-      metricSize: 7.5,
-      pillPadding: [1, 4],
+      rowPadding: [rowPadY, 7],
+      rowRadius,
+      rowGap,
+      nameSize,
+      metricSize,
+      pillPadding: [pillPadY, 4],
     };
   }
-  if (family === 'systemExtraLarge') {
-    if (rowCount <= 5) {
-      return {
-        rowPadding: [7, 10],
-        rowRadius: 10,
-        rowGap: 5,
-        nameSize: 12,
-        metricSize: 10.5,
-        pillPadding: [2, 6],
-      };
-    }
-    if (rowCount <= 8) {
-      return {
-        rowPadding: [5, 9],
-        rowRadius: 8,
-        rowGap: 4,
-        nameSize: 11,
-        metricSize: 10,
-        pillPadding: [2, 5],
-      };
-    }
-    return {
-      rowPadding: [3, 8],
-      rowRadius: 6,
-      rowGap: 2.5,
-      nameSize: 10,
-      metricSize: 9,
-      pillPadding: [1, 4],
-    };
-  }
-  if (rowCount <= 5) {
-    return {
-      rowPadding: [7, 10],
-      rowRadius: 10,
-      rowGap: 5,
-      nameSize: 12,
-      metricSize: 8.5,
-      pillPadding: [2, 5],
-    };
-  }
-  if (rowCount <= 8) {
-    return {
-      rowPadding: [5, 9],
-      rowRadius: 8,
-      rowGap: 4,
-      nameSize: 11,
-      metricSize: 8,
-      pillPadding: [2, 4],
-    };
-  }
+  const compactHero = count > 8;
+  const chromeH = 20 + (compactHero ? 26 : 36) + 15 + 1 + (compactHero ? 22 : 28) + overflowH;
+  const availH = Math.max(120, 352 - chromeH);
+  const rowGap = clampNum(round1(availH / (count * 9.5)), 2.5, 7);
+  const targetRowH = (availH - rowGap * (count + 2)) / count;
+  const isXL = family === 'systemExtraLarge';
+  const nameSize = clampNum(round1(9.5 + (targetRowH - 18) * 0.16), 10, isXL ? 14 : 13);
+  const metricSize = isXL
+    ? clampNum(round1(8.8 + (targetRowH - 18) * 0.09), 9, 11)
+    : clampNum(round1(7.4 + (targetRowH - 18) * 0.06), 7.5, 9);
+  const pillPadY = targetRowH >= 26 ? 3 : targetRowH >= 20 ? 2 : 1.5;
+  const pillPadH = isXL ? 6 : 5;
+  const lineH = Math.max(nameSize * 1.2, metricSize * 1.2 + pillPadY * 2);
+  const rowPadY = clampNum(round1((targetRowH - lineH) / 2), 3.5, 18);
+  const rowRadius = targetRowH >= 30 ? 11 : targetRowH >= 22 ? 8 : 7;
   return {
-    rowPadding: [3, 8],
-    rowRadius: 6,
-    rowGap: 2.5,
-    nameSize: 10,
-    metricSize: 7.5,
-    pillPadding: [1, 4],
+    rowPadding: [rowPadY, isXL ? 10 : 8],
+    rowRadius,
+    rowGap,
+    nameSize,
+    metricSize,
+    pillPadding: [pillPadY, pillPadH],
   };
 }
 
@@ -1279,10 +1283,11 @@ function holdingRow(row, family, colors, options, liveWindow = true, marketStatu
   };
 }
 
-function denseHoldingRow(row, colors, options, liveWindow = true, marketStatus = '开市', index = 0, metrics = null, pillWidth = null) {
+function denseHoldingRow(row, colors, options, liveWindow = true, marketStatus = '开市', index = 0, metrics = null, pillWidth = null, cols = null) {
   const m = metrics || resolveDenseMetrics('systemLarge', 6);
   const result = dailyChangeValue(row, true, colors, options);
-  const name = fundNameNode(row, m.nameSize, 'medium', colors, 1, 0.6, liveWindow, marketStatus);
+  const name = fundNameNode(row, m.nameSize, 'medium', colors, 1, 0.8, liveWindow, marketStatus);
+  const metricText = cols ? formatDenseMetricText(row, options, cols) : result.fields.map((field) => field.text).join(' · ');
   const rightNode = !result.fields.length
     ? disabledFieldPill(true)
     : {
@@ -1296,7 +1301,7 @@ function denseHoldingRow(row, colors, options, liveWindow = true, marketStatus =
       children: [
         { type: 'spacer' },
         text(
-          result.fields.map((field) => field.text).join(' · '),
+          metricText,
           m.metricSize,
           'semibold',
           result.dailyChangeColor,
@@ -1575,10 +1580,12 @@ function makeWidget(rows, updatedAt, state, marketStatus, refreshSeconds, family
         : (displayRows.length > 11 ? 10 : displayRows.length);
       const visible = displayRows.slice(0, maxDenseRows);
       visibleCount = visible.length;
-      denseMetrics = resolveDenseMetrics(family, visible.length);
-      const pillWidth = computeDensePillWidth(visible, options, denseMetrics, family);
+      const hasOverflowNote = displayRows.length > visible.length;
+      denseMetrics = resolveDenseMetrics(family, visible.length, hasOverflowNote);
+      const metricCols = computeDenseMetricColumns(visible, options);
+      const pillWidth = computeDensePillWidth(visible, options, denseMetrics, family, metricCols);
       visible.forEach((row, index) => {
-        children.push(denseHoldingRow(row, colors, options, liveWindow, marketStatus, index, denseMetrics, pillWidth));
+        children.push(denseHoldingRow(row, colors, options, liveWindow, marketStatus, index, denseMetrics, pillWidth, metricCols));
       });
       if (displayRows.length > visible.length) {
         children.push(text(

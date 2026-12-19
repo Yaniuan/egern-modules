@@ -673,10 +673,10 @@ async function testPrecisionRoundingAndNegativeZero() {
   const nodes = textNodes(await widget(ctx));
   const texts = nodes.map((node) => node.text);
   assert(!texts.some((t) => t.includes('-0.00')), 'must never display -0.00');
-  assert(texts.some((t) => t.includes('当日涨幅金额 0.00 · 当日涨幅 +0.15%')), 'near-zero amount formats cleanly without minus sign');
-  const microNode = nodes.find((node) => node.text.includes('当日涨幅 +0.15%'));
+  assert(texts.some((t) => /当日涨幅金额\s+0\.00 · 当日涨幅\s+\+0\.15%/.test(t)), 'near-zero amount formats cleanly without minus sign');
+  const microNode = nodes.find((node) => /当日涨幅\s+\+0\.15%/.test(node.text));
   assert.equal(microNode.textColor, '#FF6B6B', 'positive pct should preserve positive direction when amount rounds to 0.00');
-  assert(texts.some((t) => t.includes('当日涨幅金额 -12.34 · 当日涨幅 --')), 'signed currency should parse and blank pct must remain -- instead of 0.00%');
+  assert(texts.some((t) => /当日涨幅金额\s+-12\.34 · 当日涨幅\s+--/.test(t)), 'signed currency should parse and blank pct must remain -- instead of 0.00%');
 }
 
 async function testShareBasedGainCalculationWithoutDoubleCompounding() {
@@ -1514,11 +1514,13 @@ async function testTypographyAndAlignmentAcrossFamilies() {
         assert.equal(metricNode.font.family, 'Menlo', `${family}: metric pill must use Menlo`);
         assert.equal(metricNode.textAlign, 'right', `${family}: metric pill must align right`);
         assert(metricNode.minScale <= 0.8 && metricNode.minScale >= 0.7, `${family}: metric pill minScale should avoid over-shrinking`);
-        return { size: metricNode.font.size, width: pill.width };
+        assert(r.children[0].children[1].minScale >= 0.8, `${family}: fund name minScale should avoid uneven micro-shrinking`);
+        return { size: metricNode.font.size, width: pill.width, len: metricNode.text.length, padY: r.padding[0] };
       });
-      // Every dense row shares identical font size AND identical pill width
+      // Every dense row shares identical font size, identical pill width, AND identical padded Menlo string length
       assert(metricInfo.every((m) => m.size === metricInfo[0].size), `${family}: metric font sizes must match`);
       assert(metricInfo.every((m) => m.width === metricInfo[0].width), `${family}: dense pill widths must match`);
+      assert(metricInfo.every((m) => m.len === metricInfo[0].len), `${family}: dense metric strings must be column-padded to equal length`);
     } else if (family === 'systemSmall' || family === 'accessoryRectangular' || family === 'accessoryCircular') {
       const metricNodes = nodes.filter((n) => /当日涨幅/.test(n.text));
       assert(metricNodes.length > 0, `${family}: missing metric nodes`);
@@ -1527,6 +1529,20 @@ async function testTypographyAndAlignmentAcrossFamilies() {
       }
     }
   }
+
+  // 2) Continuous adaptive vertical fill: 4 rows fill with larger padding/gap than 11 rows (10 visible + overflow)
+  const manyHoldings = Array.from({ length: 11 }, (_, idx) => ({
+    fund_id: 920 + idx,
+    money: 1000 * (idx + 1),
+    short_name: idx === 3 ? '易方达中债7-10年期国开行债券指数A' : `基金测试${idx + 1}`,
+  }));
+  const large4 = await widget(makeCtx('systemLarge', holdings));
+  const large11 = await widget(makeCtx('systemLarge', manyHoldings));
+  const rows4 = (large4.children || []).filter((c) => c.type === 'stack' && c.direction === 'row' && c.children?.[0]?.children?.[0]?.text === '●');
+  const rows11 = (large11.children || []).filter((c) => c.type === 'stack' && c.direction === 'row' && c.children?.[0]?.children?.[0]?.text === '●');
+  assert(rows4[0].padding[0] > rows11[0].padding[0], '4-row Large widget must expand row padding to fill widget height');
+  assert(large4.gap > large11.gap, '4-row Large widget must expand row gap to fill widget height');
+  assert(rows11[0].padding[0] >= 4, '11-row Large widget should still pad rows cleanly to fill height');
 
   // 2) systemMedium regular (2-holding) layout also aligns with Menlo, spacer, and zero flex
   const regularMed = await widget(makeCtx('systemMedium', holdings.slice(0, 2)));

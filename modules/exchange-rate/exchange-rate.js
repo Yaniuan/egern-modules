@@ -7,7 +7,7 @@ const FALLBACK_RETRY_MINUTES = 5;
 const HTTP_TIMEOUT_MS = 6000;
 const CACHE_KEY_PREFIX = 'egern_fx_cache_v1_';
 const HISTORY_KEY_PREFIX = 'egern_fx_history_v1_';
-const EXTREME_CACHE_KEY_PREFIX = 'egern_fx_extreme_cache_v1_';
+const EXTREME_CACHE_KEY_PREFIX = 'egern_fx_extreme_cache_v2_';
 const EXTREME_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const ALERT_STATE_KEY = 'egern_fx_alert_state_v1';
 const DEFAULT_ALERT_LOOKBACK_DAYS = 30;
@@ -88,6 +88,14 @@ const PALETTE = {
     low: {
       bg: { light: '#E7F6EC', dark: '#163522' },
       fg: { light: '#15803D', dark: '#4ADE80' },
+    },
+    normal: {
+      bg: { light: '#EEF2F7', dark: '#252B36' },
+      fg: { light: '#4B5563', dark: '#9CA3AF' },
+    },
+    unknown: {
+      bg: { light: '#F3F4F6', dark: '#232730' },
+      fg: { light: '#9CA3AF', dark: '#6B7280' },
     },
   },
 };
@@ -656,6 +664,7 @@ export function evaluateCurrencyExtreme({
     prevMaxDate: '',
     prevMin: null,
     prevMinDate: '',
+    windowAverage: null,
     windowStartDate: '',
     earliestDate: '',
     sampleCount: 0,
@@ -732,6 +741,9 @@ export function evaluateCurrencyExtreme({
     status = 'low';
   }
 
+  const windowPoints = [...baselinePoints, current];
+  const windowAverage = windowPoints.reduce((sum, pt) => sum + pt.value, 0) / windowPoints.length;
+
   return {
     ...baseResult,
     status,
@@ -742,9 +754,10 @@ export function evaluateCurrencyExtreme({
     prevMaxDate: prevMax.date,
     prevMin: prevMin.value,
     prevMinDate: prevMin.date,
+    windowAverage: Number.isFinite(windowAverage) && windowAverage > 0 ? windowAverage : null,
     windowStartDate,
     earliestDate: baselinePoints[0].date,
-    sampleCount: baselinePoints.length + 1,
+    sampleCount: windowPoints.length,
   };
 }
 
@@ -1178,12 +1191,28 @@ export async function loadRates(ctx, config, nowMs = Date.now(), providers = PRO
   }
 }
 
-function normalizeExtreme(raw) {
+function normalizeHistoryBadge(raw, fallbackLookbackDays = DEFAULT_ALERT_LOOKBACK_DAYS) {
   if (!raw || typeof raw !== 'object') return null;
-  if (raw.status !== 'high' && raw.status !== 'low') return null;
+  const lookbackDays = clampInt(
+    raw.lookbackDays,
+    MIN_ALERT_LOOKBACK_DAYS,
+    MAX_ALERT_LOOKBACK_DAYS,
+    fallbackLookbackDays,
+  );
+  const rawStatus = raw.status;
+  const validAvg = rawStatus !== 'unknown' && Number.isFinite(raw.windowAverage) && raw.windowAverage > 0
+    ? raw.windowAverage
+    : null;
+  let status = 'unknown';
+  if (rawStatus === 'high' || rawStatus === 'low') {
+    status = rawStatus;
+  } else if (rawStatus === 'normal' && validAvg !== null) {
+    status = 'normal';
+  }
   return {
-    status: raw.status,
-    lookbackDays: Number(raw.lookbackDays) || DEFAULT_ALERT_LOOKBACK_DAYS,
+    status,
+    lookbackDays,
+    windowAverage: validAvg,
     currentDate: raw.currentDate || '',
     prevMax: raw.prevMax ?? null,
     prevMin: raw.prevMin ?? null,
@@ -1205,7 +1234,7 @@ function buildRows(result, config, extremeMap = null) {
       ? `${formattedRate} ${code}`
       : `${formattedRate} ${baseMeta.symbol || config.baseCurrency}`;
     const extreme = extremeMap && typeof extremeMap === 'object'
-      ? normalizeExtreme(extremeMap[code])
+      ? normalizeHistoryBadge(extremeMap[code], config.alertLookbackDays)
       : null;
     return {
       code,
@@ -1220,22 +1249,56 @@ function buildRows(result, config, extremeMap = null) {
   });
 }
 
-function makeExtremeBadge(extreme, variant = 'pill') {
-  if (!extreme || (extreme.status !== 'high' && extreme.status !== 'low')) return null;
-  const tone = PALETTE.extreme[extreme.status];
-  const isHigh = extreme.status === 'high';
-  let label = isHigh ? '新高' : '新低';
-  let size = 9;
-  let padding = [1, 4, 1, 4];
-  if (variant === 'compact') {
-    label = isHigh ? '高' : '低';
-    size = 8.5;
-    padding = [1, 3, 1, 3];
-  } else if (variant === 'full') {
-    label = `${extreme.lookbackDays}日${isHigh ? '新高' : '新低'}`;
-    size = 9.5;
-    padding = [1.5, 5, 1.5, 5];
+function makeExtremeBadge(info, variant = 'pill') {
+  if (!info) return null;
+  const tone = PALETTE.extreme[info.status] || PALETTE.extreme.unknown;
+  const isFull = variant === 'full';
+  const isCompact = variant === 'compact';
+  const n = info.lookbackDays;
+
+  let label = '';
+  let font = { size: isFull ? 9.5 : 8.5, weight: 'semibold' };
+  let padding = isFull ? [1.5, 5, 1.5, 5] : [1, 4, 1, 4];
+  let minScale = 0.65;
+
+  if (info.status === 'high' || info.status === 'low') {
+    const isHigh = info.status === 'high';
+    if (isCompact) {
+      label = `${n}日${isHigh ? '高' : '低'}`;
+      font = { size: 8, weight: 'semibold' };
+      padding = [1, 3, 1, 3];
+    } else {
+      label = `近${n}日${isHigh ? '新高' : '新低'}`;
+    }
+  } else if (info.status === 'normal' && Number.isFinite(info.windowAverage) && info.windowAverage > 0) {
+    const avgText = formatRate(info.windowAverage);
+    if (isFull) {
+      label = `近${n}日均 ${avgText}`;
+      font = { size: 9, weight: 'medium', family: 'Menlo' };
+    } else if (isCompact) {
+      label = `均${avgText}`;
+      font = { size: 7.5, weight: 'medium', family: 'Menlo' };
+      padding = [1, 3, 1, 3];
+      minScale = 0.6;
+    } else {
+      label = `均 ${avgText}`;
+      font = { size: 8.5, weight: 'medium', family: 'Menlo' };
+    }
+  } else {
+    if (isFull) {
+      label = `近${n}日均 --`;
+      font = { size: 9, weight: 'medium', family: 'Menlo' };
+    } else if (isCompact) {
+      label = '均--';
+      font = { size: 7.5, weight: 'medium', family: 'Menlo' };
+      padding = [1, 3, 1, 3];
+      minScale = 0.6;
+    } else {
+      label = '均 --';
+      font = { size: 8.5, weight: 'medium', family: 'Menlo' };
+    }
   }
+
   return {
     type: 'stack',
     direction: 'row',
@@ -1244,7 +1307,7 @@ function makeExtremeBadge(extreme, variant = 'pill') {
     borderRadius: 999,
     backgroundColor: tone.bg,
     children: [
-      makeText(label, { size, weight: 'semibold' }, tone.fg),
+      makeText(label, font, tone.fg, { minScale }),
     ],
   };
 }
@@ -1308,9 +1371,16 @@ function renderAccessoryInline(result, config, rows) {
   } else if (result.isStale) {
     text = `${first.code} ${first.formattedRate} ${config.baseCurrency} (离线缓存)`;
   } else {
-    const extSuffix = first.extreme
-      ? ` (近${first.extreme.lookbackDays}日${first.extreme.status === 'high' ? '新高' : '新低'})`
-      : '';
+    let extSuffix = '';
+    if (first.extreme) {
+      if (first.extreme.status === 'high' || first.extreme.status === 'low') {
+        extSuffix = ` (近${first.extreme.lookbackDays}日${first.extreme.status === 'high' ? '新高' : '新低'})`;
+      } else if (first.extreme.status === 'normal' && Number.isFinite(first.extreme.windowAverage)) {
+        extSuffix = ` (均${formatRate(first.extreme.windowAverage)})`;
+      } else {
+        extSuffix = ' (均--)';
+      }
+    }
     text = `${first.ratioText}${extSuffix}`;
   }
   return {
@@ -1376,9 +1446,18 @@ function renderAccessoryRectangular(result, config, rows) {
           makeText(row.code, { size: 10, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
           ...(row.extreme
             ? [makeText(
-              row.extreme.status === 'high' ? '新高' : '新低',
-              { size: 9, weight: 'semibold' },
-              PALETTE.extreme[row.extreme.status].fg,
+              row.extreme.status === 'high' || row.extreme.status === 'low'
+                ? `${row.extreme.lookbackDays}日${row.extreme.status === 'high' ? '高' : '低'}`
+                : row.extreme.status === 'normal' && Number.isFinite(row.extreme.windowAverage)
+                  ? `均${formatRate(row.extreme.windowAverage)}`
+                  : '均--',
+              {
+                size: 8.5,
+                weight: row.extreme.status === 'high' || row.extreme.status === 'low' ? 'semibold' : 'medium',
+                ...(row.extreme.status === 'high' || row.extreme.status === 'low' ? {} : { family: 'Menlo' }),
+              },
+              (PALETTE.extreme[row.extreme.status] || PALETTE.extreme.unknown).fg,
+              { minScale: 0.65 },
             )]
             : []),
           { type: 'spacer' },
@@ -1822,8 +1901,13 @@ function renderStandardWidget(result, config, rows, family) {
   const truncationSuffix = rows.length > visibleRows.length
     ? ` · 显示 ${visibleRows.length}/${rows.length} 种`
     : '';
-  const hasVisibleExtreme = visibleRows.some((r) => r.extreme);
-  const extremePrefix = hasVisibleExtreme ? `近${config.alertLookbackDays}日极值 · ` : '';
+  const hasVisibleHistory = visibleRows.some((r) => r.extreme);
+  const allUnknownHistory = hasVisibleHistory && visibleRows.every((r) => !r.extreme || r.extreme.status === 'unknown');
+  const extremePrefix = !hasVisibleHistory
+    ? ''
+    : allUnknownHistory
+      ? `近${config.alertLookbackDays}日历史不足 · `
+      : `近${config.alertLookbackDays}日极值/均值 · `;
 
   const footerText = result.isStale
     ? `离线缓存 · 原更新 ${footerTime} · 网络异常已回退`

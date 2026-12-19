@@ -578,7 +578,7 @@ test('parseConfig parses alert options with safe defaults and bounds', () => {
   assert.equal(over.alertTypes, 'low');
 });
 
-test('evaluateCurrencyExtreme handles high/low, direction inversion, window boundaries, ties, and insufficient coverage', () => {
+test('evaluateCurrencyExtreme handles high/low, window average, direction inversion, window boundaries, ties, and insufficient coverage', () => {
   // 7-day window ending 2026-12-10 => [2026-12-04, 2026-12-10]
   // Note: 2026-12-03 is OUTSIDE the 7-day window!
   const series = [
@@ -589,7 +589,7 @@ test('evaluateCurrencyExtreme handles high/low, direction inversion, window boun
     { date: '2026-12-10', rates: { USD: 0.14 } }, // to_base = 7.1429 (new 7-day high!)
   ];
 
-  // to_base: 1 USD = X CNY -> X hits 7-day high
+  // to_base: 1 USD = X CNY -> X hits 7-day high, and windowAverage covers ONLY [2026-12-04, 2026-12-10]
   const highToBase = evaluateCurrencyExtreme({
     code: 'USD',
     displayMode: 'to_base',
@@ -601,6 +601,9 @@ test('evaluateCurrencyExtreme handles high/low, direction inversion, window boun
   assert.equal(highToBase.currentDate, '2026-12-10');
   assert.equal(highToBase.prevMaxDate, '2026-12-05');
   assert.equal(highToBase.earliestDate, '2026-12-04');
+  assert.equal(highToBase.sampleCount, 4);
+  const expectedHighMean = (1 / 0.15 + 1 / 0.145 + 1 / 0.148 + 1 / 0.14) / 4;
+  assert.ok(Math.abs(highToBase.windowAverage - expectedHighMean) < 1e-10);
 
   // from_base: 1 CNY = X USD -> inverted, X hits 7-day low
   const lowFromBase = evaluateCurrencyExtreme({
@@ -612,8 +615,10 @@ test('evaluateCurrencyExtreme handles high/low, direction inversion, window boun
   });
   assert.equal(lowFromBase.status, 'low');
   assert.equal(lowFromBase.prevMinDate, '2026-12-05');
+  const expectedFromBaseMean = (0.15 + 0.145 + 0.148 + 0.14) / 4;
+  assert.ok(Math.abs(lowFromBase.windowAverage - expectedFromBaseMean) < 1e-10);
 
-  // Extreme INSIDE the window prevents false high alert
+  // Extreme INSIDE the window prevents false high alert and computes normal arithmetic mean
   const blockedByInside = evaluateCurrencyExtreme({
     code: 'USD',
     displayMode: 'to_base',
@@ -622,46 +627,46 @@ test('evaluateCurrencyExtreme handles high/low, direction inversion, window boun
     source: 'frankfurter',
   });
   assert.equal(blockedByInside.status, 'normal');
+  const expected10dMean = (1 / 0.10 + 1 / 0.15 + 1 / 0.145 + 1 / 0.148 + 1 / 0.14) / 5;
+  assert.ok(Math.abs(blockedByInside.windowAverage - expected10dMean) < 1e-10);
 
-  // Exact tie returns normal (no alert)
+  // Exact tie returns normal (no alert) with valid window average
   const tieSeries = [
     { date: '2026-12-04', rates: { USD: 0.145 } },
     { date: '2026-12-07', rates: { USD: 0.15 } },
     { date: '2026-12-10', rates: { USD: 0.145 } },
   ];
-  assert.equal(
-    evaluateCurrencyExtreme({ code: 'USD', lookbackDays: 7, series: tieSeries, source: 'frankfurter' }).status,
-    'normal',
-  );
+  const tieEval = evaluateCurrencyExtreme({ code: 'USD', lookbackDays: 7, series: tieSeries, source: 'frankfurter' });
+  assert.equal(tieEval.status, 'normal');
+  assert.ok(Math.abs(tieEval.windowAverage - ((1 / 0.145 + 1 / 0.15 + 1 / 0.145) / 3)) < 1e-10);
 
-  // Missing, single-point, and malformed series return unknown
-  assert.equal(
-    evaluateCurrencyExtreme({ code: 'USD', lookbackDays: 30, series: [], source: 'local' }).status,
-    'unknown',
-  );
-  assert.equal(
-    evaluateCurrencyExtreme({
-      code: 'USD',
-      lookbackDays: 30,
-      series: [{ date: '2026-12-10', rates: { USD: 0.14 } }],
-      source: 'local',
-    }).status,
-    'unknown',
-  );
-  assert.equal(
-    evaluateCurrencyExtreme({
-      code: 'USD',
-      lookbackDays: 7,
-      series: [
-        { date: 'bad', rates: { USD: 0.2 } },
-        { date: '2026-12-10', rates: { USD: NaN } },
-      ],
-      source: 'local',
-    }).status,
-    'unknown',
-  );
+  // Missing, single-point, and malformed series return unknown with windowAverage === null
+  const emptyEval = evaluateCurrencyExtreme({ code: 'USD', lookbackDays: 30, series: [], source: 'local' });
+  assert.equal(emptyEval.status, 'unknown');
+  assert.equal(emptyEval.windowAverage, null);
 
-  // Only 5 days of local history for a 30-day window => unknown (insufficient coverage)
+  const singleEval = evaluateCurrencyExtreme({
+    code: 'USD',
+    lookbackDays: 30,
+    series: [{ date: '2026-12-10', rates: { USD: 0.14 } }],
+    source: 'local',
+  });
+  assert.equal(singleEval.status, 'unknown');
+  assert.equal(singleEval.windowAverage, null);
+
+  const badEval = evaluateCurrencyExtreme({
+    code: 'USD',
+    lookbackDays: 7,
+    series: [
+      { date: 'bad', rates: { USD: 0.2 } },
+      { date: '2026-12-10', rates: { USD: NaN } },
+    ],
+    source: 'local',
+  });
+  assert.equal(badEval.status, 'unknown');
+  assert.equal(badEval.windowAverage, null);
+
+  // Only 5 days of local history for a 30-day window => unknown (insufficient coverage) and no fabricated mean
   const shortLocal = [
     { date: '2026-12-06', rates: { TWD: 4.5 } },
     { date: '2026-12-07', rates: { TWD: 4.4 } },
@@ -677,8 +682,9 @@ test('evaluateCurrencyExtreme handles high/low, direction inversion, window boun
   });
   assert.equal(shortEval.status, 'unknown');
   assert.equal(shortEval.reason, 'insufficient_coverage');
+  assert.equal(shortEval.windowAverage, null);
 
-  // Frankfurter truncated window (starts way after windowStartDate) => unknown
+  // Frankfurter truncated window (starts way after windowStartDate) => unknown and no fabricated mean
   const shortFrank = [
     { date: '2026-12-06', rates: { USD: 0.15 } },
     { date: '2026-12-09', rates: { USD: 0.148 } },
@@ -692,6 +698,7 @@ test('evaluateCurrencyExtreme handles high/low, direction inversion, window boun
   });
   assert.equal(truncEval.status, 'unknown');
   assert.equal(truncEval.reason, 'insufficient_coverage');
+  assert.equal(truncEval.windowAverage, null);
 });
 
 test('runAlertCheck handles Frankfurter alerts, dedup, ALERT_TYPES, ALERT_ENABLED, mixed local fallback, and manual widget', async () => {
@@ -821,7 +828,7 @@ test('runAlertCheck handles Frankfurter alerts, dedup, ALERT_TYPES, ALERT_ENABLE
   assert.match(collectNodeText(manualWidget).join(' '), /汇率极值检查/);
 });
 
-test('renderWidget displays extreme pills across widget families without breaking Menlo alignment or flex safety', () => {
+test('renderWidget displays N-day extreme labels, window average for non-extremes, and unknown placeholders without flex or alignment regressions', () => {
   const result = {
     status: 'live',
     cacheLabel: '实时',
@@ -836,73 +843,115 @@ test('renderWidget displays extreme pills across widget families without breakin
   const cfg = parseConfig({
     BASE_CURRENCY: 'CNY',
     CURRENCIES: 'USD,HKD,EUR,JPY',
-    ALERT_LOOKBACK_DAYS: '30',
+    ALERT_LOOKBACK_DAYS: '14',
   });
   const extremeMap = {
-    USD: { status: 'high', lookbackDays: 30, currentDate: '2026-12-18', prevMax: 6.7, source: 'frankfurter' },
-    HKD: { status: 'low', lookbackDays: 30, currentDate: '2026-12-18', prevMin: 0.86, source: 'frankfurter' },
-    EUR: { status: 'normal', lookbackDays: 30 },
-    JPY: { status: 'unknown', lookbackDays: 30, reason: 'insufficient_coverage' },
+    USD: { status: 'high', lookbackDays: 14, windowAverage: 6.68, currentDate: '2026-12-18', prevMax: 6.7, source: 'frankfurter' },
+    HKD: { status: 'low', lookbackDays: 14, windowAverage: 0.86, currentDate: '2026-12-18', prevMin: 0.86, source: 'frankfurter' },
+    EUR: { status: 'normal', lookbackDays: 14, windowAverage: 7.2134, source: 'frankfurter' },
+    JPY: { status: 'unknown', lookbackDays: 14, windowAverage: null, reason: 'insufficient_coverage' },
   };
 
-  // systemMedium (1-column): 新高 / 新低 pills, normal/unknown have none, footer includes 近30日极值
+  // systemMedium (1-column): 近14日新高 / 近14日新低 (not replaced by mean), 均 7.2134 for normal, 均 -- for unknown
   const medium = renderWidget(result, cfg, 'systemMedium', extremeMap);
   assertValidWidgetDsl(medium);
   const mediumText = collectNodeText(medium).join(' ');
-  assert.match(mediumText, /新高/);
-  assert.match(mediumText, /新低/);
-  assert.match(mediumText, /近30日极值/);
+  assert.match(mediumText, /近14日新高/);
+  assert.match(mediumText, /近14日新低/);
+  assert.match(mediumText, /均 7\.2134/);
+  assert.match(mediumText, /均 --/);
+  assert.match(mediumText, /近14日极值\/均值/);
+  assert.doesNotMatch(mediumText, /30日/);
+  assert.doesNotMatch(mediumText, /均 6\.6800/); // extreme keeps extreme badge, never mean
+  assert.doesNotMatch(mediumText, /均 0\.8600/);
+
   const medRows = medium.children[1].children;
   assert.equal(medRows[0].children.length, 5); // name, code, badge, spacer, rate
   assert.equal(medRows[1].children.length, 5);
-  assert.equal(medRows[2].children.length, 4); // normal: no extra node
-  assert.equal(medRows[3].children.length, 4); // unknown: no extra node
+  assert.equal(medRows[2].children.length, 5); // normal now shows mean badge
+  assert.equal(medRows[3].children.length, 5); // unknown now shows 均 -- badge
   assert.equal(medRows[0].children[2].children[0].textColor.light, '#DC2626'); // high = red
   assert.equal(medRows[1].children[2].children[0].textColor.light, '#15803D'); // low = green
+  assert.equal(medRows[2].children[2].children[0].text, '均 7.2134');
+  assert.equal(medRows[3].children[2].children[0].text, '均 --');
   for (const row of medRows) {
     const rateNode = row.children[row.children.length - 1];
     assert.equal(rateNode.font.family, 'Menlo');
     assert.equal(rateNode.textAlign, 'right');
   }
 
-  // systemLarge: 30日新高 / 30日新低
-  const large = renderWidget(result, cfg, 'systemLarge', extremeMap);
-  assertValidWidgetDsl(large);
-  const largeText = collectNodeText(large).join(' ');
-  assert.match(largeText, /30日新高/);
-  assert.match(largeText, /30日新低/);
-  assert.match(largeText, /近30日极值/);
+  // normal status with missing/invalid windowAverage downgrades cleanly to unknown (均 --)
+  const degraded = renderWidget(result, cfg, 'systemMedium', {
+    EUR: { status: 'normal', lookbackDays: 14, windowAverage: null },
+  });
+  assertValidWidgetDsl(degraded);
+  assert.match(collectNodeText(degraded).join(' '), /均 --/);
+  assert.match(collectNodeText(degraded).join(' '), /近14日历史不足/);
 
-  // systemSmall: compact 高 / 低
+  // systemLarge & systemExtraLarge: 近14日新高 / 近14日新低 / 近14日均 7.2134 / 近14日均 --
+  for (const family of ['systemLarge', 'systemExtraLarge']) {
+    const large = renderWidget(result, cfg, family, extremeMap);
+    assertValidWidgetDsl(large);
+    const largeText = collectNodeText(large).join(' ');
+    assert.match(largeText, /近14日新高/);
+    assert.match(largeText, /近14日新低/);
+    assert.match(largeText, /近14日均 7\.2134/);
+    assert.match(largeText, /近14日均 --/);
+  }
+
+  // systemSmall: compact 14日高 / 14日低 / 均7.2134 / 均-- (must still show N!)
   const small = renderWidget(result, cfg, 'systemSmall', extremeMap);
   assertValidWidgetDsl(small);
   const smallText = collectNodeText(small).join(' ');
-  assert.match(smallText, / 高 /);
-  assert.match(smallText, / 低 /);
+  assert.match(smallText, /14日高/);
+  assert.match(smallText, /14日低/);
+  assert.match(smallText, /均7\.2134/);
+  assert.match(smallText, /均--/);
 
-  // systemMedium 2-column grid (7 currencies): compact 高 / 低
+  // systemMedium 2-column grid (7 currencies): compact 14日高 / 14日低 / 均7.2134 / 均--
   const cfg7 = parseConfig({
     BASE_CURRENCY: 'CNY',
     CURRENCIES: 'USD,HKD,EUR,JPY,GBP,AUD,CAD',
-    ALERT_LOOKBACK_DAYS: '30',
+    ALERT_LOOKBACK_DAYS: '14',
   });
   const res7 = { ...result, rates: { USD: 0.149, HKD: 1.17, EUR: 0.138, JPY: 24.1, GBP: 0.116, AUD: 0.225, CAD: 0.213 } };
   const med7 = renderWidget(res7, cfg7, 'systemMedium', extremeMap);
   assertValidWidgetDsl(med7);
   const med7Text = collectNodeText(med7).join(' ');
-  assert.match(med7Text, / 高 /);
-  assert.match(med7Text, / 低 /);
+  assert.match(med7Text, /14日高/);
+  assert.match(med7Text, /14日低/);
+  assert.match(med7Text, /均7\.2134/);
+  assert.match(med7Text, /均--/);
 
-  // accessoryInline & accessoryRectangular
-  const inline = renderWidget(result, cfg, 'accessoryInline', extremeMap);
-  assertValidWidgetDsl(inline);
-  assert.match(collectNodeText(inline).join(' '), /近30日新高/);
+  // accessoryInline (high/normal/unknown), accessoryCircular, and accessoryRectangular
+  const inlineHigh = renderWidget(result, cfg, 'accessoryInline', extremeMap);
+  assertValidWidgetDsl(inlineHigh);
+  assert.match(collectNodeText(inlineHigh).join(' '), /近14日新高/);
+
+  const inlineNorm = renderWidget(
+    result,
+    parseConfig({ BASE_CURRENCY: 'CNY', CURRENCIES: 'EUR', ALERT_LOOKBACK_DAYS: '14' }),
+    'accessoryInline',
+    extremeMap,
+  );
+  assert.match(collectNodeText(inlineNorm).join(' '), /均7\.2134/);
+
+  const inlineUnknown = renderWidget(
+    result,
+    parseConfig({ BASE_CURRENCY: 'CNY', CURRENCIES: 'JPY', ALERT_LOOKBACK_DAYS: '14' }),
+    'accessoryInline',
+    extremeMap,
+  );
+  assert.match(collectNodeText(inlineUnknown).join(' '), /均--/);
+
+  const circular = renderWidget(result, cfg, 'accessoryCircular', extremeMap);
+  assertValidWidgetDsl(circular);
 
   const rect = renderWidget(result, cfg, 'accessoryRectangular', extremeMap);
   assertValidWidgetDsl(rect);
   const rectText = collectNodeText(rect).join(' ');
-  assert.match(rectText, /新高/);
-  assert.match(rectText, /新低/);
+  assert.match(rectText, /14日高/);
+  assert.match(rectText, /14日低/);
 });
 
 test('loadExtremeMap caches evaluations, mixes Frankfurter + local history, and degrades silently on outage', async () => {

@@ -1249,67 +1249,68 @@ function buildRows(result, config, extremeMap = null) {
   });
 }
 
-function makeExtremeBadge(info, variant = 'pill') {
-  if (!info) return null;
-  const tone = PALETTE.extreme[info.status] || PALETTE.extreme.unknown;
+function makeHistoryBadges(info, variant = 'pill') {
+  if (!info) return [];
   const isFull = variant === 'full';
   const isCompact = variant === 'compact';
   const n = info.lookbackDays;
+  const hasValidAvg = info.status !== 'unknown' && Number.isFinite(info.windowAverage) && info.windowAverage > 0;
+  const meanTone = hasValidAvg ? PALETTE.extreme.normal : PALETTE.extreme.unknown;
+  const avgText = hasValidAvg ? formatRate(info.windowAverage) : '--';
 
-  let label = '';
-  let font = { size: isFull ? 9.5 : 8.5, weight: 'semibold' };
-  let padding = isFull ? [1.5, 5, 1.5, 5] : [1, 4, 1, 4];
-  let minScale = 0.65;
+  let meanLabel = `均 ${avgText}`;
+  let meanFont = { size: isFull ? 9 : 8.5, weight: 'medium', family: 'Menlo' };
+  let meanPadding = isFull ? [1.5, 5, 1.5, 5] : [1, 4, 1, 4];
+  let meanMinScale = 0.65;
+  if (isCompact) {
+    meanLabel = `均${avgText}`;
+    meanFont = { size: 7.5, weight: 'medium', family: 'Menlo' };
+    meanPadding = [1, 3, 1, 3];
+    meanMinScale = 0.55;
+  }
+
+  const badges = [
+    {
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      padding: meanPadding,
+      borderRadius: 999,
+      backgroundColor: meanTone.bg,
+      children: [
+        makeText(meanLabel, meanFont, meanTone.fg, { minScale: meanMinScale }),
+      ],
+    },
+  ];
 
   if (info.status === 'high' || info.status === 'low') {
     const isHigh = info.status === 'high';
-    if (isCompact) {
-      label = `${n}日${isHigh ? '高' : '低'}`;
-      font = { size: 8, weight: 'semibold' };
-      padding = [1, 3, 1, 3];
-    } else {
-      label = `近${n}日${isHigh ? '新高' : '新低'}`;
-    }
-  } else if (info.status === 'normal' && Number.isFinite(info.windowAverage) && info.windowAverage > 0) {
-    const avgText = formatRate(info.windowAverage);
-    if (isFull) {
-      label = `近${n}日均 ${avgText}`;
-      font = { size: 9, weight: 'medium', family: 'Menlo' };
-    } else if (isCompact) {
-      label = `均${avgText}`;
-      font = { size: 7.5, weight: 'medium', family: 'Menlo' };
-      padding = [1, 3, 1, 3];
-      minScale = 0.6;
-    } else {
-      label = `均 ${avgText}`;
-      font = { size: 8.5, weight: 'medium', family: 'Menlo' };
-    }
-  } else {
-    if (isFull) {
-      label = `近${n}日均 --`;
-      font = { size: 9, weight: 'medium', family: 'Menlo' };
-    } else if (isCompact) {
-      label = '均--';
-      font = { size: 7.5, weight: 'medium', family: 'Menlo' };
-      padding = [1, 3, 1, 3];
-      minScale = 0.6;
-    } else {
-      label = '均 --';
-      font = { size: 8.5, weight: 'medium', family: 'Menlo' };
-    }
+    const tone = PALETTE.extreme[info.status];
+    const extLabel = isCompact
+      ? `${n}日${isHigh ? '高' : '低'}`
+      : `近${n}日${isHigh ? '新高' : '新低'}`;
+    const extFont = isCompact
+      ? { size: 7.5, weight: 'semibold' }
+      : { size: isFull ? 9 : 8, weight: 'semibold' };
+    const extPadding = isCompact
+      ? [1, 3, 1, 3]
+      : (isFull ? [1.5, 5, 1.5, 5] : [1, 3.5, 1, 3.5]);
+    const extMinScale = isCompact ? 0.55 : 0.65;
+
+    badges.push({
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      padding: extPadding,
+      borderRadius: 999,
+      backgroundColor: tone.bg,
+      children: [
+        makeText(extLabel, extFont, tone.fg, { minScale: extMinScale }),
+      ],
+    });
   }
 
-  return {
-    type: 'stack',
-    direction: 'row',
-    alignItems: 'center',
-    padding,
-    borderRadius: 999,
-    backgroundColor: tone.bg,
-    children: [
-      makeText(label, font, tone.fg, { minScale }),
-    ],
-  };
+  return badges;
 }
 
 function makeText(text, font, textColor, extra = {}) {
@@ -1373,12 +1374,15 @@ function renderAccessoryInline(result, config, rows) {
   } else {
     let extSuffix = '';
     if (first.extreme) {
+      const hasValidAvg = first.extreme.status !== 'unknown'
+        && Number.isFinite(first.extreme.windowAverage)
+        && first.extreme.windowAverage > 0;
+      const avgPart = hasValidAvg ? `均${formatRate(first.extreme.windowAverage)}` : '均--';
       if (first.extreme.status === 'high' || first.extreme.status === 'low') {
-        extSuffix = ` (近${first.extreme.lookbackDays}日${first.extreme.status === 'high' ? '新高' : '新低'})`;
-      } else if (first.extreme.status === 'normal' && Number.isFinite(first.extreme.windowAverage)) {
-        extSuffix = ` (均${formatRate(first.extreme.windowAverage)})`;
+        const extPart = `近${first.extreme.lookbackDays}日${first.extreme.status === 'high' ? '新高' : '新低'}`;
+        extSuffix = hasValidAvg ? ` (${extPart}·${avgPart})` : ` (${extPart})`;
       } else {
-        extSuffix = ' (均--)';
+        extSuffix = ` (${avgPart})`;
       }
     }
     text = `${first.ratioText}${extSuffix}`;
@@ -1445,20 +1449,30 @@ function renderAccessoryRectangular(result, config, rows) {
           makeText(row.name, { size: 'caption2', weight: 'medium' }, PALETTE.secondary),
           makeText(row.code, { size: 10, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
           ...(row.extreme
-            ? [makeText(
-              row.extreme.status === 'high' || row.extreme.status === 'low'
-                ? `${row.extreme.lookbackDays}日${row.extreme.status === 'high' ? '高' : '低'}`
-                : row.extreme.status === 'normal' && Number.isFinite(row.extreme.windowAverage)
-                  ? `均${formatRate(row.extreme.windowAverage)}`
-                  : '均--',
-              {
-                size: 8.5,
-                weight: row.extreme.status === 'high' || row.extreme.status === 'low' ? 'semibold' : 'medium',
-                ...(row.extreme.status === 'high' || row.extreme.status === 'low' ? {} : { family: 'Menlo' }),
-              },
-              (PALETTE.extreme[row.extreme.status] || PALETTE.extreme.unknown).fg,
-              { minScale: 0.65 },
-            )]
+            ? (() => {
+              const hasValidAvg = row.extreme.status !== 'unknown'
+                && Number.isFinite(row.extreme.windowAverage)
+                && row.extreme.windowAverage > 0;
+              const nodes = [
+                makeText(
+                  hasValidAvg ? `均${formatRate(row.extreme.windowAverage)}` : '均--',
+                  { size: 8, weight: 'medium', family: 'Menlo' },
+                  (hasValidAvg ? PALETTE.extreme.normal : PALETTE.extreme.unknown).fg,
+                  { minScale: 0.6 },
+                ),
+              ];
+              if (row.extreme.status === 'high' || row.extreme.status === 'low') {
+                nodes.push(
+                  makeText(
+                    `${row.extreme.lookbackDays}日${row.extreme.status === 'high' ? '高' : '低'}`,
+                    { size: 8, weight: 'semibold' },
+                    PALETTE.extreme[row.extreme.status].fg,
+                    { minScale: 0.6 },
+                  ),
+                );
+              }
+              return nodes;
+            })()
             : []),
           { type: 'spacer' },
           makeText(
@@ -1706,7 +1720,7 @@ function makeGridCell(row, metrics, nameWidth, maxRateWidth) {
     children: [
       makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
       makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
-      ...(row.extreme ? [makeExtremeBadge(row.extreme, 'compact')] : []),
+      ...makeHistoryBadges(row.extreme, 'compact'),
       { type: 'spacer' },
       makeText(
         row.formattedRate.padStart(maxRateWidth, ' '),
@@ -1794,7 +1808,7 @@ function renderStandardWidget(result, config, rows, family) {
           ],
         },
         makeText(row.name, { size: metrics.nameSize, weight: 'regular' }, PALETTE.secondary),
-        ...(row.extreme ? [makeExtremeBadge(row.extreme, 'compact')] : []),
+        ...makeHistoryBadges(row.extreme, 'compact'),
         { type: 'spacer' },
         makeText(
           row.formattedRate.padStart(maxRateWidth, ' '),
@@ -1850,7 +1864,7 @@ function renderStandardWidget(result, config, rows, family) {
       children: [
         makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
         makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
-        ...(row.extreme ? [makeExtremeBadge(row.extreme, 'full')] : []),
+        ...makeHistoryBadges(row.extreme, 'full'),
         { type: 'spacer' },
         makeText(
           buildAlignedRatioText(row, config, maxRateWidth),
@@ -1876,7 +1890,7 @@ function renderStandardWidget(result, config, rows, family) {
       children: [
         makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
         makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary),
-        ...(row.extreme ? [makeExtremeBadge(row.extreme, 'pill')] : []),
+        ...makeHistoryBadges(row.extreme, 'pill'),
         { type: 'spacer' },
         makeText(
           buildAlignedRatioText(row, config, maxRateWidth),

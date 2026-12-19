@@ -852,26 +852,30 @@ test('renderWidget displays N-day extreme labels, window average for non-extreme
     JPY: { status: 'unknown', lookbackDays: 14, windowAverage: null, reason: 'insufficient_coverage' },
   };
 
-  // systemMedium (1-column): 近14日新高 / 近14日新低 (not replaced by mean), 均 7.2134 for normal, 均 -- for unknown
+  // systemMedium (1-column): ALL rows show mean first, and extreme rows ALSO show 近14日新高 / 近14日新低
   const medium = renderWidget(result, cfg, 'systemMedium', extremeMap);
   assertValidWidgetDsl(medium);
   const mediumText = collectNodeText(medium).join(' ');
   assert.match(mediumText, /近14日新高/);
   assert.match(mediumText, /近14日新低/);
+  assert.match(mediumText, /均 6\.6800/); // high row ALSO shows mean
+  assert.match(mediumText, /均 0\.8600/); // low row ALSO shows mean
   assert.match(mediumText, /均 7\.2134/);
   assert.match(mediumText, /均 --/);
   assert.match(mediumText, /近14日极值\/均值/);
   assert.doesNotMatch(mediumText, /30日/);
-  assert.doesNotMatch(mediumText, /均 6\.6800/); // extreme keeps extreme badge, never mean
-  assert.doesNotMatch(mediumText, /均 0\.8600/);
 
   const medRows = medium.children[1].children;
-  assert.equal(medRows[0].children.length, 5); // name, code, badge, spacer, rate
-  assert.equal(medRows[1].children.length, 5);
-  assert.equal(medRows[2].children.length, 5); // normal now shows mean badge
-  assert.equal(medRows[3].children.length, 5); // unknown now shows 均 -- badge
-  assert.equal(medRows[0].children[2].children[0].textColor.light, '#DC2626'); // high = red
-  assert.equal(medRows[1].children[2].children[0].textColor.light, '#15803D'); // low = green
+  assert.equal(medRows[0].children.length, 6); // name, code, meanBadge, extremeBadge, spacer, rate
+  assert.equal(medRows[1].children.length, 6);
+  assert.equal(medRows[2].children.length, 5); // normal: name, code, meanBadge, spacer, rate
+  assert.equal(medRows[3].children.length, 5); // unknown: name, code, 均-- badge, spacer, rate
+  assert.equal(medRows[0].children[2].children[0].text, '均 6.6800');
+  assert.equal(medRows[0].children[3].children[0].text, '近14日新高');
+  assert.equal(medRows[0].children[3].children[0].textColor.light, '#DC2626'); // high = red
+  assert.equal(medRows[1].children[2].children[0].text, '均 0.8600');
+  assert.equal(medRows[1].children[3].children[0].text, '近14日新低');
+  assert.equal(medRows[1].children[3].children[0].textColor.light, '#15803D'); // low = green
   assert.equal(medRows[2].children[2].children[0].text, '均 7.2134');
   assert.equal(medRows[3].children[2].children[0].text, '均 --');
   for (const row of medRows) {
@@ -888,27 +892,31 @@ test('renderWidget displays N-day extreme labels, window average for non-extreme
   assert.match(collectNodeText(degraded).join(' '), /均 --/);
   assert.match(collectNodeText(degraded).join(' '), /近14日历史不足/);
 
-  // systemLarge & systemExtraLarge: 近14日新高 / 近14日新低 / 近14日均 7.2134 / 近14日均 --
+  // systemLarge & systemExtraLarge: ALL rows show 均 X.XXXX / 均 --, plus 近14日新高 / 近14日新低
   for (const family of ['systemLarge', 'systemExtraLarge']) {
     const large = renderWidget(result, cfg, family, extremeMap);
     assertValidWidgetDsl(large);
     const largeText = collectNodeText(large).join(' ');
+    assert.match(largeText, /均 6\.6800/);
+    assert.match(largeText, /均 0\.8600/);
     assert.match(largeText, /近14日新高/);
     assert.match(largeText, /近14日新低/);
-    assert.match(largeText, /近14日均 7\.2134/);
-    assert.match(largeText, /近14日均 --/);
+    assert.match(largeText, /均 7\.2134/);
+    assert.match(largeText, /均 --/);
   }
 
-  // systemSmall: compact 14日高 / 14日低 / 均7.2134 / 均-- (must still show N!)
+  // systemSmall: compact 均X.XXXX / 均-- AND 14日高 / 14日低 (must still show N!)
   const small = renderWidget(result, cfg, 'systemSmall', extremeMap);
   assertValidWidgetDsl(small);
   const smallText = collectNodeText(small).join(' ');
+  assert.match(smallText, /均6\.6800/);
   assert.match(smallText, /14日高/);
+  assert.match(smallText, /均0\.8600/);
   assert.match(smallText, /14日低/);
   assert.match(smallText, /均7\.2134/);
   assert.match(smallText, /均--/);
 
-  // systemMedium 2-column grid (7 currencies): compact 14日高 / 14日低 / 均7.2134 / 均--
+  // systemMedium 2-column grid (7 currencies): compact 均X.XXXX / 均-- AND 14日高 / 14日低
   const cfg7 = parseConfig({
     BASE_CURRENCY: 'CNY',
     CURRENCIES: 'USD,HKD,EUR,JPY,GBP,AUD,CAD',
@@ -918,7 +926,9 @@ test('renderWidget displays N-day extreme labels, window average for non-extreme
   const med7 = renderWidget(res7, cfg7, 'systemMedium', extremeMap);
   assertValidWidgetDsl(med7);
   const med7Text = collectNodeText(med7).join(' ');
+  assert.match(med7Text, /均6\.6800/);
   assert.match(med7Text, /14日高/);
+  assert.match(med7Text, /均0\.8600/);
   assert.match(med7Text, /14日低/);
   assert.match(med7Text, /均7\.2134/);
   assert.match(med7Text, /均--/);
@@ -926,7 +936,7 @@ test('renderWidget displays N-day extreme labels, window average for non-extreme
   // accessoryInline (high/normal/unknown), accessoryCircular, and accessoryRectangular
   const inlineHigh = renderWidget(result, cfg, 'accessoryInline', extremeMap);
   assertValidWidgetDsl(inlineHigh);
-  assert.match(collectNodeText(inlineHigh).join(' '), /近14日新高/);
+  assert.match(collectNodeText(inlineHigh).join(' '), /近14日新高·均6\.6800/);
 
   const inlineNorm = renderWidget(
     result,
@@ -950,7 +960,9 @@ test('renderWidget displays N-day extreme labels, window average for non-extreme
   const rect = renderWidget(result, cfg, 'accessoryRectangular', extremeMap);
   assertValidWidgetDsl(rect);
   const rectText = collectNodeText(rect).join(' ');
+  assert.match(rectText, /均6\.6800/);
   assert.match(rectText, /14日高/);
+  assert.match(rectText, /均0\.8600/);
   assert.match(rectText, /14日低/);
 });
 

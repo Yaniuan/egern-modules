@@ -27,6 +27,7 @@ const KEYS = {
   captureNoticeState: 'hetune.capture_notice_state',
   captureCompleteness: 'hetune.capture_completeness',
   syncStatus: 'hetune.sync_status',
+  lastSyncedSig: 'hetune.last_synced_sig',
 };
 const HTTP_TIMEOUT_MS = 15000;
 const PROACTIVE_REFRESH_MARGIN_MS = 60 * 1000;
@@ -180,6 +181,7 @@ export async function runScheduledCheckin(ctx, options = {}) {
   let lastResult = await readJSON(ctx, KEYS.lastResult, null);
   let validity = inspectDailyCacheValidity(lastSuccess, lastResult, nowMs);
   if (validity.isValid) {
+    await backfillRemoteIfNeeded(ctx, validity.lastSuccess, nowMs);
     return { skipped: true, reason: 'already_checked_in', date: validity.todayDate };
   }
 
@@ -522,10 +524,49 @@ export async function pullRemoteCache(ctx, nowMs = Date.now()) {
     }
 
     await storageSet(ctx, KEYS.syncStatus, 'synced');
+    if (updatedLocal || validToday) {
+      const effectiveLocalSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+      const effectiveLocalAuthAt = await storageGet(ctx, KEYS.authUpdatedAt, '');
+      const syncedSig = computeLocalSyncSignature(effectiveLocalSuccess, effectiveLocalAuthAt);
+      if (syncedSig) await storageSet(ctx, KEYS.lastSyncedSig, syncedSig);
+    }
     return { used: true, updatedLocal, unauthorized: false, validToday, snapshot };
   } catch {
     return { used: false, updatedLocal: false, unauthorized: false, reason: 'network_error' };
   }
+}
+
+function computeLocalSyncSignature(lastSuccess, authUpdatedAt = '') {
+  const cleanSuccess = normalizeUsableSuccessRecord(lastSuccess);
+  let successStamp = '';
+  if (cleanSuccess) {
+    const atMs = typeof cleanSuccess.at === 'string' ? Date.parse(cleanSuccess.at) : NaN;
+    successStamp = Number.isFinite(atMs)
+      ? new Date(atMs).toISOString()
+      : (typeof cleanSuccess.date === 'string' ? cleanSuccess.date : '');
+  }
+  const authMs = parseTimestampMs(authUpdatedAt);
+  const authStamp = Number.isFinite(authMs) ? new Date(authMs).toISOString() : '';
+  if (!successStamp && !authStamp) return '';
+  return `${successStamp}|${authStamp}`;
+}
+
+async function backfillRemoteIfNeeded(ctx, lastSuccess, nowMs = Date.now()) {
+  const config = getSyncConfig(ctx);
+  if (!config || !ctx?.http || typeof ctx.http.post !== 'function') {
+    return { uploaded: false, reason: 'unconfigured' };
+  }
+  if (!inspectDailyCacheValidity(lastSuccess, null, nowMs).isValid) {
+    return { uploaded: false, reason: 'not_valid_today' };
+  }
+  const authUpdatedAt = await storageGet(ctx, KEYS.authUpdatedAt, '');
+  const sig = computeLocalSyncSignature(lastSuccess, authUpdatedAt);
+  if (!sig) return { uploaded: false, reason: 'empty_signature' };
+  const lastSyncedSig = await storageGet(ctx, KEYS.lastSyncedSig, '');
+  if (lastSyncedSig === sig) {
+    return { uploaded: false, reason: 'already_synced' };
+  }
+  return pushRemoteCache(ctx, lastSuccess, nowMs);
 }
 
 /**
@@ -536,13 +577,14 @@ export async function pushRemoteCache(ctx, lastSuccess = null, nowMs = Date.now(
   if (!config || !ctx?.http || typeof ctx.http.post !== 'function') {
     return { uploaded: false, reason: 'unconfigured' };
   }
+  const authUpdatedAt = await storageGet(ctx, KEYS.authUpdatedAt, '');
   const payload = buildSyncPayload({
     lastSuccess,
     accessToken: await storageGet(ctx, KEYS.accessToken, ''),
     refreshToken: await storageGet(ctx, KEYS.refreshToken, ''),
     tokenExpiresAt: await storageGet(ctx, KEYS.tokenExpiresAt, ''),
     cookies: await readJSON(ctx, KEYS.cookies, null),
-    authUpdatedAt: await storageGet(ctx, KEYS.authUpdatedAt, ''),
+    authUpdatedAt,
     nowMs,
     secret: config.code,
   });
@@ -568,6 +610,8 @@ export async function pushRemoteCache(ctx, lastSuccess = null, nowMs = Date.now(
       return { uploaded: false, reason: `http_${status || 'error'}` };
     }
     await storageSet(ctx, KEYS.syncStatus, 'synced');
+    const syncedSig = computeLocalSyncSignature(lastSuccess, authUpdatedAt);
+    if (syncedSig) await storageSet(ctx, KEYS.lastSyncedSig, syncedSig);
     return { uploaded: true, status };
   } catch {
     return { uploaded: false, reason: 'network_error' };
@@ -1072,6 +1116,8 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
       lastResult = await readJSON(ctx, KEYS.lastResult, null);
       validity = inspectDailyCacheValidity(storedSuccess, lastResult, nowMs);
     }
+  } else if (!overrideResult && validity.isValid) {
+    await backfillRemoteIfNeeded(ctx, validity.lastSuccess, nowMs);
   }
   const cookieCount = Object.keys(jar || {}).length;
   const {
@@ -1606,6 +1652,9 @@ export default async function (ctx = {}) {
     }
     let actionResult;
     if (preValidity.isValid && !force) {
+      if (!fromRemoteCache) {
+        await backfillRemoteIfNeeded(ctx, preValidity.lastSuccess, nowMs);
+      }
       actionResult = {
         ...preValidity.lastSuccess,
         reusedCache: true,

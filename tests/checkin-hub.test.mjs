@@ -237,6 +237,13 @@ test('Davflare auth-code cross-device mode aggregates 4 modules onto isolated em
 
   // 401 时优雅降级为本地状态
   rejectCode = true;
+  const unauthWidget = await buildHubWidget({
+    env: { CHECKIN_HUB_SYNC_CODE: syncCode, CHECKIN_HUB_SYNC_URL: syncBaseUrl },
+    widgetFamily: 'systemMedium',
+    storage: createStorage(),
+    http: mockHttp,
+  }, nowMs);
+  assert.match(JSON.stringify(unauthWidget), /授权未通过·仅本地/);
   const unauthSnap = await loadHubSnapshot({
     env: { CHECKIN_HUB_SYNC_CODE: syncCode, CHECKIN_HUB_SYNC_URL: syncBaseUrl },
     storage: createStorage(),
@@ -244,6 +251,36 @@ test('Davflare auth-code cross-device mode aggregates 4 modules onto isolated em
   }, nowMs);
   assert.equal(unauthSnap.syncStatus, 'unauthorized');
   assert.equal(unauthSnap.checkedInCount, 0);
+});
+
+test('syncStatus distinguishes disabled, empty (404), error (500/network), unauthorized (401), and synced (200)', async () => {
+  const nowMs = Date.parse('2026-12-20T09:40:00+08:00');
+  const syncEnv = { CHECKIN_HUB_SYNC_CODE: 'egc_test_5states', CHECKIN_HUB_SYNC_URL: 'https://davflare.anixuan.org' };
+
+  const disabledWidget = await buildHubWidget({ env: {}, widgetFamily: 'systemMedium', storage: createStorage() }, nowMs);
+  assert.match(JSON.stringify(disabledWidget), /未配置同步/);
+  const disabledSmall = await buildHubWidget({ env: {}, widgetFamily: 'systemSmall', storage: createStorage() }, nowMs);
+  assert.match(JSON.stringify(disabledSmall), /· 本地/);
+
+  const emptyHttp = { async get() { return { status: 404, text: async () => '{"ok":false}' }; } };
+  const emptySnap = await loadHubSnapshot({ env: syncEnv, storage: createStorage(), http: emptyHttp }, nowMs);
+  assert.equal(emptySnap.syncStatus, 'empty');
+  const emptyWidget = await buildHubWidget({ env: syncEnv, widgetFamily: 'systemMedium', storage: createStorage(), http: emptyHttp }, nowMs);
+  assert.match(JSON.stringify(emptyWidget), /云端暂无数据/);
+  const emptySmall = await buildHubWidget({ env: syncEnv, widgetFamily: 'systemSmall', storage: createStorage(), http: emptyHttp }, nowMs);
+  assert.match(JSON.stringify(emptySmall), /云端无数据/);
+
+  const http500 = { async get() { return { status: 500, text: async () => 'err' }; } };
+  const err500Snap = await loadHubSnapshot({ env: syncEnv, storage: createStorage(), http: http500 }, nowMs);
+  assert.equal(err500Snap.syncStatus, 'error');
+  const err500Widget = await buildHubWidget({ env: syncEnv, widgetFamily: 'systemMedium', storage: createStorage(), http: http500 }, nowMs);
+  assert.match(JSON.stringify(err500Widget), /同步请求失败/);
+
+  const netErrHttp = { async get() { throw new Error('network down'); } };
+  const netErrSnap = await loadHubSnapshot({ env: syncEnv, storage: createStorage(), http: netErrHttp }, nowMs);
+  assert.equal(netErrSnap.syncStatus, 'error');
+  const netErrSmall = await buildHubWidget({ env: syncEnv, widgetFamily: 'systemSmall', storage: createStorage(), http: netErrHttp }, nowMs);
+  assert.match(JSON.stringify(netErrSmall), /同步失败/);
 });
 
 test('mixed states, subset filtering via CHECKIN_HUB_MODULES, and adaptive refreshAfter before/in/after window', async () => {

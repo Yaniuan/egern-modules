@@ -452,7 +452,7 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now()) {
     return { id, spec, local: { lastSuccess, lastResult, lastStats, dailyPlan, hasAuth, localValidity } };
   }));
 
-  let syncStatus = syncConfig ? 'ready' : 'disabled';
+  let syncStatus = syncConfig ? 'empty' : 'disabled';
   let remoteCacheDirty = false;
   if (syncConfig && ctx?.http && typeof ctx.http.get === 'function') {
     const targets = localStates.filter((entry) => !entry.local.localValidity.isValid);
@@ -465,6 +465,8 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now()) {
       })));
       let anyUnauthorized = false;
       let anySuccess = false;
+      let anyError = false;
+      let anyNotFound = false;
       for (const { id, res } of results) {
         if (res.unauthorized) {
           anyUnauthorized = true;
@@ -477,12 +479,26 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now()) {
             updatedAt: res.updatedAt,
           };
           remoteCacheDirty = true;
+        } else if (res.reason === 'not_found') {
+          anyNotFound = true;
+        } else {
+          anyError = true;
         }
       }
       if (remoteCacheDirty) {
         await writeJSON(ctx, REMOTE_CACHE_KEY, nextRemoteCache);
       }
-      syncStatus = anyUnauthorized ? 'unauthorized' : (anySuccess ? 'synced' : 'ready');
+      if (anyUnauthorized) {
+        syncStatus = 'unauthorized';
+      } else if (anySuccess) {
+        syncStatus = 'synced';
+      } else if (anyError) {
+        syncStatus = 'error';
+      } else if (anyNotFound) {
+        syncStatus = 'empty';
+      } else {
+        syncStatus = 'disabled';
+      }
     }
   }
 
@@ -798,11 +814,14 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
     children: rows,
   };
 
-  const syncHint = snap.syncStatus === 'synced'
-    ? 'Davflare 已同步'
-    : snap.syncStatus === 'unauthorized'
-      ? '授权未通过·仅本地'
-      : '本地汇总';
+  const syncHintMap = {
+    synced: { full: 'Davflare 已同步', compact: '已同步' },
+    unauthorized: { full: '授权未通过·仅本地', compact: '未授权' },
+    empty: { full: '云端暂无数据', compact: '云端无数据' },
+    error: { full: '同步请求失败', compact: '同步失败' },
+    disabled: { full: '未配置同步', compact: '本地' },
+  };
+  const syncLabels = syncHintMap[snap.syncStatus] || syncHintMap.disabled;
 
   const footer = {
     type: 'stack',
@@ -810,7 +829,7 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
     alignItems: 'center',
     children: [
       makeText(
-        isSmall ? `${snap.dataStatusLabel} · ${snap.syncStatus === 'synced' ? '已同步' : '本地'}` : `${snap.dataStatusLabel} · ${syncHint}`,
+        isSmall ? `${snap.dataStatusLabel} · ${syncLabels.compact}` : `${snap.dataStatusLabel} · ${syncLabels.full}`,
         { size: isLarge ? 11 : 9.5 },
         mutedFg,
       ),

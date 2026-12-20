@@ -1236,3 +1236,37 @@ test('cross-device Davflare auth-code sync: phone uploads full module data, isol
   assert.equal(downloadCount, downloadsBeforeUnconfigured);
   assert.equal(uploadCount, uploadsBeforeUnconfigured);
 });
+
+test('automatic one-time backfill uploads existing valid today snapshot once when sync code is newly added', async () => {
+  const nowMs = Date.parse('2026-12-20T10:15:00+08:00');
+  const todayIso = new Date(nowMs - 60_000).toISOString();
+  const cookiesAt = new Date(nowMs - 3600_000).toISOString();
+  const syncEnv = { TAOBAO_SYNC_CODE: 'egc_tb_backfill', TAOBAO_SYNC_URL: 'https://davflare.anixuan.org' };
+  const storage = createStorage({
+    'taobao.hbqd.cookies': { cookie2: 'tb-c2' },
+    'taobao.hbqd.cookies_updated_at': cookiesAt,
+    'taobao.hbqd.last_success': { at: todayIso, date: '2026-12-20', ok: true, status: 'success', message: '今日已签' },
+    'taobao.hbqd.last_stats': { amount: 42000, cashValue: '4.20' },
+  });
+
+  let uploadCount = 0;
+  let lastPayload = null;
+  const mockHttp = {
+    async get() { throw new Error('should not GET when local state is valid today with auth'); },
+    async post(url, opts) {
+      uploadCount += 1;
+      lastPayload = JSON.parse(opts.body);
+      assert.match(url, /\/api\/egern\/sync\?module=taobao-hbqd-checkin$/);
+      return makeEgernHttpResponse(200, { ok: true });
+    },
+  };
+
+  await buildStatusWidget({ env: syncEnv, storage, http: mockHttp }, nowMs);
+  assert.equal(uploadCount, 1);
+  assert.equal(lastPayload.data.lastStats.amount, 42000);
+  assert.equal(storage.get('taobao.hbqd.last_synced_sig'), `${todayIso}|${cookiesAt}`);
+
+  await buildStatusWidget({ env: syncEnv, storage, http: mockHttp }, nowMs + 60_000);
+  await runScheduledCheckin({ env: syncEnv, storage, http: mockHttp }, { nowMs: nowMs + 120_000 });
+  assert.equal(uploadCount, 1);
+});

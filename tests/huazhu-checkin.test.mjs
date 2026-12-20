@@ -880,3 +880,37 @@ test('huazhu-checkin Davflare auth-code sync: full sync, isolated desktop reuse,
   assert.equal(JSON.parse(localResp.body).syncStatus, 'disabled');
   assert.equal(downloadCount, dlBefore);
 });
+
+test('automatic one-time backfill uploads existing valid today snapshot once when sync code is newly added', async () => {
+  const nowMs = Date.parse('2026-12-20T10:15:00+08:00');
+  const todayIso = new Date(nowMs - 60_000).toISOString();
+  const authAt = new Date(nowMs - 3600_000).toISOString();
+  const syncEnv = { HUAZHU_SYNC_CODE: 'egc_huazhu_backfill', HUAZHU_SYNC_URL: 'https://davflare.anixuan.org' };
+  const storage = createStorage({
+    'huazhu.cookies': { userToken: 'hz-local-token' },
+    'huazhu.auth_updated_at': authAt,
+    'huazhu.last_success': { at: todayIso, date: '2026-12-20', ok: true, status: 'success', message: '今日已签' },
+    'huazhu.last_stats': { memberPoint: 180, yearSignInCount: 12 },
+  });
+
+  let uploadCount = 0;
+  let lastPayload = null;
+  const mockHttp = {
+    async get() { throw new Error('should not GET when local state is valid today with auth'); },
+    async post(url, opts) {
+      uploadCount += 1;
+      lastPayload = JSON.parse(opts.body);
+      assert.match(url, /\/api\/egern\/sync\?module=huazhu-checkin$/);
+      return makeEgernHttpResponse(200, { ok: true });
+    },
+  };
+
+  await buildStatusWidget({ env: syncEnv, storage, http: mockHttp }, nowMs);
+  assert.equal(uploadCount, 1);
+  assert.equal(lastPayload.data.lastStats.memberPoint, 180);
+  assert.equal(storage.get('huazhu.last_synced_sig'), `${todayIso}|${authAt}`);
+
+  await buildStatusWidget({ env: syncEnv, storage, http: mockHttp }, nowMs + 60_000);
+  await runScheduledCheckin({ env: syncEnv, storage, http: mockHttp }, { nowMs: nowMs + 120_000 });
+  assert.equal(uploadCount, 1);
+});

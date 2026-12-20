@@ -50,6 +50,18 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd
 | `TAOBAO_RANDOM_WINDOW` | `08-11` | 随机时间窗口（UTC+8 小时范围 `开始-结束`，如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
 | `TAOBAO_COOKIE` | *(留空)* | 可选备用完整 Cookie 字符串；仅保存在本机模块 Env，在未通过 MITM 捕获到 Cookie 时作兜底覆盖。 |
 | `TAOBAO_POLICY` | *(留空)* | 可选，指定请求 `h5api.m.taobao.com` 使用的 Egern 策略组名称；留空使用默认策略。 |
+| `TAOBAO_SYNC_CODE` | *(留空)* | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备同步；留空时仅在本机使用，不连接 Davflare。 |
+| `TAOBAO_SYNC_URL` | `https://davflare.anixuan.org` | 可选，Davflare 同步服务基础地址；仅在填写 `TAOBAO_SYNC_CODE` 后生效。 |
+
+### 可选：多设备授权同步（Davflare）
+
+如需在多台设备间同步捕获的登录态、页面参数及每日签到结果（手机抓取后电脑可直接复用缓存，次日也可使用同步的登录态刷新）：
+
+1. 登录自建 Davflare 管理后台，打开左侧 **「Egern 同步」**（`#/egern`）页面，点击 **「生成授权码」**。
+2. 在手机和电脑的 Egern 模块 Env 中填写相同的 `TAOBAO_SYNC_CODE`（`TAOBAO_SYNC_URL` 默认已指向 `https://davflare.anixuan.org`）。
+3. **未填写授权码**（或授权码已停用/吊销/过期）时，模块自动保持纯本机 `ctx.storage` 模式正常运行。
+
+授权码仅在验证通过后允许读写对应模块范围的 `/api/egern/sync` 数据；刷新失败时不会覆盖本地或远端最后一次成功结果。授权码本身绝不会写入同步数据或展示页面。
 
 ## 协议与限制说明
 

@@ -139,6 +139,8 @@ test('taobao-hbqd-checkin manifest follows repo naming, MITM, scripting, and wid
     'TAOBAO_RANDOM_WINDOW',
     'TAOBAO_COOKIE',
     'TAOBAO_POLICY',
+    'TAOBAO_SYNC_CODE',
+    'TAOBAO_SYNC_URL',
   ]) {
     assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
   }
@@ -852,4 +854,385 @@ test('regression: null numeric mapping, strict ret/error parsing, getSetCookie &
   assert.equal(jsonpRes.ok, true);
   assert.equal(jsonpRes.amount, 39200);
   assert.equal(jsonpStorage.getJSON('taobao.hbqd.cookies')._m_h5_tk, 'fetchTok999_1797700000000');
+});
+
+test('local ctx.storage cache reuse, corrupted/expired recovery, failure retention, and cross-device isolation boundary', async () => {
+  const nowMs = Date.now();
+  const fmtUtc8 = (ms) => {
+    const d = new Date(ms + 8 * 3600 * 1000);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  };
+  const todayDate = fmtUtc8(nowMs).slice(0, 10);
+  const secretCookie2 = 'dual-secret-cookie2';
+  const secretSg = 'dual-secret-sg';
+  const secretH5 = 'dual-secret-h5tk_1';
+
+  // 1) 损坏缓存（非法日期/时间字段 + 损坏 JSON 字符串）均视为无效/缺失并触发重新抓取
+  const badObj = { ok: true, date: 'invalid-date', at: 'not-a-date', message: 'corrupted' };
+  const badValidity = inspectDailyCacheValidity(badObj, badObj, nowMs);
+  assert.equal(badValidity.isValid, false);
+  assert.equal(badValidity.isExpired, false);
+  assert.equal(badValidity.isMissing, true);
+  assert.equal(badValidity.lastSuccess, null);
+
+  const corruptStorage = createStorage({
+    'taobao.hbqd.cookies': { cookie2: secretCookie2, sgcookie: secretSg, _m_h5_tk: secretH5 },
+    'taobao.hbqd.last_success': '{broken-json',
+    'taobao.hbqd.last_result': badObj,
+  });
+  let recoverCalls = 0;
+  const recoverResp = await taobaoMain({
+    env: { MODE: 'http-checkin' },
+    storage: corruptStorage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/checkin', headers: { Accept: 'text/html' } },
+    notify() {},
+    respond: (p) => p,
+    http: {
+      async get() {
+        recoverCalls += 1;
+        return makeEgernHttpResponse(200, makeSuccessMajorpagePayload());
+      },
+    },
+  });
+  assert.equal(recoverCalls, 1);
+  assert.match(recoverResp.body, /今日签到成功/);
+  assert.equal(corruptStorage.getJSON('taobao.hbqd.last_success').ok, true);
+  assert.equal(corruptStorage.getJSON('taobao.hbqd.last_success').date, todayDate);
+
+  // 2) 单设备本地 ctx.storage 复用（同一设备的网页/小组件/定时任务共享本机缓存，零请求且不含凭据）
+  const localDeviceStorage = createStorage({
+    'taobao.hbqd.cookies': { cookie2: secretCookie2, sgcookie: secretSg, _m_h5_tk: secretH5 },
+  });
+  let fetchCalls = 0;
+  await taobaoMain({
+    env: { MODE: 'http-checkin' },
+    storage: localDeviceStorage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/checkin', headers: { Accept: 'text/html' } },
+    notify() {},
+    respond: (p) => p,
+    http: { async get() { fetchCalls += 1; return makeEgernHttpResponse(200, makeSuccessMajorpagePayload()); } },
+  });
+  assert.equal(fetchCalls, 1);
+
+  for (const key of ['taobao.hbqd.last_success', 'taobao.hbqd.last_result', 'taobao.hbqd.last_stats']) {
+    const serialized = JSON.stringify(localDeviceStorage.getJSON(key));
+    assert.doesNotMatch(serialized, new RegExp(secretCookie2));
+    assert.doesNotMatch(serialized, new RegExp(secretSg));
+    assert.doesNotMatch(serialized, new RegExp(secretH5));
+  }
+
+  let reuseViolations = 0;
+  const noFetchHttp = { async get() { reuseViolations += 1; throw new Error('should reuse local valid cache'); } };
+  const statusLocal = await taobaoMain({
+    env: { MODE: 'http-status' },
+    storage: localDeviceStorage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/status?format=json', headers: {} },
+    respond: (p) => p,
+    http: noFetchHttp,
+  });
+  assert.equal(JSON.parse(statusLocal.body).checkedInToday, true);
+  assert.equal(JSON.parse(statusLocal.body).amount, 39200);
+
+  const widgetLocal = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: localDeviceStorage }, nowMs);
+  assert.match(JSON.stringify(widgetLocal), /今日已签/);
+
+  const checkinLocal = await taobaoMain({
+    env: { MODE: 'http-checkin' },
+    storage: localDeviceStorage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/checkin?format=json', headers: {} },
+    respond: (p) => p,
+    http: noFetchHttp,
+  });
+  assert.equal(JSON.parse(checkinLocal.body).result.reusedCache, true);
+
+  const schedLocal = await runScheduledCheckin({
+    env: { TAOBAO_RANDOM_SCHEDULE: 'false' },
+    storage: localDeviceStorage,
+    http: noFetchHttp,
+  }, { nowMs });
+  assert.equal(schedLocal.skipped, true);
+  assert.equal(schedLocal.reason, 'already_checked_in');
+  assert.equal(reuseViolations, 0);
+
+  // 3) 缓存过期后刷新失败：保留上次成功结果与统计，不覆盖 last_success / last_stats
+  const savedSuccess = localDeviceStorage.getJSON('taobao.hbqd.last_success');
+  const savedStats = localDeviceStorage.getJSON('taobao.hbqd.last_stats');
+  const nextDayMs = nowMs + 24 * 3600 * 1000;
+  await runScheduledCheckin({
+    env: { TAOBAO_RANDOM_SCHEDULE: 'false' },
+    storage: localDeviceStorage,
+    notify() {},
+    http: { async get() { return makeEgernHttpResponse(503, { ret: ['FAIL_SYS_SERVICE_ERROR::服务忙'] }); } },
+  }, { nowMs: nextDayMs });
+  assert.deepEqual(localDeviceStorage.getJSON('taobao.hbqd.last_success'), savedSuccess);
+  assert.deepEqual(localDeviceStorage.getJSON('taobao.hbqd.last_stats'), savedStats);
+  assert.equal(localDeviceStorage.getJSON('taobao.hbqd.last_result').ok, false);
+
+  // 4) 跨设备边界：手机与电脑各自使用独立本地 ctx.storage，当前未接入跨设备同步存储，电脑端无法读到手机缓存
+  const desktopStorage = createStorage({
+    'taobao.hbqd.cookies': { cookie2: secretCookie2, sgcookie: secretSg, _m_h5_tk: secretH5 },
+  });
+  const desktopStatus = await taobaoMain({
+    env: { MODE: 'http-status' },
+    storage: desktopStorage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/status?format=json', headers: {} },
+    respond: (p) => p,
+  });
+  assert.equal(JSON.parse(desktopStatus.body).validityStatus, 'missing');
+
+  let desktopCalls = 0;
+  await runScheduledCheckin({
+    env: { TAOBAO_RANDOM_SCHEDULE: 'false' },
+    storage: desktopStorage,
+    notify() {},
+    http: { async get() { desktopCalls += 1; return makeEgernHttpResponse(200, makeSuccessMajorpagePayload()); } },
+  }, { nowMs });
+  assert.equal(desktopCalls, 1, 'without a real cross-device sync backend, desktop cannot reuse phone local ctx.storage');
+});
+
+test('cross-device Davflare auth-code sync: phone uploads full module data, isolated desktop reuses & refreshes, unauthorized/empty stays local, and failure preserves snapshots', async () => {
+  const nowMs = Date.parse('2026-12-20T09:30:00+08:00');
+  const secretCookie2 = 'phone-secret-cookie2-xyz';
+  const secretSg = 'phone-secret-sg-xyz';
+  const secretH5 = 'phone-secret-h5tk-xyz_1';
+  const syncCode = 'egc_test_auth_code_987654321';
+  const syncBaseUrl = 'https://davflare.anixuan.org';
+  const syncEnv = {
+    TAOBAO_SYNC_URL: `${syncBaseUrl}/`,
+    TAOBAO_SYNC_CODE: syncCode,
+    TAOBAO_RANDOM_SCHEDULE: 'false',
+  };
+
+  // 模拟 Davflare /api/egern/sync 服务端存储（手机与电脑不共享 ctx.storage）
+  const remoteRecords = new Map();
+  let uploadCount = 0;
+  let downloadCount = 0;
+  let taobaoCalls = 0;
+  let failTaobao = false;
+  let rejectCode = false;
+  const uploadedRecords = [];
+
+  const mockHttp = {
+    async get(url, options) {
+      const parsed = new URL(url);
+      if (parsed.origin === syncBaseUrl && parsed.pathname === '/api/egern/sync') {
+        downloadCount += 1;
+        assert.equal(parsed.searchParams.get('module'), 'taobao-hbqd-checkin');
+        const presented = options?.headers?.['X-Egern-Code'] || '';
+        assert.equal(options?.headers?.Authorization, `Bearer ${presented}`);
+        if (rejectCode || presented !== syncCode) {
+          return makeEgernHttpResponse(401, { ok: false, error: 'invalid_code' });
+        }
+        const mod = parsed.searchParams.get('module');
+        if (!remoteRecords.has(mod)) {
+          return makeEgernHttpResponse(404, { ok: false, error: 'not_found' });
+        }
+        return makeEgernHttpResponse(200, remoteRecords.get(mod));
+      }
+      if (parsed.hostname === 'h5api.m.taobao.com') {
+        taobaoCalls += 1;
+        if (failTaobao) {
+          return makeEgernHttpResponse(503, { ret: ['FAIL_SYS_SERVICE_ERROR::服务忙'] });
+        }
+        return makeEgernHttpResponse(200, makeSuccessMajorpagePayload());
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    },
+    async post(url, options) {
+      const parsed = new URL(url);
+      if (parsed.origin === syncBaseUrl && parsed.pathname === '/api/egern/sync') {
+        uploadCount += 1;
+        assert.equal(parsed.searchParams.get('module'), 'taobao-hbqd-checkin');
+        const presented = options?.headers?.['X-Egern-Code'] || '';
+        assert.equal(options?.headers?.Authorization, `Bearer ${presented}`);
+        if (rejectCode || presented !== syncCode) {
+          return makeEgernHttpResponse(401, { ok: false, error: 'invalid_code' });
+        }
+        const rawBody = String(options?.body || '');
+        const bodyObj = JSON.parse(rawBody);
+        uploadedRecords.push({ url, rawBody, bodyObj });
+        remoteRecords.set('taobao-hbqd-checkin', JSON.stringify({
+          ok: true,
+          module: 'taobao-hbqd-checkin',
+          updatedAt: new Date(nowMs).toISOString(),
+          meta: bodyObj.meta,
+          data: bodyObj.data,
+        }));
+        return makeEgernHttpResponse(200, { ok: true, module: 'taobao-hbqd-checkin' });
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    },
+  };
+
+  // 1) 手机端捕获完整登录态与页面参数后签到并上传完整数据（不含授权码本身）
+  const phoneStorage = createStorage();
+  await captureRequest({
+    env: syncEnv,
+    storage: phoneStorage,
+    http: mockHttp,
+    notify() {},
+    request: {
+      url: `https://acs.m.taobao.com/gw/mtop.taobao.irises.hbqd.majorpage/1.0/?data=${encodeURIComponent(JSON.stringify({ pageType: 'hbqd2026', spmb: '99990001' }))}`,
+      headers: { Cookie: `cookie2=${secretCookie2}; sgcookie=${secretSg}; _m_h5_tk=${secretH5}` },
+    },
+  });
+  assert.equal(uploadCount, 1);
+
+  const phoneRes = await checkin(
+    { env: syncEnv, storage: phoneStorage, notify() {}, http: mockHttp },
+    { manual: true, nowMs },
+  );
+  assert.equal(phoneRes.ok, true);
+  assert.equal(taobaoCalls, 1);
+  assert.equal(uploadCount, 2);
+
+  const lastUploaded = uploadedRecords[uploadedRecords.length - 1];
+  assert.doesNotMatch(lastUploaded.rawBody, new RegExp(syncCode));
+  assert.equal(lastUploaded.bodyObj.meta.checkedIn, true);
+  assert.equal(lastUploaded.bodyObj.meta.hasAuth, true);
+  assert.equal(lastUploaded.bodyObj.meta.cookieCount, 3);
+  assert.equal(lastUploaded.bodyObj.data.version, 1);
+  assert.equal(lastUploaded.bodyObj.data.lastSuccess.ok, true);
+  assert.equal(lastUploaded.bodyObj.data.lastStats.amount, 39200);
+  assert.equal(lastUploaded.bodyObj.data.cookies.cookie2, secretCookie2);
+  assert.equal(lastUploaded.bodyObj.data.pageParams.pageType, 'hbqd2026');
+
+  // 2) 电脑端使用完全空白、无淘宝 Cookie 的独立 ctx.storage，通过各入口读取 Davflare 并跳过淘宝请求
+  const desktopWidgetStorage = createStorage();
+  const desktopWidget = await buildStatusWidget(
+    { env: syncEnv, widgetFamily: 'systemMedium', storage: desktopWidgetStorage, http: mockHttp },
+    nowMs,
+  );
+  assert.equal(taobaoCalls, 1);
+  assert.equal(downloadCount, 1);
+  const desktopWidgetJson = JSON.stringify(desktopWidget);
+  assert.match(desktopWidgetJson, /今日已签/);
+  assert.match(desktopWidgetJson, /39200 元宝/);
+  assert.doesNotMatch(desktopWidgetJson, new RegExp(secretCookie2));
+  assert.doesNotMatch(desktopWidgetJson, new RegExp(syncCode));
+  assert.equal(desktopWidgetStorage.getJSON('taobao.hbqd.last_success').ok, true);
+  assert.equal(desktopWidgetStorage.getJSON('taobao.hbqd.last_stats').amount, 39200);
+  assert.equal(desktopWidgetStorage.getJSON('taobao.hbqd.cookies').cookie2, secretCookie2);
+  assert.equal(desktopWidgetStorage.getJSON('taobao.hbqd.page_params').pageType, 'hbqd2026');
+
+  // 2b) 电脑端空 storage 调用 http-status（不泄露 Cookie 或授权码）
+  const desktopStatusStorage = createStorage();
+  const desktopStatusResp = await taobaoMain({
+    env: { ...syncEnv, MODE: 'http-status' },
+    storage: desktopStatusStorage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/status?format=json', headers: {} },
+    respond: (p) => p,
+    http: mockHttp,
+  });
+  assert.doesNotMatch(desktopStatusResp.body, new RegExp(secretCookie2));
+  assert.doesNotMatch(desktopStatusResp.body, new RegExp(syncCode));
+  const desktopStatus = JSON.parse(desktopStatusResp.body);
+  assert.equal(desktopStatus.checkedInToday, true);
+  assert.equal(desktopStatus.amount, 39200);
+  assert.equal(desktopStatus.syncConfigured, true);
+  assert.equal(desktopStatus.syncStatus, 'synced');
+  assert.equal(taobaoCalls, 1);
+
+  // 2c) 电脑端空 storage 调用 http-checkin（复用远端缓存，0 次淘宝请求）
+  const desktopCheckinStorage = createStorage();
+  const savedDateNow = Date.now;
+  let desktopCheckinResp;
+  try {
+    Date.now = () => nowMs;
+    desktopCheckinResp = await taobaoMain({
+      env: { ...syncEnv, MODE: 'http-checkin' },
+      storage: desktopCheckinStorage,
+      request: { url: 'https://h5api.m.taobao.com/__egern/checkin?format=json', headers: {} },
+      respond: (p) => p,
+      http: mockHttp,
+    });
+  } finally {
+    Date.now = savedDateNow;
+  }
+  const desktopCheckinBody = JSON.parse(desktopCheckinResp.body);
+  assert.equal(desktopCheckinBody.result.reusedCache, true);
+  assert.equal(desktopCheckinBody.result.cached, true);
+  assert.equal(desktopCheckinBody.result.fromRemoteCache, true);
+  assert.equal(taobaoCalls, 1);
+
+  // 2d) 电脑端空 storage 调用 runScheduledCheckin（跳过淘宝请求）
+  const desktopSchedStorage = createStorage();
+  const desktopSched = await runScheduledCheckin(
+    { env: syncEnv, storage: desktopSchedStorage, http: mockHttp },
+    { nowMs },
+  );
+  assert.equal(desktopSched.skipped, true);
+  assert.equal(desktopSched.reason, 'already_checked_in');
+  assert.equal(desktopSched.fromRemoteCache, true);
+  assert.equal(taobaoCalls, 1);
+
+  // 3) 远端快照损坏时忽略并回退到淘宝抓取
+  for (const badPayload of [
+    '{corrupted-json',
+    JSON.stringify({ ok: true, data: { version: 99, lastSuccess: lastUploaded.bodyObj.data.lastSuccess } }),
+    JSON.stringify({ ok: true, data: { version: 1, lastSuccess: { ok: true, date: 'bad-date', at: 'invalid' } } }),
+  ]) {
+    remoteRecords.set('taobao-hbqd-checkin', badPayload);
+    const freshStorage = createStorage({
+      'taobao.hbqd.cookies': { cookie2: secretCookie2, sgcookie: secretSg, _m_h5_tk: secretH5 },
+    });
+    const beforeCalls = taobaoCalls;
+    const beforeUploads = uploadCount;
+    const fallbackRes = await runScheduledCheckin(
+      { env: syncEnv, storage: freshStorage, notify() {}, http: mockHttp },
+      { nowMs },
+    );
+    assert.equal(fallbackRes.ok, true);
+    assert.equal(taobaoCalls, beforeCalls + 1);
+    assert.equal(uploadCount, beforeUploads + 1);
+  }
+
+  // 4) 次日：空白电脑端自动从 Davflare 拉取 Cookie 尝试刷新；刷新失败时不覆盖本地与远端成功快照
+  const savedRemoteSnapshot = remoteRecords.get('taobao-hbqd-checkin');
+  const savedLocalSuccess = desktopWidgetStorage.getJSON('taobao.hbqd.last_success');
+  const savedLocalStats = desktopWidgetStorage.getJSON('taobao.hbqd.last_stats');
+  const uploadsBeforeFail = uploadCount;
+  failTaobao = true;
+  const nextDayMs = nowMs + 24 * 3600 * 1000;
+  const failedRefresh = await runScheduledCheckin(
+    { env: syncEnv, storage: desktopWidgetStorage, notify() {}, http: mockHttp },
+    { nowMs: nextDayMs },
+  );
+  assert.equal(failedRefresh.ok, false);
+  assert.equal(uploadCount, uploadsBeforeFail, 'failed refresh must not upload or overwrite remote snapshot');
+  assert.equal(remoteRecords.get('taobao-hbqd-checkin'), savedRemoteSnapshot);
+  assert.deepEqual(desktopWidgetStorage.getJSON('taobao.hbqd.last_success'), savedLocalSuccess);
+  assert.deepEqual(desktopWidgetStorage.getJSON('taobao.hbqd.last_stats'), savedLocalStats);
+  assert.equal(desktopWidgetStorage.getJSON('taobao.hbqd.last_result').ok, false);
+
+  // 5) 授权码无效或被停用（401）时优雅降级为本地模式
+  rejectCode = true;
+  const unauthStorage = createStorage();
+  const unauthStatus = await taobaoMain({
+    env: { ...syncEnv, MODE: 'http-status' },
+    storage: unauthStorage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/status?format=json', headers: {} },
+    respond: (p) => p,
+    http: mockHttp,
+  });
+  const unauthBody = JSON.parse(unauthStatus.body);
+  assert.equal(unauthBody.syncConfigured, true);
+  assert.equal(unauthBody.syncStatus, 'unauthorized');
+  rejectCode = false;
+
+  // 6) 未填写授权码（仅配置 URL 或全部留空）时保持纯本地模式，不请求 Davflare
+  const downloadsBeforeUnconfigured = downloadCount;
+  const uploadsBeforeUnconfigured = uploadCount;
+  const localOnlyStatus = await taobaoMain({
+    env: { TAOBAO_SYNC_URL: syncBaseUrl, MODE: 'http-status' },
+    storage: createStorage(),
+    request: { url: 'https://h5api.m.taobao.com/__egern/status?format=json', headers: {} },
+    respond: (p) => p,
+    http: mockHttp,
+  });
+  assert.equal(JSON.parse(localOnlyStatus.body).syncConfigured, false);
+  assert.equal(JSON.parse(localOnlyStatus.body).syncStatus, 'disabled');
+  assert.equal(downloadCount, downloadsBeforeUnconfigured);
+  assert.equal(uploadCount, uploadsBeforeUnconfigured);
 });

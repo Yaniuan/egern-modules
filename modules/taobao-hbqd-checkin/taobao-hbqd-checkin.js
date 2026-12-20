@@ -29,10 +29,18 @@ const SETTINGS = {
   randomWindow: 'TAOBAO_RANDOM_WINDOW',
   cookieEnv: 'TAOBAO_COOKIE',
   policy: 'TAOBAO_POLICY',
+  syncUrl: 'TAOBAO_SYNC_URL',
+  syncCode: 'TAOBAO_SYNC_CODE',
 };
+
+const SYNC_MODULE_ID = 'taobao-hbqd-checkin';
+const DEFAULT_SYNC_URL = 'https://davflare.anixuan.org';
+const SYNC_SCHEMA_VERSION = 1;
+const SYNC_HTTP_TIMEOUT_MS = 8000;
 
 const KEYS = {
   cookies: 'taobao.hbqd.cookies',
+  cookiesUpdatedAt: 'taobao.hbqd.cookies_updated_at',
   pageParams: 'taobao.hbqd.page_params',
   lastResult: 'taobao.hbqd.last_result',
   lastSuccess: 'taobao.hbqd.last_success',
@@ -40,6 +48,7 @@ const KEYS = {
   dailyPlan: 'taobao.hbqd.daily_plan',
   captureNoticeState: 'taobao.hbqd.capture_notice_state',
   captureCompleteness: 'taobao.hbqd.capture_completeness',
+  syncStatus: 'taobao.hbqd.sync_status',
 };
 const DEFAULT_RANDOM_WINDOW = '08-11';
 const MAX_JITTER_SEC = 14;
@@ -106,15 +115,361 @@ async function getOrCreateDailyPlan(ctx, nowMs, randomFn = Math.random) {
   return plan;
 }
 
+function normalizeUsableSuccessRecord(record) {
+  if (!record || typeof record !== 'object' || record.ok !== true) return null;
+  const hasValidDate = typeof record.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(record.date)
+    && Number.isFinite(Date.parse(`${record.date}T00:00:00+08:00`));
+  const hasValidAt = typeof record.at === 'string' && Number.isFinite(Date.parse(record.at));
+  return hasValidDate || hasValidAt ? record : null;
+}
+
+function getSyncConfig(ctx) {
+  const code = getEnvString(ctx, SETTINGS.syncCode);
+  if (!code) return null;
+
+  const rawUrl = getEnvString(ctx, SETTINGS.syncUrl) || DEFAULT_SYNC_URL;
+  if (!/^https?:\/\//i.test(rawUrl)) return null;
+
+  const baseUrl = rawUrl.replace(/\/+$/, '');
+  return {
+    baseUrl,
+    code,
+    moduleId: SYNC_MODULE_ID,
+  };
+}
+
+function sanitizeSyncCookies(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const clean = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const k = String(key || '').trim();
+    if (!k || value === null || value === undefined || value === '') continue;
+    clean[k] = String(value);
+  }
+  return Object.keys(clean).length > 0 ? clean : null;
+}
+
+function sanitizeSyncPageParams(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const clean = {};
+  for (const key of ['pageType', 'spmb', 'source', 'helpWay']) {
+    if (typeof raw[key] === 'string') {
+      clean[key] = raw[key];
+    }
+  }
+  return Object.keys(clean).length > 0 ? clean : null;
+}
+
+function sanitizeOptionalString(value) {
+  if (value === null || value === undefined || value === '') return null;
+  return String(value);
+}
+
+function redactSyncSecret(text, secret) {
+  const out = String(text ?? '');
+  if (!secret || !out.includes(secret)) return out;
+  return out.split(secret).join('***');
+}
+
+function sanitizeSyncSuccessRecord(record, secret = '') {
+  const valid = normalizeUsableSuccessRecord(record);
+  if (!valid) return null;
+  const atMs = typeof valid.at === 'string' ? Date.parse(valid.at) : NaN;
+  const hasValidDate = typeof valid.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(valid.date)
+    && Number.isFinite(Date.parse(`${valid.date}T00:00:00+08:00`));
+  const date = hasValidDate
+    ? valid.date
+    : (Number.isFinite(atMs) ? formatUtc8(atMs).slice(0, 10) : '');
+  const at = Number.isFinite(atMs)
+    ? new Date(atMs).toISOString()
+    : new Date(`${date}T00:00:00+08:00`).toISOString();
+  const message = redactSyncSecret(sanitizeMessage(valid.message, ''), secret);
+
+  return {
+    at,
+    date,
+    ok: true,
+    status: typeof valid.status === 'string' && valid.status ? valid.status : 'success',
+    alreadySignedIn: Boolean(valid.alreadySignedIn),
+    currentProgress: parseFiniteNumber(valid.currentProgress),
+    totalProgress: parseFiniteNumber(valid.totalProgress),
+    rewardText: redactSyncSecret(typeof valid.rewardText === 'string' ? valid.rewardText : '', secret),
+    amount: parseFiniteNumber(valid.amount),
+    cashValue: sanitizeOptionalString(valid.cashValue),
+    hongbaoValue: sanitizeOptionalString(valid.hongbaoValue),
+    message,
+  };
+}
+
+function sanitizeSyncStatsRecord(stats) {
+  if (!stats || typeof stats !== 'object') return null;
+  return {
+    autoSign: Boolean(stats.autoSign),
+    signStatus: typeof stats.signStatus === 'string' ? stats.signStatus : '',
+    currentProgress: parseFiniteNumber(stats.currentProgress),
+    totalProgress: parseFiniteNumber(stats.totalProgress),
+    rewardText: typeof stats.rewardText === 'string' ? stats.rewardText : '',
+    popHongbao: typeof stats.popHongbao === 'string' ? stats.popHongbao : '',
+    amount: parseFiniteNumber(stats.amount),
+    cashValue: sanitizeOptionalString(stats.cashValue),
+    cashValueUnit: typeof stats.cashValueUnit === 'string' && stats.cashValueUnit ? stats.cashValueUnit : '元',
+    hongbaoValue: sanitizeOptionalString(stats.hongbaoValue),
+    hongbaoValueUnit: typeof stats.hongbaoValueUnit === 'string' && stats.hongbaoValueUnit ? stats.hongbaoValueUnit : '元',
+    progressPercent: sanitizeOptionalString(stats.progressPercent),
+    targetValue: sanitizeOptionalString(stats.targetValue),
+    leftTarget: sanitizeOptionalString(stats.leftTarget),
+    leftTargetUnit: typeof stats.leftTargetUnit === 'string' && stats.leftTargetUnit ? stats.leftTargetUnit : '个',
+  };
+}
+
+function buildSyncPayload({
+  lastSuccess = null,
+  lastStats = null,
+  pageParams = null,
+  cookies = null,
+  cookiesUpdatedAt = null,
+  nowMs = Date.now(),
+  secret = '',
+}) {
+  const cleanSuccess = sanitizeSyncSuccessRecord(lastSuccess, secret);
+  const cleanStats = sanitizeSyncStatsRecord(lastStats);
+  const cleanPageParams = sanitizeSyncPageParams(pageParams);
+  const cleanCookies = sanitizeSyncCookies(cookies);
+  if (!cleanSuccess && !cleanCookies && !cleanPageParams) return null;
+
+  const cookieCount = cleanCookies ? Object.keys(cleanCookies).length : 0;
+  const hasAuth = Boolean(cleanCookies && cleanCookies.cookie2);
+  const updatedAt = new Date(nowMs).toISOString();
+  const cookiesAtMs = typeof cookiesUpdatedAt === 'string' ? Date.parse(cookiesUpdatedAt) : NaN;
+  const cleanCookiesUpdatedAt = cleanCookies
+    ? (Number.isFinite(cookiesAtMs) ? new Date(cookiesAtMs).toISOString() : updatedAt)
+    : null;
+  const date = cleanSuccess?.date || null;
+  const summary = cleanSuccess?.message || (hasAuth ? `已同步登录态（${cookieCount} 项 Cookie）` : null);
+
+  return {
+    meta: {
+      date,
+      summary,
+      checkedIn: Boolean(cleanSuccess),
+      hasAuth,
+      cookieCount,
+    },
+    data: {
+      version: SYNC_SCHEMA_VERSION,
+      updatedAt,
+      date,
+      lastSuccess: cleanSuccess,
+      lastStats: cleanStats,
+      pageParams: cleanPageParams,
+      cookies: cleanCookies,
+      cookiesUpdatedAt: cleanCookiesUpdatedAt,
+    },
+  };
+}
+
+function parseRemoteSyncSnapshot(rawText, secret = '') {
+  if (typeof rawText !== 'string' || !rawText.trim()) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+
+  const payload = (parsed.ok === true && parsed.data && typeof parsed.data === 'object')
+    ? parsed.data
+    : parsed;
+  if (!payload || typeof payload !== 'object' || payload.version !== SYNC_SCHEMA_VERSION) {
+    return null;
+  }
+
+  const lastSuccess = sanitizeSyncSuccessRecord(payload.lastSuccess, secret);
+  const lastStats = sanitizeSyncStatsRecord(payload.lastStats);
+  const pageParams = sanitizeSyncPageParams(payload.pageParams);
+  const cookies = sanitizeSyncCookies(payload.cookies);
+  if (!lastSuccess && !cookies && !pageParams) return null;
+
+  const updatedAtMs = typeof payload.updatedAt === 'string' ? Date.parse(payload.updatedAt) : NaN;
+  const updatedAt = Number.isFinite(updatedAtMs)
+    ? new Date(updatedAtMs).toISOString()
+    : (lastSuccess?.at || new Date().toISOString());
+  const cookiesAtMs = typeof payload.cookiesUpdatedAt === 'string' ? Date.parse(payload.cookiesUpdatedAt) : NaN;
+  const cookiesUpdatedAt = cookies
+    ? (Number.isFinite(cookiesAtMs) ? new Date(cookiesAtMs).toISOString() : updatedAt)
+    : null;
+
+  return { lastSuccess, lastStats, pageParams, cookies, cookiesUpdatedAt, updatedAt };
+}
+
+function getSuccessTimestampMs(record) {
+  const valid = normalizeUsableSuccessRecord(record);
+  if (!valid) return -Infinity;
+  const atMs = typeof valid.at === 'string' ? Date.parse(valid.at) : NaN;
+  if (Number.isFinite(atMs)) return atMs;
+  const dayMs = typeof valid.date === 'string' ? Date.parse(`${valid.date}T00:00:00+08:00`) : NaN;
+  return Number.isFinite(dayMs) ? dayMs : -Infinity;
+}
+
+function parseTimestampMs(iso) {
+  if (typeof iso !== 'string' || !iso) return -Infinity;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : -Infinity;
+}
+
+/**
+ * 从可选的 Davflare 授权同步接口拉取模块数据（含签到结果、统计、页面参数与登录态），按时间戳增量回填本地。
+ */
+export async function pullRemoteCache(ctx, nowMs = Date.now()) {
+  const config = getSyncConfig(ctx);
+  if (!config || !ctx?.http || typeof ctx.http.get !== 'function') {
+    return { used: false, updatedLocal: false, unauthorized: false, reason: 'unconfigured' };
+  }
+  try {
+    const url = `${config.baseUrl}/api/egern/sync?module=${encodeURIComponent(config.moduleId)}`;
+    const resp = await ctx.http.get(url, {
+      headers: {
+        Authorization: `Bearer ${config.code}`,
+        'X-Egern-Code': config.code,
+        Accept: 'application/json',
+      },
+      timeout: SYNC_HTTP_TIMEOUT_MS,
+    });
+    const status = Number(resp?.status);
+    if (status === 401 || status === 403) {
+      await storageSet(ctx, KEYS.syncStatus, 'unauthorized');
+      return { used: false, updatedLocal: false, unauthorized: true, reason: 'unauthorized' };
+    }
+    if (!isHttpSuccess(resp)) {
+      return {
+        used: false,
+        updatedLocal: false,
+        unauthorized: false,
+        reason: status === 404 ? 'not_found' : `http_${status || 'error'}`,
+      };
+    }
+    const rawText = await readBodyTextSafe(resp);
+    const snapshot = parseRemoteSyncSnapshot(rawText, config.code);
+    if (!snapshot) {
+      return { used: false, updatedLocal: false, unauthorized: false, reason: 'invalid_snapshot' };
+    }
+
+    let updatedLocal = false;
+    let validToday = false;
+
+    if (snapshot.lastSuccess) {
+      const localSuccess = normalizeUsableSuccessRecord(await readJSON(ctx, KEYS.lastSuccess, null));
+      const remoteTs = getSuccessTimestampMs(snapshot.lastSuccess);
+      const localTs = getSuccessTimestampMs(localSuccess);
+      const remoteValidity = inspectDailyCacheValidity(snapshot.lastSuccess, null, nowMs);
+      validToday = remoteValidity.isValid;
+      if (!localSuccess || remoteTs > localTs) {
+        await writeJSON(ctx, KEYS.lastSuccess, snapshot.lastSuccess);
+        if (snapshot.lastStats) {
+          await writeJSON(ctx, KEYS.lastStats, snapshot.lastStats);
+        }
+        if (remoteValidity.isValid) {
+          await writeJSON(ctx, KEYS.lastResult, snapshot.lastSuccess);
+        }
+        updatedLocal = true;
+      }
+    }
+
+    if (snapshot.cookies && snapshot.cookies.cookie2) {
+      const localCookies = await readJSON(ctx, KEYS.cookies, null);
+      const localHasCookie2 = Boolean(localCookies && typeof localCookies === 'object' && localCookies.cookie2);
+      const localCookiesTs = parseTimestampMs(await storageGet(ctx, KEYS.cookiesUpdatedAt, ''));
+      const remoteCookiesTs = parseTimestampMs(snapshot.cookiesUpdatedAt);
+      if (!localHasCookie2 || remoteCookiesTs > localCookiesTs) {
+        await writeJSON(ctx, KEYS.cookies, snapshot.cookies);
+        await storageSet(ctx, KEYS.cookiesUpdatedAt, snapshot.cookiesUpdatedAt || snapshot.updatedAt);
+        updatedLocal = true;
+      }
+    }
+
+    if (snapshot.pageParams) {
+      const localParams = await readJSON(ctx, KEYS.pageParams, null);
+      const hasLocalParams = Boolean(localParams && typeof localParams === 'object' && Object.keys(localParams).length > 0);
+      if (!hasLocalParams || updatedLocal) {
+        await writeJSON(ctx, KEYS.pageParams, { ...DEFAULT_PAGE_PARAMS, ...snapshot.pageParams });
+        updatedLocal = true;
+      }
+    }
+
+    await storageSet(ctx, KEYS.syncStatus, 'synced');
+    return { used: true, updatedLocal, unauthorized: false, validToday, snapshot };
+  } catch {
+    return { used: false, updatedLocal: false, unauthorized: false, reason: 'network_error' };
+  }
+}
+
+/**
+ * 通过授权码将模块所需数据（签到结果、统计、页面参数、登录态 Cookie）上传至 Davflare；绝不包含授权码本身。
+ */
+export async function pushRemoteCache(ctx, lastSuccess = null, lastStats = null, nowMs = Date.now()) {
+  const config = getSyncConfig(ctx);
+  if (!config || !ctx?.http || typeof ctx.http.post !== 'function') {
+    return { uploaded: false, reason: 'unconfigured' };
+  }
+  const cookies = await readJSON(ctx, KEYS.cookies, null);
+  const cookiesUpdatedAt = await storageGet(ctx, KEYS.cookiesUpdatedAt, '');
+  const pageParams = await readJSON(ctx, KEYS.pageParams, null);
+  const payload = buildSyncPayload({
+    lastSuccess,
+    lastStats,
+    pageParams,
+    cookies,
+    cookiesUpdatedAt,
+    nowMs,
+    secret: config.code,
+  });
+  if (!payload) {
+    return { uploaded: false, reason: 'empty_payload' };
+  }
+  try {
+    const url = `${config.baseUrl}/api/egern/sync?module=${encodeURIComponent(config.moduleId)}`;
+    const resp = await ctx.http.post(url, {
+      headers: {
+        Authorization: `Bearer ${config.code}`,
+        'X-Egern-Code': config.code,
+        'Content-Type': 'application/json; charset=utf-8',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+      timeout: SYNC_HTTP_TIMEOUT_MS,
+    });
+    const status = Number(resp?.status);
+    if (status === 401 || status === 403) {
+      await storageSet(ctx, KEYS.syncStatus, 'unauthorized');
+      return { uploaded: false, unauthorized: true, reason: 'unauthorized' };
+    }
+    if (!isHttpSuccess(resp)) {
+      return { uploaded: false, reason: `http_${status || 'error'}` };
+    }
+    await storageSet(ctx, KEYS.syncStatus, 'synced');
+    return { uploaded: true, status };
+  } catch {
+    return { uploaded: false, reason: 'network_error' };
+  }
+}
+
 /**
  * 统一判定每日签到缓存有效期（按 UTC+8 自然日计，次日 00:00 过期）。
  */
 export function inspectDailyCacheValidity(lastSuccess, lastResult, nowMs = Date.now()) {
   const todayDate = formatUtc8(nowMs).slice(0, 10);
   const dayStartMs = getUtc8DayStartMs(nowMs);
-  const effectiveSuccess = lastSuccess?.ok ? lastSuccess : (lastResult?.ok ? lastResult : null);
+  const effectiveSuccess = normalizeUsableSuccessRecord(lastSuccess) || normalizeUsableSuccessRecord(lastResult);
   const successAtMs = effectiveSuccess?.at ? Date.parse(effectiveSuccess.at) : NaN;
-  const successDate = effectiveSuccess?.date || (Number.isFinite(successAtMs) ? formatUtc8(successAtMs).slice(0, 10) : '');
+  const hasValidSuccessDate = typeof effectiveSuccess?.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(effectiveSuccess.date)
+    && Number.isFinite(Date.parse(`${effectiveSuccess.date}T00:00:00+08:00`));
+  const successDate = hasValidSuccessDate
+    ? effectiveSuccess.date
+    : (Number.isFinite(successAtMs) ? formatUtc8(successAtMs).slice(0, 10) : '');
   const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
   const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
 
@@ -187,13 +542,23 @@ export async function runScheduledCheckin(ctx, options = {}) {
     return { skipped: true, reason: 'disabled' };
   }
 
-  const lastSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
-  const lastResult = await readJSON(ctx, KEYS.lastResult, null);
-  const validity = inspectDailyCacheValidity(lastSuccess, lastResult, nowMs);
-  const todayDate = validity.todayDate;
+  let lastSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+  let lastResult = await readJSON(ctx, KEYS.lastResult, null);
+  let validity = inspectDailyCacheValidity(lastSuccess, lastResult, nowMs);
   if (validity.isValid) {
-    return { skipped: true, reason: 'already_checked_in', date: todayDate };
+    return { skipped: true, reason: 'already_checked_in', date: validity.todayDate };
   }
+
+  const remote = await pullRemoteCache(ctx, nowMs);
+  if (remote.updatedLocal) {
+    lastSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+    lastResult = await readJSON(ctx, KEYS.lastResult, null);
+    validity = inspectDailyCacheValidity(lastSuccess, lastResult, nowMs);
+    if (validity.isValid) {
+      return { skipped: true, reason: 'already_checked_in', date: validity.todayDate, fromRemoteCache: true };
+    }
+  }
+  const todayDate = validity.todayDate;
 
   if (settingEnabled(ctx, SETTINGS.randomSchedule, true)) {
     const plan = await getOrCreateDailyPlan(ctx, nowMs, randomFn);
@@ -514,6 +879,7 @@ async function mergeCookieHeaders(ctx, cookieHeaders) {
   }
   if (changed) {
     await writeJSON(ctx, KEYS.cookies, jar);
+    await storageSet(ctx, KEYS.cookiesUpdatedAt, new Date().toISOString());
   }
   return changed;
 }
@@ -524,6 +890,7 @@ async function mergeSetCookies(ctx, setCookieHeaders) {
   const changed = applySetCookiesToJar(setCookieHeaders, jar);
   if (changed) {
     await writeJSON(ctx, KEYS.cookies, jar);
+    await storageSet(ctx, KEYS.cookiesUpdatedAt, new Date().toISOString());
   }
   return jar;
 }
@@ -677,7 +1044,7 @@ export async function captureRequest(ctx) {
   if (!request || !isTaobaoHbqdURL(request.url)) return;
 
   const cookieHeaders = getHeader(request.headers, 'cookie') || [];
-  await mergeCookieHeaders(ctx, cookieHeaders);
+  const cookieChanged = await mergeCookieHeaders(ctx, cookieHeaders);
 
   const pageParams = extractPageParamsFromUrl(request.url);
   if (pageParams) {
@@ -690,6 +1057,16 @@ export async function captureRequest(ctx) {
   }
 
   await notifyCaptureState(ctx);
+  if (cookieChanged || pageParams) {
+    const auth = await buildEffectiveAuth(ctx);
+    if (auth.isComplete) {
+      await pushRemoteCache(
+        ctx,
+        await readJSON(ctx, KEYS.lastSuccess, null),
+        await readJSON(ctx, KEYS.lastStats, null),
+      );
+    }
+  }
 }
 
 /**
@@ -699,8 +1076,20 @@ export async function captureResponseCookie(ctx) {
   if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
   const response = ctx?.response;
   if (!response) return;
+  const prevUpdatedAt = await storageGet(ctx, KEYS.cookiesUpdatedAt, '');
   await mergeSetCookies(ctx, getHeader(response.headers, 'set-cookie'));
+  const nextUpdatedAt = await storageGet(ctx, KEYS.cookiesUpdatedAt, '');
   await notifyCaptureState(ctx);
+  if (nextUpdatedAt && nextUpdatedAt !== prevUpdatedAt) {
+    const auth = await buildEffectiveAuth(ctx);
+    if (auth.isComplete) {
+      await pushRemoteCache(
+        ctx,
+        await readJSON(ctx, KEYS.lastSuccess, null),
+        await readJSON(ctx, KEYS.lastStats, null),
+      );
+    }
+  }
 }
 
 function isHttpSuccess(response) {
@@ -904,7 +1293,13 @@ export async function checkin(ctx, options = {}) {
   const dateStr = formatUtc8(nowMs).slice(0, 10);
   const atIso = new Date(nowMs).toISOString();
 
-  const auth = await buildEffectiveAuth(ctx);
+  let auth = await buildEffectiveAuth(ctx);
+  if (!auth.hasCookie2 && getSyncConfig(ctx)) {
+    const pulled = await pullRemoteCache(ctx, nowMs);
+    if (pulled.updatedLocal) {
+      auth = await buildEffectiveAuth(ctx);
+    }
+  }
   if (!auth.hasCookie2) {
     return recordAndNotify(
       ctx,
@@ -1044,7 +1439,7 @@ export async function checkin(ctx, options = {}) {
     const progressPart = detailParts.length ? `（${detailParts.join('，')}）` : '';
     const message = `${head}${progressPart} · ${balanceSummary}`;
 
-    return recordAndNotify(
+    const saved = await recordAndNotify(
       ctx,
       {
         at: atIso,
@@ -1062,6 +1457,8 @@ export async function checkin(ctx, options = {}) {
       },
       { manual, notifyTitle: '淘宝红包每日签到' },
     );
+    await pushRemoteCache(ctx, saved, stats, nowMs);
+    return saved;
   }
 
   const fallbackErr = sanitizeMessage(
@@ -1088,16 +1485,26 @@ export async function checkin(ctx, options = {}) {
 }
 
 async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null) {
-  const auth = await buildEffectiveAuth(ctx);
-  const storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
-  const lastResult = overrideResult || (await readJSON(ctx, KEYS.lastResult, null));
-  const stats = await readJSON(ctx, KEYS.lastStats, {});
+  let auth = await buildEffectiveAuth(ctx);
+  let storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+  let lastResult = overrideResult || (await readJSON(ctx, KEYS.lastResult, null));
+  let stats = await readJSON(ctx, KEYS.lastStats, {});
   const dailyPlan = await readJSON(ctx, KEYS.dailyPlan, null);
   const randomEnabled = settingEnabled(ctx, SETTINGS.randomSchedule, true);
   const randomWindow = parseRandomWindow(getEnvString(ctx, SETTINGS.randomWindow)).key;
 
   const effectiveLastSuccessArg = overrideResult?.ok === true ? overrideResult : storedSuccess;
-  const validity = inspectDailyCacheValidity(effectiveLastSuccessArg, lastResult, nowMs);
+  let validity = inspectDailyCacheValidity(effectiveLastSuccessArg, lastResult, nowMs);
+  if (!overrideResult && (!validity.isValid || !auth.hasCookie2)) {
+    const remote = await pullRemoteCache(ctx, nowMs);
+    if (remote.updatedLocal) {
+      auth = await buildEffectiveAuth(ctx);
+      storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+      lastResult = await readJSON(ctx, KEYS.lastResult, null);
+      stats = await readJSON(ctx, KEYS.lastStats, {});
+      validity = inspectDailyCacheValidity(storedSuccess, lastResult, nowMs);
+    }
+  }
   const {
     todayDate,
     checkedInToday,
@@ -1192,6 +1599,10 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
   const progressText = formatProgressText(stats);
   const balanceSummary = formatBalanceSummary(stats);
 
+  const syncConfigured = Boolean(getSyncConfig(ctx));
+  const storedSyncStatus = syncConfigured ? await storageGet(ctx, KEYS.syncStatus, '') : '';
+  const syncStatus = !syncConfigured ? 'disabled' : (storedSyncStatus || 'ready');
+
   return {
     hasCookie2: auth.hasCookie2,
     hasCompanion: auth.hasCompanion,
@@ -1227,6 +1638,8 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     plannedTime,
     randomScheduleEnabled: randomEnabled,
     randomWindow,
+    syncConfigured,
+    syncStatus,
   };
 }
 
@@ -1618,16 +2031,29 @@ export default async function (ctx = {}) {
   if (mode === 'http-checkin') {
     const nowMs = Date.now();
     const force = /[?&]force=(?:1|true)(?:&|$)/i.test(String(ctx?.request?.url || ''));
-    const storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
-    const storedResult = await readJSON(ctx, KEYS.lastResult, null);
-    const preValidity = inspectDailyCacheValidity(storedSuccess, storedResult, nowMs);
+    let storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+    let storedResult = await readJSON(ctx, KEYS.lastResult, null);
+    let preValidity = inspectDailyCacheValidity(storedSuccess, storedResult, nowMs);
+    let fromRemoteCache = false;
+    if (!preValidity.isValid && !force) {
+      const remote = await pullRemoteCache(ctx, nowMs);
+      if (remote.updatedLocal) {
+        storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+        storedResult = await readJSON(ctx, KEYS.lastResult, null);
+        preValidity = inspectDailyCacheValidity(storedSuccess, storedResult, nowMs);
+        if (preValidity.isValid) fromRemoteCache = true;
+      }
+    }
     let actionResult;
     if (preValidity.isValid && !force) {
       actionResult = {
         ...preValidity.lastSuccess,
         reusedCache: true,
         cached: true,
-        bannerMessage: `今日数据仍在有效期内，已复用缓存（未重复抓取）：${preValidity.lastSuccess.message}`,
+        fromRemoteCache,
+        bannerMessage: fromRemoteCache
+          ? `已从跨设备同步缓存复用今日数据（未重复抓取）：${preValidity.lastSuccess.message}`
+          : `今日数据仍在有效期内，已复用缓存（未重复抓取）：${preValidity.lastSuccess.message}`,
       };
     } else {
       try {

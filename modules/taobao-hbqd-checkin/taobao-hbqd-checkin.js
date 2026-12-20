@@ -361,6 +361,11 @@ function getEnvString(ctx, name) {
 function getHeader(headers, name) {
   if (!headers) return null;
   try {
+    const lower = name.toLowerCase();
+    if (lower === 'set-cookie' && typeof headers.getSetCookie === 'function') {
+      const setCookies = headers.getSetCookie();
+      if (Array.isArray(setCookies) && setCookies.length > 0) return setCookies;
+    }
     if (typeof headers.getAll === 'function') {
       const values = headers.getAll(name);
       if (Array.isArray(values) && values.length > 0) return values;
@@ -369,7 +374,6 @@ function getHeader(headers, name) {
       const value = headers.get(name);
       if (value) return [value];
     }
-    const lower = name.toLowerCase();
     const matchedKey = Object.keys(headers).find((k) => k.toLowerCase() === lower);
     const value = matchedKey ? headers[matchedKey] : undefined;
     return value == null ? null : Array.isArray(value) ? value : [String(value)];
@@ -604,10 +608,20 @@ async function notifyCaptureState(ctx) {
 }
 
 function parseJsonSafe(rawText) {
-  if (typeof rawText !== 'string' || !rawText.trim()) return null;
+  if (typeof rawText !== 'string') return null;
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
   try {
-    return JSON.parse(rawText);
+    return JSON.parse(trimmed);
   } catch {
+    const jsonpMatch = trimmed.match(/^[a-zA-Z_$][\w$]*\s*\(([\s\S]*)\)\s*;?$/);
+    if (jsonpMatch) {
+      try {
+        return JSON.parse(jsonpMatch[1]);
+      } catch {
+        return null;
+      }
+    }
     return null;
   }
 }
@@ -714,6 +728,11 @@ function extractRetString(payload) {
   return payload.ret.map((r) => String(r || '')).join(' | ');
 }
 
+function isSuccessRetPayload(payload) {
+  if (!payload || !Array.isArray(payload.ret)) return false;
+  return payload.ret.some((r) => /^SUCCESS(?::|$)/i.test(String(r || '').trim()));
+}
+
 function isTokenRefreshRet(retStr) {
   return /FAIL_SYS_TOKEN_(?:EMPTY|EXOIRED|EXPIRED)|TOKEN_EMPTY|TOKEN_EXOIRED|TOKEN_EXPIRED/i.test(retStr);
 }
@@ -765,10 +784,19 @@ function buildHttpOptions(ctx, cookieHeader) {
   return options;
 }
 
+function parseFiniteNumber(value) {
+  if (value === null || value === undefined || typeof value === 'boolean') return null;
+  if (typeof value === 'string' && value.trim() === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
 function extractTodayRewardText(signTask) {
   if (!signTask || !Array.isArray(signTask.progressList)) return '';
-  const current = Number(signTask.currentProgress);
-  const match = signTask.progressList.find((item) => Number(item?.progress) === current)
+  const current = parseFiniteNumber(signTask.currentProgress);
+  const match = (current !== null
+    ? signTask.progressList.find((item) => parseFiniteNumber(item?.progress) === current)
+    : null)
     || signTask.progressList.find((item) => item?.status === 'REACH' && Array.isArray(item?.rewards) && item.rewards.length > 0);
   if (!match || !Array.isArray(match.rewards) || match.rewards.length === 0) return '';
   const parts = [];
@@ -795,11 +823,11 @@ function extractHongbaoPopAmount(pops) {
 function extractStats(pageData) {
   const signTask = pageData?.signTask || {};
   const yuanbao = pageData?.yuanbaoAccount || {};
-  const currentProgress = Number.isFinite(Number(signTask.currentProgress)) ? Number(signTask.currentProgress) : null;
-  const totalProgress = Number.isFinite(Number(signTask.totalProgress)) ? Number(signTask.totalProgress) : null;
+  const currentProgress = parseFiniteNumber(signTask.currentProgress);
+  const totalProgress = parseFiniteNumber(signTask.totalProgress);
   const rewardText = extractTodayRewardText(signTask);
   const popHongbao = extractHongbaoPopAmount(pageData?.pops);
-  const amount = Number.isFinite(Number(yuanbao.amount)) ? Number(yuanbao.amount) : null;
+  const amount = parseFiniteNumber(yuanbao.amount);
   const cashValue = yuanbao.cashValue != null && yuanbao.cashValue !== '' ? String(yuanbao.cashValue) : null;
   const cashValueUnit = yuanbao.cashValueUnit || '元';
   const hongbaoValue = yuanbao.hongbaoValue != null && yuanbao.hongbaoValue !== '' ? String(yuanbao.hongbaoValue) : null;
@@ -909,8 +937,8 @@ export async function checkin(ctx, options = {}) {
   let lastRet = '';
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    const mh5tk = typeof workingJar._m_h5_tk === 'string' ? workingJar._m_h5_tk : '';
-    const token = mh5tk ? mh5tk.split('_')[0] : '';
+    const prevH5Tk = typeof workingJar._m_h5_tk === 'string' ? workingJar._m_h5_tk : '';
+    const token = prevH5Tk ? prevH5Tk.split('_')[0] : '';
     const requestTs = nowMs + attempt;
     const url = buildH5MajorpageUrl(dataStr, requestTs, token);
     const cookieHeader = serializeCookieJar(workingJar);
@@ -927,7 +955,8 @@ export async function checkin(ctx, options = {}) {
     lastJson = parseJsonSafe(rawText);
     lastRet = extractRetString(lastJson);
 
-    if (attempt === 0 && isTokenRefreshRet(lastRet) && workingJar._m_h5_tk) {
+    const nextH5Tk = typeof workingJar._m_h5_tk === 'string' ? workingJar._m_h5_tk : '';
+    if (attempt === 0 && isTokenRefreshRet(lastRet) && nextH5Tk && nextH5Tk !== prevH5Tk) {
       continue;
     }
     break;
@@ -992,7 +1021,7 @@ export async function checkin(ctx, options = {}) {
 
   const outerData = lastJson.data;
   const pageData = outerData?.data;
-  const isSuccessRet = /SUCCESS/i.test(lastRet);
+  const isSuccessRet = isSuccessRetPayload(lastJson);
   const isBizOk = outerData?.bizSuccess === true;
   const isSigned = pageData?.signTask?.status === 'SIGN';
 
@@ -1036,7 +1065,14 @@ export async function checkin(ctx, options = {}) {
   }
 
   const fallbackErr = sanitizeMessage(
-    lastRet || outerData?.msg || outerData?.message || '签到未成功（未返回有效签到状态）',
+    isSuccessRet
+      ? (
+        outerData?.errorMsg
+        || outerData?.msg
+        || outerData?.message
+        || (pageData?.signTask?.status ? `签到状态为 ${pageData.signTask.status}` : '签到未成功（未返回有效签到状态）')
+      )
+      : (lastRet || outerData?.errorMsg || outerData?.msg || outerData?.message || '签到未成功（未返回有效签到状态）'),
   );
   return recordAndNotify(
     ctx,

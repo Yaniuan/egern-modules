@@ -725,3 +725,131 @@ test('unified daily cache validity, cache reuse, expiry display, and refetch fai
   const refreshedWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredStorage }, nowMs);
   assert.match(JSON.stringify(refreshedWidget), /今日已签/);
 });
+
+test('regression: null numeric mapping, strict ret/error parsing, getSetCookie & stale-token guard, and JSONP response', async () => {
+  const nowMs = Date.parse('2026-12-20T09:15:00+08:00');
+  const baseCookies = { cookie2: 'c2-reg', sgcookie: 'sg-reg', _m_h5_tk: 'staleTok_1' };
+
+  // 1) null/空数值字段不误映射为 0，且不会发生 null===null 奖励误匹配
+  const nullStorage = createStorage({ 'taobao.hbqd.cookies': { ...baseCookies } });
+  const nullRes = await checkin({
+    env: {},
+    storage: nullStorage,
+    notify() {},
+    http: {
+      async get() {
+        return makeEgernHttpResponse(200, makeSuccessMajorpagePayload({
+          signTask: {
+            status: 'SIGN',
+            currentProgress: null,
+            totalProgress: '',
+            progressList: [
+              {
+                progress: null,
+                status: 'NOT_REACH',
+                rewards: [{ amount: '9999', amountUnit: '个', type: 'YUANBAO' }],
+              },
+            ],
+          },
+          yuanbaoAccount: { amount: '' },
+        }));
+      },
+    },
+  }, { manual: true, nowMs });
+  assert.equal(nullRes.ok, true);
+  assert.equal(nullRes.currentProgress, null);
+  assert.equal(nullRes.totalProgress, null);
+  assert.equal(nullRes.amount, null);
+  assert.equal(nullRes.rewardText, '');
+  assert.doesNotMatch(nullRes.message, /第 0\/0 天/);
+  assert.doesNotMatch(nullRes.message, /0 元宝/);
+  assert.doesNotMatch(nullRes.message, /9999/);
+
+  // 2) ret 为 SUCCESS 但 bizSuccess=false 时必须透出真实业务错误而非 SUCCESS::调用成功
+  const bizFailStorage = createStorage({ 'taobao.hbqd.cookies': { ...baseCookies } });
+  const bizFail = await checkin({
+    env: {},
+    storage: bizFailStorage,
+    notify() {},
+    http: {
+      async get() {
+        return makeEgernHttpResponse(200, {
+          ret: ['SUCCESS::调用成功'],
+          data: { bizSuccess: false, errorMsg: '活动太火爆' },
+        });
+      },
+    },
+  }, { manual: true, nowMs });
+  assert.equal(bizFail.ok, false);
+  assert.match(bizFail.message, /活动太火爆/);
+  assert.doesNotMatch(bizFail.message, /SUCCESS::调用成功/);
+
+  // 2b) 非 SUCCESS 前缀但包含 "success" 字样的 ret 不得误判为成功
+  const fakeSuccess = await checkin({
+    env: {},
+    storage: bizFailStorage,
+    notify() {},
+    http: {
+      async get() {
+        return makeEgernHttpResponse(200, {
+          ret: ['FAIL_BIZ::not success'],
+          data: { bizSuccess: true, data: { signTask: { status: 'SIGN' } } },
+        });
+      },
+    },
+  }, { manual: true, nowMs });
+  assert.equal(fakeSuccess.ok, false);
+  assert.match(fakeSuccess.message, /FAIL_BIZ::not success/);
+
+  // 3) 过期 _m_h5_tk 且服务端未下发新 Set-Cookie 时不浪费重复重试
+  let staleCalls = 0;
+  const staleRes = await checkin({
+    env: {},
+    storage: createStorage({ 'taobao.hbqd.cookies': { ...baseCookies } }),
+    notify() {},
+    http: {
+      async get() {
+        staleCalls += 1;
+        return makeEgernHttpResponse(200, { ret: ['FAIL_SYS_TOKEN_EXOIRED::令牌过期'], data: {} });
+      },
+    },
+  }, { manual: true, nowMs });
+  assert.equal(staleCalls, 1);
+  assert.equal(staleRes.ok, false);
+
+  // 4) Fetch 标准 Headers.getSetCookie() 刷新令牌 + JSONP 响应兜底解析
+  let fetchCalls = 0;
+  const jsonpStorage = createStorage({ 'taobao.hbqd.cookies': { cookie2: 'c2-j', sgcookie: 'sg-j' } });
+  const jsonpRes = await checkin({
+    env: {},
+    storage: jsonpStorage,
+    notify() {},
+    http: {
+      async get(url) {
+        fetchCalls += 1;
+        if (fetchCalls === 1) {
+          return {
+            status: 200,
+            headers: {
+              getSetCookie() {
+                return ['_m_h5_tk=fetchTok999_1797700000000; Path=/'];
+              },
+              get() {
+                return null;
+              },
+            },
+            async text() {
+              return JSON.stringify({ ret: ['FAIL_SYS_TOKEN_EMPTY::令牌为空'], data: {} });
+            },
+          };
+        }
+        assert.equal(new URL(url).searchParams.get('sign'), buildMtopSign('fetchTok999', new URL(url).searchParams.get('t'), new URL(url).searchParams.get('appKey'), new URL(url).searchParams.get('data')));
+        return makeEgernHttpResponse(200, `mtopjsonp1(${JSON.stringify(makeSuccessMajorpagePayload())});`);
+      },
+    },
+  }, { manual: true, nowMs });
+  assert.equal(fetchCalls, 2);
+  assert.equal(jsonpRes.ok, true);
+  assert.equal(jsonpRes.amount, 39200);
+  assert.equal(jsonpStorage.getJSON('taobao.hbqd.cookies')._m_h5_tk, 'fetchTok999_1797700000000');
+});

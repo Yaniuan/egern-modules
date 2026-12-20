@@ -107,6 +107,13 @@ test('local-only mode aggregates all 4 checkin modules with 0 HTTP calls, zero f
   assert.equal(snap.allDone, true);
   assert.equal(snap.checkedInCount, 4);
   assert.equal(snap.totalCount, 4);
+  assert.equal(snap.validDataCount, 4);
+  assert.equal(snap.dataStatusLabel, '数据有效');
+  assert.equal(snap.dataStatusTone, 'ok');
+  for (const item of snap.items) {
+    assert.equal(item.dataStatus, 'valid');
+    assert.equal(item.dataStatusLabel, '有效');
+  }
   assert.equal(snap.badgeLabel, '4/4 已签');
   assert.equal(snap.badgeTone, 'ok');
   assert.equal(computeHubRefreshAfter(nowMs, snap), new Date('2026-12-21T00:05:00+08:00').toISOString());
@@ -134,6 +141,28 @@ test('local-only mode aggregates all 4 checkin modules with 0 HTTP calls, zero f
       assert.match(json, /350京豆/);
       assert.match(json, /120积分/);
       assert.match(json, /\$0\.42/);
+      assert.match(json, /数据有效/);
+      // 校验固定列宽对齐（名称 / 数据状态 / 签到状态列宽在所有行完全一致）
+      const rows = widget.children[1].children;
+      const expectedWidths = family === 'systemLarge' ? [62, 52, 58] : [54, 42, 48];
+      for (const row of rows) {
+        const fixedWidths = row.children.filter((c) => typeof c.width === 'number' && c.children?.length > 0).map((c) => c.width);
+        assert.deepEqual(fixedWidths, expectedWidths);
+      }
+    }
+    if (family === 'systemSmall') {
+      const rows = widget.children[1].children;
+      for (const row of rows) {
+        const fixedWidths = row.children.filter((c) => typeof c.width === 'number' && c.children?.length > 0).map((c) => c.width);
+        assert.deepEqual(fixedWidths, [46, 30, 36]);
+      }
+    }
+    if (family === 'accessoryRectangular') {
+      const rows = widget.children.slice(1);
+      for (const row of rows) {
+        const fixedWidths = row.children.filter((c) => typeof c.width === 'number' && c.children?.length > 0).map((c) => c.width);
+        assert.deepEqual(fixedWidths, [42, 28, 34]);
+      }
     }
   }
 
@@ -237,8 +266,25 @@ test('mixed states, subset filtering via CHECKIN_HUB_MODULES, and adaptive refre
   assert.equal(snap.checkedInCount, 0);
   assert.equal(snap.failedCount, 1);
   assert.equal(snap.badgeTone, 'error');
-  assert.equal(snap.items[0].shortStatus, '计划 09:45');
+  assert.equal(snap.dataStatusLabel, '数据异常');
+  assert.equal(snap.items[0].dataStatusLabel, '待抓取');
+  assert.equal(snap.items[0].shortStatus, '09:45');
+  assert.equal(snap.items[1].dataStatusLabel, '待抓取');
+  assert.equal(snap.items[1].dataStatusCompact, '失败');
   assert.equal(snap.items[1].shortStatus, '异常');
+
+  // 校验过期状态展示
+  const expiredSnap = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin' },
+    storage: createStorage({
+      'jd.cookies': { pt_key: 'k', pt_pin: 'p' },
+      'jd.last_success': { at: new Date(nowMs - 24 * 3600 * 1000).toISOString(), date: '2026-12-19', ok: true, message: '昨日成功' },
+    }),
+  }, nowMs);
+  assert.equal(expiredSnap.dataStatusLabel, '数据已过期');
+  assert.equal(expiredSnap.items[0].dataStatus, 'expired');
+  assert.equal(expiredSnap.items[0].dataStatusLabel, '已过期');
+  assert.equal(expiredSnap.items[0].dataStatusCompact, '过期');
 
   assert.equal(computeHubRefreshAfter(Date.parse('2026-12-20T01:00:00+08:00'), snap), new Date('2026-12-20T08:05:00+08:00').toISOString());
   assert.equal(computeHubRefreshAfter(nowMs, snap), new Date('2026-12-20T09:10:00+08:00').toISOString());

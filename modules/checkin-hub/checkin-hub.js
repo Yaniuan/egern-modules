@@ -360,14 +360,40 @@ function mergeItemState(spec, local, remoteCached, nowMs) {
     ? local.dailyPlan.targetTime
     : null;
 
+  let dataStatus = 'missing';
+  let dataStatusLabel = '待抓取';
+  let dataStatusCompact = '待抓';
+  let dataStatusTone = 'warn';
+  if (validity.isValid) {
+    dataStatus = 'valid';
+    dataStatusLabel = '有效';
+    dataStatusCompact = '有效';
+    dataStatusTone = 'ok';
+  } else if (validity.refetchFailed) {
+    dataStatus = 'expired_refetch_failed';
+    dataStatusLabel = '过期失败';
+    dataStatusCompact = '失败';
+    dataStatusTone = 'error';
+  } else if (validity.isExpired) {
+    dataStatus = 'expired';
+    dataStatusLabel = '已过期';
+    dataStatusCompact = '过期';
+    dataStatusTone = 'warn';
+  } else if (validity.todayFailed) {
+    dataStatus = 'missing';
+    dataStatusLabel = '待抓取';
+    dataStatusCompact = '失败';
+    dataStatusTone = 'error';
+  }
+
   let tone = 'warn';
-  let shortStatus = plannedTime ? `计划 ${plannedTime}` : '待签到';
+  let shortStatus = plannedTime || '待签';
   if (validity.checkedInToday) {
     tone = 'ok';
     shortStatus = '已签';
   } else if (validity.refetchFailed) {
     tone = 'error';
-    shortStatus = '已过期·失败';
+    shortStatus = '失败';
   } else if (validity.todayFailed) {
     tone = 'error';
     shortStatus = '异常';
@@ -376,7 +402,7 @@ function mergeItemState(spec, local, remoteCached, nowMs) {
     shortStatus = '未登录';
   } else if (validity.isExpired) {
     tone = 'warn';
-    shortStatus = plannedTime ? `过期·${plannedTime}` : '已过期';
+    shortStatus = plannedTime || '已过期';
   }
 
   const timeShort = Number.isFinite(validity.successAtMs)
@@ -393,6 +419,10 @@ function mergeItemState(spec, local, remoteCached, nowMs) {
     isExpired: validity.isExpired,
     todayFailed: validity.todayFailed || validity.refetchFailed,
     hasAuth: effectiveHasAuth,
+    dataStatus,
+    dataStatusLabel,
+    dataStatusCompact,
+    dataStatusTone,
     shortStatus,
     summary,
     timeShort,
@@ -462,6 +492,27 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now()) {
   const failedCount = items.filter((item) => item.tone === 'error').length;
   const pendingCount = totalCount - checkedInCount;
   const allDone = totalCount > 0 && checkedInCount === totalCount;
+  const validDataCount = items.filter((item) => item.dataStatus === 'valid').length;
+  const expiredDataCount = items.filter(
+    (item) => item.dataStatus === 'expired' || item.dataStatus === 'expired_refetch_failed',
+  ).length;
+  const missingDataCount = items.filter((item) => item.dataStatus === 'missing').length;
+
+  let dataStatusLabel = '待抓取';
+  let dataStatusTone = 'warn';
+  if (totalCount > 0 && validDataCount === totalCount) {
+    dataStatusLabel = '数据有效';
+    dataStatusTone = 'ok';
+  } else if (failedCount > 0 || items.some((item) => item.dataStatus === 'expired_refetch_failed')) {
+    dataStatusLabel = '数据异常';
+    dataStatusTone = 'error';
+  } else if (expiredDataCount > 0) {
+    dataStatusLabel = validDataCount > 0 ? '部分过期' : '数据已过期';
+    dataStatusTone = 'warn';
+  } else if (validDataCount > 0) {
+    dataStatusLabel = '部分有效';
+    dataStatusTone = 'warn';
+  }
 
   let badgeLabel = `${checkedInCount}/${totalCount} 已签`;
   let badgeTone = 'warn';
@@ -483,6 +534,11 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now()) {
     checkedInCount,
     failedCount,
     pendingCount,
+    validDataCount,
+    expiredDataCount,
+    missingDataCount,
+    dataStatusLabel,
+    dataStatusTone,
     allDone,
     badgeLabel,
     badgeTone,
@@ -529,8 +585,33 @@ function makeText(text, font, textColor, extra = {}) {
     font,
     textColor,
     maxLines: 1,
-    minScale: 0.72,
+    minScale: 0.8,
     ...extra,
+  };
+}
+
+function makeFixedTextCell(text, width, font, textColor, textAlign = 'left') {
+  return {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    justifyContent: textAlign === 'right' ? 'end' : (textAlign === 'center' ? 'center' : 'start'),
+    width,
+    children: [makeText(text, font, textColor, { textAlign })],
+  };
+}
+
+function makeFixedPill(text, width, font, tone, padding) {
+  return {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width,
+    padding,
+    borderRadius: 6,
+    backgroundColor: tone.bg,
+    children: [makeText(text, font, tone.fg, { textAlign: 'center' })],
   };
 }
 
@@ -586,16 +667,18 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
   if (family === 'accessoryRectangular') {
     const compactRows = snap.items.slice(0, 4).map((item) => {
       const tone = TONES[item.tone] || TONES.warn;
+      const dataTone = TONES[item.dataStatusTone] || TONES.warn;
       return {
         type: 'stack',
         direction: 'row',
         alignItems: 'center',
-        gap: 4,
+        gap: 3,
         children: [
           makeDot(tone.fg, 5),
-          makeText(item.name, { size: 10, weight: 'medium' }, primaryFg),
+          makeFixedTextCell(item.name, 42, { size: 9.5, weight: 'medium' }, primaryFg, 'left'),
           { type: 'spacer' },
-          makeText(item.shortStatus, { size: 10, weight: 'semibold', family: 'Menlo' }, tone.fg),
+          makeFixedTextCell(item.dataStatusCompact, 28, { size: 9, weight: 'medium' }, dataTone.fg, 'right'),
+          makeFixedTextCell(item.shortStatus, 34, { size: 9.5, weight: 'semibold', family: 'Menlo' }, tone.fg, 'right'),
         ],
       };
     });
@@ -661,17 +744,19 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
 
   const rows = snap.items.map((item) => {
     const tone = TONES[item.tone] || TONES.warn;
+    const dataTone = TONES[item.dataStatusTone] || TONES.warn;
     if (isSmall) {
       return {
         type: 'stack',
         direction: 'row',
         alignItems: 'center',
-        gap: 5,
+        gap: 4,
         children: [
           makeDot(tone.fg, 6),
-          makeText(item.name, { size: 10.5, weight: 'medium' }, primaryFg),
+          makeFixedTextCell(item.name, 46, { size: 10, weight: 'medium' }, primaryFg, 'left'),
           { type: 'spacer' },
-          makeText(item.shortStatus, { size: 10, weight: 'semibold', family: 'Menlo' }, tone.fg),
+          makeFixedTextCell(item.dataStatusCompact, 30, { size: 9.5, weight: 'medium' }, dataTone.fg, 'right'),
+          makeFixedTextCell(item.shortStatus, 36, { size: 9.5, weight: 'semibold', family: 'Menlo' }, tone.fg, 'right'),
         ],
       };
     }
@@ -679,23 +764,26 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
       type: 'stack',
       direction: 'row',
       alignItems: 'center',
-      gap: isLarge ? 10 : 8,
+      gap: isLarge ? 8 : 6,
       children: [
         makeDot(tone.fg, isLarge ? 8 : 7),
-        makeText(item.name, { size: isLarge ? 13 : 12, weight: 'semibold' }, primaryFg),
+        makeFixedTextCell(item.name, isLarge ? 62 : 54, { size: isLarge ? 13 : 12, weight: 'semibold' }, primaryFg, 'left'),
         { type: 'spacer' },
         makeText(item.summary, { size: isLarge ? 12 : 10.5, family: 'Menlo' }, secondaryFg, { textAlign: 'right' }),
-        {
-          type: 'stack',
-          direction: 'row',
-          alignItems: 'center',
-          padding: isLarge ? [2, 7, 2, 7] : [1.5, 5, 1.5, 5],
-          borderRadius: 6,
-          backgroundColor: tone.bg,
-          children: [
-            makeText(item.shortStatus, { size: isLarge ? 11 : 9.5, weight: 'semibold', family: 'Menlo' }, tone.fg),
-          ],
-        },
+        makeFixedPill(
+          item.dataStatusLabel,
+          isLarge ? 52 : 42,
+          { size: isLarge ? 11 : 9.5, weight: 'semibold' },
+          dataTone,
+          isLarge ? [2, 4, 2, 4] : [1.5, 3, 1.5, 3],
+        ),
+        makeFixedPill(
+          item.shortStatus,
+          isLarge ? 58 : 48,
+          { size: isLarge ? 11 : 9.5, weight: 'semibold', family: 'Menlo' },
+          tone,
+          isLarge ? [2, 4, 2, 4] : [1.5, 3, 1.5, 3],
+        ),
       ],
     };
   });
@@ -721,7 +809,11 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
     direction: 'row',
     alignItems: 'center',
     children: [
-      makeText(isSmall ? (snap.syncStatus === 'synced' ? '跨设备同步' : '本地汇总') : syncHint, { size: isLarge ? 11 : 9.5 }, mutedFg),
+      makeText(
+        isSmall ? `${snap.dataStatusLabel} · ${snap.syncStatus === 'synced' ? '已同步' : '本地'}` : `${snap.dataStatusLabel} · ${syncHint}`,
+        { size: isLarge ? 11 : 9.5 },
+        mutedFg,
+      ),
       { type: 'spacer' },
       makeText(isSmall ? snap.updatedTime : `刷新 ${snap.updatedTime}`, { size: isLarge ? 11 : 9.5, family: 'Menlo' }, mutedFg, { textAlign: 'right' }),
     ],

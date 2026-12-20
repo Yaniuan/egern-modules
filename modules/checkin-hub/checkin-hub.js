@@ -1,0 +1,742 @@
+const DEFAULT_SYNC_URL = 'https://davflare.anixuan.org';
+const SYNC_SCHEMA_VERSION = 1;
+const SYNC_HTTP_TIMEOUT_MS = 8000;
+const REMOTE_CACHE_KEY = 'checkin_hub.remote_cache';
+const DEFAULT_RANDOM_WINDOW = '08-11';
+const DEFAULT_TITLE = '每日签到总览';
+
+const SETTINGS = {
+  modules: 'CHECKIN_HUB_MODULES',
+  title: 'CHECKIN_HUB_TITLE',
+  syncCode: 'CHECKIN_HUB_SYNC_CODE',
+  syncUrl: 'CHECKIN_HUB_SYNC_URL',
+  randomWindow: 'CHECKIN_HUB_RANDOM_WINDOW',
+};
+
+const DEFAULT_MODULES = [
+  'hetune-checkin',
+  'huazhu-checkin',
+  'jd-checkin',
+  'taobao-hbqd-checkin',
+];
+
+function formatUtc8(ms) {
+  if (!Number.isFinite(ms)) return '--';
+  const d = new Date(ms + 8 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+function getUtc8DayStartMs(nowMs) {
+  const dateStr = formatUtc8(nowMs).slice(0, 10);
+  return Date.parse(`${dateStr}T00:00:00+08:00`);
+}
+
+function parseRandomWindow(raw) {
+  const text = String(raw || '').trim();
+  const match = text.match(/^(\d{1,2})\s*-\s*(\d{1,2})$/);
+  if (match) {
+    const startHour = Number(match[1]);
+    const endHour = Number(match[2]);
+    if (
+      Number.isInteger(startHour)
+      && Number.isInteger(endHour)
+      && startHour >= 0
+      && endHour <= 24
+      && startHour < endHour
+    ) {
+      return {
+        startHour,
+        endHour,
+        key: `${String(startHour).padStart(2, '0')}-${String(endHour).padStart(2, '0')}`,
+      };
+    }
+  }
+  return { startHour: 8, endHour: 11, key: DEFAULT_RANDOM_WINDOW };
+}
+
+function getEnvString(ctx, name) {
+  const value = ctx?.env?.[name];
+  return typeof value === 'string' ? value.trim() : String(value ?? '').trim();
+}
+
+function getSyncConfig(ctx) {
+  const code = getEnvString(ctx, SETTINGS.syncCode);
+  if (!code) return null;
+  const rawUrl = getEnvString(ctx, SETTINGS.syncUrl) || DEFAULT_SYNC_URL;
+  if (!/^https?:\/\//i.test(rawUrl)) return null;
+  return {
+    baseUrl: rawUrl.replace(/\/+$/, ''),
+    code,
+  };
+}
+
+async function storageGet(ctx, key, fallback = '') {
+  if (!ctx?.storage || typeof ctx.storage.get !== 'function') return fallback;
+  try {
+    const value = await Promise.resolve(ctx.storage.get(key));
+    return value == null ? fallback : String(value);
+  } catch {
+    return fallback;
+  }
+}
+
+async function readJSON(ctx, key, fallback = null) {
+  if (!ctx?.storage) return fallback;
+  try {
+    if (typeof ctx.storage.getJSON === 'function') {
+      const value = await Promise.resolve(ctx.storage.getJSON(key));
+      return value == null ? fallback : value;
+    }
+    const raw = await storageGet(ctx, key, '');
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function writeJSON(ctx, key, value) {
+  if (!ctx?.storage) return;
+  try {
+    if (typeof ctx.storage.setJSON === 'function') {
+      await Promise.resolve(ctx.storage.setJSON(key, value));
+      return;
+    }
+    if (typeof ctx.storage.set === 'function') {
+      await Promise.resolve(ctx.storage.set(key, JSON.stringify(value)));
+    }
+  } catch {
+    // 忽略可选缓存写入异常
+  }
+}
+
+function sanitizeText(raw, fallback = '') {
+  const text = String(raw ?? '').trim();
+  if (!text) return fallback;
+  return text
+    .replace(/(cookie2|sgcookie|unb|cookie17|skt|_m_h5_tk|_m_h5_tk_enc|_tb_token_|pt_key|pt_pin|userToken|access_token|refresh_token)\s*=\s*[^;\s]+/gi, '$1=***')
+    .slice(0, 80);
+}
+
+function normalizeUsableSuccessRecord(record) {
+  if (!record || typeof record !== 'object' || record.ok !== true) return null;
+  const hasValidDate = typeof record.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(record.date)
+    && Number.isFinite(Date.parse(`${record.date}T00:00:00+08:00`));
+  const hasValidAt = typeof record.at === 'string' && Number.isFinite(Date.parse(record.at));
+  return hasValidDate || hasValidAt ? record : null;
+}
+
+function getRecordTimestampMs(record) {
+  const valid = normalizeUsableSuccessRecord(record);
+  if (!valid) return -Infinity;
+  const atMs = typeof valid.at === 'string' ? Date.parse(valid.at) : NaN;
+  if (Number.isFinite(atMs)) return atMs;
+  const dayMs = typeof valid.date === 'string' ? Date.parse(`${valid.date}T00:00:00+08:00`) : NaN;
+  return Number.isFinite(dayMs) ? dayMs : -Infinity;
+}
+
+export function inspectDailyCacheValidity(lastSuccess, lastResult, nowMs = Date.now()) {
+  const todayDate = formatUtc8(nowMs).slice(0, 10);
+  const effectiveSuccess = normalizeUsableSuccessRecord(lastSuccess) || normalizeUsableSuccessRecord(lastResult);
+  const successAtMs = effectiveSuccess?.at ? Date.parse(effectiveSuccess.at) : NaN;
+  const hasValidSuccessDate = typeof effectiveSuccess?.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(effectiveSuccess.date)
+    && Number.isFinite(Date.parse(`${effectiveSuccess.date}T00:00:00+08:00`));
+  const successDate = hasValidSuccessDate
+    ? effectiveSuccess.date
+    : (Number.isFinite(successAtMs) ? formatUtc8(successAtMs).slice(0, 10) : '');
+  const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
+  const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
+
+  const isValid = Boolean(effectiveSuccess && successDate === todayDate);
+  const isExpired = Boolean(effectiveSuccess && successDate !== todayDate);
+  const todayFailed = Boolean(lastResult && lastResult.ok === false && lastDate === todayDate);
+  const refetchFailed = Boolean(isExpired && todayFailed);
+
+  return {
+    todayDate,
+    isValid,
+    checkedInToday: isValid,
+    isExpired,
+    isMissing: !effectiveSuccess,
+    todayFailed,
+    refetchFailed,
+    lastSuccess: effectiveSuccess,
+    successAtMs,
+    successDate,
+    lastAtMs,
+    lastDate,
+  };
+}
+
+function shortenMessage(msg) {
+  const clean = sanitizeText(msg, '');
+  if (!clean) return '--';
+  const amountMatch = clean.match(/到账\s*\$?[\d.]+/);
+  if (amountMatch) return amountMatch[0];
+  return clean.length > 20 ? `${clean.slice(0, 20)}…` : clean;
+}
+
+const MODULE_REGISTRY = {
+  'hetune-checkin': {
+    id: 'hetune-checkin',
+    name: '河图',
+    keys: {
+      lastSuccess: 'hetune.last_success',
+      lastResult: 'hetune.last_result',
+      lastStats: null,
+      dailyPlan: 'hetune.daily_plan',
+    },
+    async hasLocalAuth(ctx) {
+      const access = await storageGet(ctx, 'hetune.access_token', '');
+      const refresh = await storageGet(ctx, 'hetune.refresh_token', '');
+      return Boolean(access || refresh);
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'huazhu-checkin': {
+    id: 'huazhu-checkin',
+    name: '华住会',
+    keys: {
+      lastSuccess: 'huazhu.last_success',
+      lastResult: 'huazhu.last_result',
+      lastStats: 'huazhu.last_stats',
+      dailyPlan: 'huazhu.daily_plan',
+    },
+    async hasLocalAuth(ctx) {
+      const jar = await readJSON(ctx, 'huazhu.cookies', {});
+      return Boolean(jar && jar.userToken);
+    },
+    formatSummary(stats, lastSuccess) {
+      if (stats && Number.isFinite(Number(stats.memberPoint))) {
+        const yearPart = Number.isFinite(Number(stats.yearSignInCount)) ? ` · 年签${stats.yearSignInCount}天` : '';
+        return `${stats.memberPoint}积分${yearPart}`;
+      }
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'jd-checkin': {
+    id: 'jd-checkin',
+    name: '京东',
+    keys: {
+      lastSuccess: 'jd.last_success',
+      lastResult: 'jd.last_result',
+      lastStats: 'jd.last_stats',
+      dailyPlan: 'jd.daily_plan',
+    },
+    async hasLocalAuth(ctx) {
+      const jar = await readJSON(ctx, 'jd.cookies', {});
+      return Boolean(jar && jar.pt_key && jar.pt_pin);
+    },
+    formatSummary(stats, lastSuccess) {
+      if (stats && stats.jingBeans !== undefined && stats.jingBeans !== null && Number.isFinite(Number(stats.jingBeans))) {
+        return `${stats.jingBeans}京豆`;
+      }
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'taobao-hbqd-checkin': {
+    id: 'taobao-hbqd-checkin',
+    name: '淘宝红包',
+    keys: {
+      lastSuccess: 'taobao.hbqd.last_success',
+      lastResult: 'taobao.hbqd.last_result',
+      lastStats: 'taobao.hbqd.last_stats',
+      dailyPlan: 'taobao.hbqd.daily_plan',
+    },
+    async hasLocalAuth(ctx) {
+      const jar = await readJSON(ctx, 'taobao.hbqd.cookies', {});
+      return Boolean(jar && jar.cookie2);
+    },
+    formatSummary(stats, lastSuccess) {
+      if (stats && Number.isFinite(Number(stats.amount))) {
+        const cashPart = stats.cashValue ? ` / ¥${stats.cashValue}` : '';
+        return `${stats.amount}元宝${cashPart}`;
+      }
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+};
+
+export function parseEnabledModules(raw) {
+  const input = String(raw || '').trim();
+  const list = input ? input.split(/[,，\s]+/) : DEFAULT_MODULES;
+  const out = [];
+  const seen = new Set();
+  for (const item of list) {
+    const id = item.trim().toLowerCase();
+    if (!id || seen.has(id) || !MODULE_REGISTRY[id]) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out.length > 0 ? out : [...DEFAULT_MODULES];
+}
+
+function sanitizeCachedStats(stats) {
+  if (!stats || typeof stats !== 'object' || Array.isArray(stats)) return null;
+  const out = {};
+  for (const key of ['memberPoint', 'yearSignInCount', 'jingBeans', 'jingBeanValue', 'amount', 'cashValue', 'hongbaoValue']) {
+    if (stats[key] !== undefined && stats[key] !== null && stats[key] !== '') {
+      out[key] = stats[key];
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+function sanitizeSuccessSummary(record) {
+  const valid = normalizeUsableSuccessRecord(record);
+  if (!valid) return null;
+  const atMs = typeof valid.at === 'string' ? Date.parse(valid.at) : NaN;
+  const hasValidDate = typeof valid.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(valid.date)
+    && Number.isFinite(Date.parse(`${valid.date}T00:00:00+08:00`));
+  const date = hasValidDate ? valid.date : (Number.isFinite(atMs) ? formatUtc8(atMs).slice(0, 10) : '');
+  const at = Number.isFinite(atMs) ? new Date(atMs).toISOString() : new Date(`${date}T00:00:00+08:00`).toISOString();
+  return {
+    at,
+    date,
+    ok: true,
+    status: typeof valid.status === 'string' ? valid.status : 'success',
+    message: sanitizeText(valid.message, ''),
+  };
+}
+
+async function fetchRemoteModuleSummary(ctx, syncConfig, moduleId) {
+  try {
+    const url = `${syncConfig.baseUrl}/api/egern/sync?module=${encodeURIComponent(moduleId)}`;
+    const resp = await ctx.http.get(url, {
+      headers: {
+        Authorization: `Bearer ${syncConfig.code}`,
+        'X-Egern-Code': syncConfig.code,
+        Accept: 'application/json',
+      },
+      timeout: SYNC_HTTP_TIMEOUT_MS,
+    });
+    const status = Number(resp?.status);
+    if (status === 401 || status === 403) {
+      return { ok: false, unauthorized: true, reason: 'unauthorized' };
+    }
+    if (!(status >= 200 && status < 300)) {
+      return { ok: false, unauthorized: false, reason: status === 404 ? 'not_found' : `http_${status || 'error'}` };
+    }
+    const rawText = typeof resp.text === 'function' ? await resp.text() : JSON.stringify(await resp.json());
+    const parsed = JSON.parse(rawText);
+    const payload = (parsed?.ok === true && parsed?.data && typeof parsed.data === 'object') ? parsed.data : parsed;
+    if (!payload || typeof payload !== 'object' || payload.version !== SYNC_SCHEMA_VERSION) {
+      return { ok: false, unauthorized: false, reason: 'invalid_snapshot' };
+    }
+    const lastSuccess = sanitizeSuccessSummary(payload.lastSuccess);
+    const lastStats = sanitizeCachedStats(payload.lastStats);
+    const hasAuth = Boolean(parsed?.meta?.hasAuth);
+    return {
+      ok: true,
+      unauthorized: false,
+      lastSuccess,
+      lastStats,
+      hasAuth,
+      updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : (payload.updatedAt || null),
+    };
+  } catch {
+    return { ok: false, unauthorized: false, reason: 'network_error' };
+  }
+}
+
+function mergeItemState(spec, local, remoteCached, nowMs) {
+  const localSuccess = normalizeUsableSuccessRecord(local.lastSuccess);
+  const remoteSuccess = normalizeUsableSuccessRecord(remoteCached?.lastSuccess);
+  const useRemote = Boolean(remoteSuccess && (!localSuccess || getRecordTimestampMs(remoteSuccess) > getRecordTimestampMs(localSuccess)));
+
+  const effectiveSuccess = useRemote ? remoteSuccess : localSuccess;
+  const effectiveStats = useRemote
+    ? (remoteCached?.lastStats || local.lastStats)
+    : (local.lastStats || remoteCached?.lastStats || null);
+  const effectiveHasAuth = Boolean(local.hasAuth || remoteCached?.hasAuth);
+  const validity = inspectDailyCacheValidity(effectiveSuccess, local.lastResult, nowMs);
+  const todayDate = validity.todayDate;
+  const plannedTime = !validity.checkedInToday && local.dailyPlan?.date === todayDate && local.dailyPlan?.targetTime
+    ? local.dailyPlan.targetTime
+    : null;
+
+  let tone = 'warn';
+  let shortStatus = plannedTime ? `计划 ${plannedTime}` : '待签到';
+  if (validity.checkedInToday) {
+    tone = 'ok';
+    shortStatus = '已签';
+  } else if (validity.refetchFailed) {
+    tone = 'error';
+    shortStatus = '已过期·失败';
+  } else if (validity.todayFailed) {
+    tone = 'error';
+    shortStatus = '异常';
+  } else if (!effectiveHasAuth) {
+    tone = 'error';
+    shortStatus = '未登录';
+  } else if (validity.isExpired) {
+    tone = 'warn';
+    shortStatus = plannedTime ? `过期·${plannedTime}` : '已过期';
+  }
+
+  const timeShort = Number.isFinite(validity.successAtMs)
+    ? (validity.successDate === todayDate ? formatUtc8(validity.successAtMs).slice(11) : formatUtc8(validity.successAtMs).slice(5))
+    : '--';
+
+  const summary = spec.formatSummary(effectiveStats, validity.lastSuccess);
+
+  return {
+    id: spec.id,
+    name: spec.name,
+    tone,
+    checkedInToday: validity.checkedInToday,
+    isExpired: validity.isExpired,
+    todayFailed: validity.todayFailed || validity.refetchFailed,
+    hasAuth: effectiveHasAuth,
+    shortStatus,
+    summary,
+    timeShort,
+    plannedTime,
+    source: useRemote ? 'remote' : (localSuccess ? 'local' : 'none'),
+  };
+}
+
+export async function loadHubSnapshot(ctx = {}, nowMs = Date.now()) {
+  const title = getEnvString(ctx, SETTINGS.title) || DEFAULT_TITLE;
+  const randomWindow = parseRandomWindow(getEnvString(ctx, SETTINGS.randomWindow)).key;
+  const enabledIds = parseEnabledModules(getEnvString(ctx, SETTINGS.modules));
+  const syncConfig = getSyncConfig(ctx);
+  const remoteCache = await readJSON(ctx, REMOTE_CACHE_KEY, {}) || {};
+  const nextRemoteCache = { ...remoteCache };
+
+  const localStates = await Promise.all(enabledIds.map(async (id) => {
+    const spec = MODULE_REGISTRY[id];
+    const [lastSuccess, lastResult, lastStats, dailyPlan, hasAuth] = await Promise.all([
+      readJSON(ctx, spec.keys.lastSuccess, null),
+      readJSON(ctx, spec.keys.lastResult, null),
+      spec.keys.lastStats ? readJSON(ctx, spec.keys.lastStats, null) : Promise.resolve(null),
+      readJSON(ctx, spec.keys.dailyPlan, null),
+      spec.hasLocalAuth(ctx),
+    ]);
+    const localValidity = inspectDailyCacheValidity(lastSuccess, lastResult, nowMs);
+    return { id, spec, local: { lastSuccess, lastResult, lastStats, dailyPlan, hasAuth, localValidity } };
+  }));
+
+  let syncStatus = syncConfig ? 'ready' : 'disabled';
+  let remoteCacheDirty = false;
+  if (syncConfig && ctx?.http && typeof ctx.http.get === 'function') {
+    const targets = localStates.filter((entry) => !entry.local.localValidity.isValid);
+    if (targets.length === 0) {
+      syncStatus = 'synced';
+    } else {
+      const results = await Promise.all(targets.map(async (entry) => ({
+        id: entry.id,
+        res: await fetchRemoteModuleSummary(ctx, syncConfig, entry.id),
+      })));
+      let anyUnauthorized = false;
+      let anySuccess = false;
+      for (const { id, res } of results) {
+        if (res.unauthorized) {
+          anyUnauthorized = true;
+        } else if (res.ok) {
+          anySuccess = true;
+          nextRemoteCache[id] = {
+            lastSuccess: res.lastSuccess,
+            lastStats: res.lastStats,
+            hasAuth: res.hasAuth,
+            updatedAt: res.updatedAt,
+          };
+          remoteCacheDirty = true;
+        }
+      }
+      if (remoteCacheDirty) {
+        await writeJSON(ctx, REMOTE_CACHE_KEY, nextRemoteCache);
+      }
+      syncStatus = anyUnauthorized ? 'unauthorized' : (anySuccess ? 'synced' : 'ready');
+    }
+  }
+
+  const items = localStates.map((entry) => mergeItemState(entry.spec, entry.local, nextRemoteCache[entry.id], nowMs));
+  const totalCount = items.length;
+  const checkedInCount = items.filter((item) => item.checkedInToday).length;
+  const failedCount = items.filter((item) => item.tone === 'error').length;
+  const pendingCount = totalCount - checkedInCount;
+  const allDone = totalCount > 0 && checkedInCount === totalCount;
+
+  let badgeLabel = `${checkedInCount}/${totalCount} 已签`;
+  let badgeTone = 'warn';
+  if (allDone) {
+    badgeTone = 'ok';
+  } else if (failedCount > 0) {
+    badgeTone = 'error';
+    badgeLabel = `${checkedInCount}/${totalCount} · ${failedCount}异常`;
+  }
+
+  return {
+    title,
+    date: formatUtc8(nowMs).slice(0, 10),
+    updatedTime: formatUtc8(nowMs).slice(11),
+    randomWindow,
+    syncConfigured: Boolean(syncConfig),
+    syncStatus,
+    totalCount,
+    checkedInCount,
+    failedCount,
+    pendingCount,
+    allDone,
+    badgeLabel,
+    badgeTone,
+    items,
+  };
+}
+
+export function computeHubRefreshAfter(nowMs, snap) {
+  const dayStartMs = getUtc8DayStartMs(nowMs);
+  if (snap.allDone) {
+    return new Date(dayStartMs + 24 * 3600 * 1000 + 5 * 60 * 1000).toISOString();
+  }
+  const win = parseRandomWindow(snap.randomWindow);
+  const windowStartMs = dayStartMs + win.startHour * 3600 * 1000;
+  const windowEndMs = dayStartMs + win.endHour * 3600 * 1000;
+  if (nowMs < windowStartMs) {
+    return new Date(windowStartMs + 5 * 60 * 1000).toISOString();
+  }
+  if (nowMs >= windowStartMs && nowMs < windowEndMs) {
+    return new Date(nowMs + 10 * 60 * 1000).toISOString();
+  }
+  return new Date(nowMs + 30 * 60 * 1000).toISOString();
+}
+
+const TONES = {
+  ok: {
+    bg: { light: '#E7F6EC', dark: '#163522' },
+    fg: { light: '#15803D', dark: '#4ADE80' },
+  },
+  warn: {
+    bg: { light: '#FEF3C7', dark: '#3D2B10' },
+    fg: { light: '#B45309', dark: '#FBBF24' },
+  },
+  error: {
+    bg: { light: '#FEE2E2', dark: '#451A1A' },
+    fg: { light: '#B91C1C', dark: '#F87171' },
+  },
+};
+
+function makeText(text, font, textColor, extra = {}) {
+  return {
+    type: 'text',
+    text: String(text),
+    font,
+    textColor,
+    maxLines: 1,
+    minScale: 0.72,
+    ...extra,
+  };
+}
+
+function makeDot(color, size = 7) {
+  return {
+    type: 'stack',
+    width: size,
+    height: size,
+    borderRadius: 999,
+    backgroundColor: color,
+    children: [],
+  };
+}
+
+export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
+  const family = ctx?.widgetFamily || 'systemMedium';
+  const snap = await loadHubSnapshot(ctx, nowMs);
+  const refreshAfter = computeHubRefreshAfter(nowMs, snap);
+  const badgeTone = TONES[snap.badgeTone] || TONES.warn;
+  const primaryFg = { light: '#111827', dark: '#F3F4F6' };
+  const secondaryFg = { light: '#6B7280', dark: '#9CA3AF' };
+  const mutedFg = { light: '#9CA3AF', dark: '#6B7280' };
+  const accentFg = { light: '#2563EB', dark: '#60A5FA' };
+
+  if (family === 'accessoryInline') {
+    return {
+      type: 'widget',
+      refreshAfter,
+      children: [makeText(`签到 · ${snap.badgeLabel}`, { size: 'caption1', weight: 'medium' }, primaryFg)],
+    };
+  }
+
+  if (family === 'accessoryCircular') {
+    return {
+      type: 'widget',
+      refreshAfter,
+      padding: 4,
+      children: [
+        {
+          type: 'stack',
+          direction: 'column',
+          alignItems: 'center',
+          gap: 1,
+          children: [
+            makeText('签到', { size: 10, weight: 'bold' }, accentFg),
+            makeText(`${snap.checkedInCount}/${snap.totalCount}`, { size: 13, weight: 'bold', family: 'Menlo' }, badgeTone.fg),
+          ],
+        },
+      ],
+    };
+  }
+
+  if (family === 'accessoryRectangular') {
+    const compactRows = snap.items.slice(0, 4).map((item) => {
+      const tone = TONES[item.tone] || TONES.warn;
+      return {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 4,
+        children: [
+          makeDot(tone.fg, 5),
+          makeText(item.name, { size: 10, weight: 'medium' }, primaryFg),
+          { type: 'spacer' },
+          makeText(item.shortStatus, { size: 10, weight: 'semibold', family: 'Menlo' }, tone.fg),
+        ],
+      };
+    });
+    return {
+      type: 'widget',
+      refreshAfter,
+      padding: 5,
+      gap: 2,
+      children: [
+        {
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          gap: 4,
+          children: [
+            makeText(snap.title, { size: 10.5, weight: 'bold' }, primaryFg),
+            { type: 'spacer' },
+            makeText(snap.badgeLabel, { size: 9.5, weight: 'semibold' }, badgeTone.fg),
+          ],
+        },
+        ...compactRows,
+      ],
+    };
+  }
+
+  const isSmall = family === 'systemSmall';
+  const isLarge = family === 'systemLarge' || family === 'systemExtraLarge';
+  const widgetBg = { light: '#F6F7FB', dark: '#14161A' };
+  const cardBg = { light: '#FFFFFF', dark: '#1E2229' };
+
+  const header = {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    gap: isSmall ? 4 : 6,
+    children: [
+      {
+        type: 'image',
+        src: 'sf-symbol:checklist.checked',
+        color: accentFg,
+        width: isSmall ? 12 : (isLarge ? 16 : 14),
+        height: isSmall ? 12 : (isLarge ? 16 : 14),
+      },
+      makeText(
+        isSmall ? '签到总览' : snap.title,
+        { size: isSmall ? 11.5 : (isLarge ? 15 : 13.5), weight: 'bold' },
+        primaryFg,
+      ),
+      { type: 'spacer' },
+      {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        padding: isLarge ? [3, 8, 3, 8] : [2, 6, 2, 6],
+        borderRadius: 999,
+        backgroundColor: badgeTone.bg,
+        children: [
+          makeText(snap.badgeLabel, { size: isLarge ? 11 : 10, weight: 'semibold' }, badgeTone.fg),
+        ],
+      },
+    ],
+  };
+
+  const rows = snap.items.map((item) => {
+    const tone = TONES[item.tone] || TONES.warn;
+    if (isSmall) {
+      return {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 5,
+        children: [
+          makeDot(tone.fg, 6),
+          makeText(item.name, { size: 10.5, weight: 'medium' }, primaryFg),
+          { type: 'spacer' },
+          makeText(item.shortStatus, { size: 10, weight: 'semibold', family: 'Menlo' }, tone.fg),
+        ],
+      };
+    }
+    return {
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      gap: isLarge ? 10 : 8,
+      children: [
+        makeDot(tone.fg, isLarge ? 8 : 7),
+        makeText(item.name, { size: isLarge ? 13 : 12, weight: 'semibold' }, primaryFg),
+        { type: 'spacer' },
+        makeText(item.summary, { size: isLarge ? 12 : 10.5, family: 'Menlo' }, secondaryFg, { textAlign: 'right' }),
+        {
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          padding: isLarge ? [2, 7, 2, 7] : [1.5, 5, 1.5, 5],
+          borderRadius: 6,
+          backgroundColor: tone.bg,
+          children: [
+            makeText(item.shortStatus, { size: isLarge ? 11 : 9.5, weight: 'semibold', family: 'Menlo' }, tone.fg),
+          ],
+        },
+      ],
+    };
+  });
+
+  const body = {
+    type: 'stack',
+    direction: 'column',
+    gap: isSmall ? 5 : (isLarge ? 11 : 7),
+    padding: isSmall ? [7, 8, 7, 8] : (isLarge ? [12, 14, 12, 14] : [8, 11, 8, 11]),
+    borderRadius: 12,
+    backgroundColor: cardBg,
+    children: rows,
+  };
+
+  const syncHint = snap.syncStatus === 'synced'
+    ? 'Davflare 已同步'
+    : snap.syncStatus === 'unauthorized'
+      ? '授权未通过·仅本地'
+      : '本地汇总';
+
+  const footer = {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    children: [
+      makeText(isSmall ? (snap.syncStatus === 'synced' ? '跨设备同步' : '本地汇总') : syncHint, { size: isLarge ? 11 : 9.5 }, mutedFg),
+      { type: 'spacer' },
+      makeText(isSmall ? snap.updatedTime : `刷新 ${snap.updatedTime}`, { size: isLarge ? 11 : 9.5, family: 'Menlo' }, mutedFg, { textAlign: 'right' }),
+    ],
+  };
+
+  return {
+    type: 'widget',
+    refreshAfter,
+    padding: isSmall ? [9, 10, 9, 10] : (isLarge ? 14 : [10, 14, 10, 14]),
+    gap: isSmall ? 5 : (isLarge ? 10 : 6),
+    backgroundColor: widgetBg,
+    children: [header, body, { type: 'spacer' }, footer],
+  };
+}
+
+export default async function (ctx = {}) {
+  return buildHubWidget(ctx);
+}

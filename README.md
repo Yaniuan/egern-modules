@@ -9,7 +9,11 @@ egern-modules/
 ├── README.md                              # 仓库总览、各模块导入链接与开发说明
 ├── package.json                           # 全仓脚本语法检查与自动化测试
 ├── modules/                               # 各独立 Egern 模块目录（互不耦合）
-│   ├── exchange-rate/                     # 1. 实时汇率
+│   ├── checkin-hub/                       # 1. 每日签到总览（汇总全部签到模块）
+│   │   ├── checkin-hub.yaml               # Egern 模块配置
+│   │   ├── checkin-hub.js                 # 只读汇总与跨设备同步小组件脚本
+│   │   └── README.md                      # 详细中文说明
+│   ├── exchange-rate/                     # 2. 实时汇率
 │   │   ├── exchange-rate.yaml             # Egern 模块配置
 │   │   ├── exchange-rate.js               # Generic Widget 脚本（ESM）
 │   │   └── README.md                      # 详细中文说明
@@ -36,6 +40,7 @@ egern-modules/
 │       ├── scripts/preview.mjs            # 零依赖本地可视化预览服务
 │       └── README.md                      # 详细中文说明
 └── tests/                                 # 一对一模块回归与清单校验测试
+    ├── checkin-hub.test.mjs
     ├── exchange-rate.test.mjs
     ├── hetune-checkin.test.mjs
     ├── huazhu-checkin.test.mjs
@@ -48,7 +53,7 @@ egern-modules/
 >
 > **签到模块随机时间规范（方案 A，永久默认）**：所有现有及新增每日签到模块统一采用「时间窗口 + 每日随机目标时间 + 秒级抖动」策略：默认 `CHECKIN_CRON: "*/5 8-10 * * *"`，声明 `<PREFIX>_RANDOM_SCHEDULE`（默认 `true`）与 `<PREFIX>_RANDOM_WINDOW`（默认 `"08-11"`）；每日首次触发生成当天随机时间点并附带 `0–14` 秒随机抖动，今日已签或未到点时毫秒级跳过，同时在网页状态页与小组件展示「今日计划 HH:MM 签到」。小组件采用自适应刷新：**今日已签后当日不再刷新（次日 UTC+8 `00:05` 自动刷新恢复待签状态）**，随机窗口开始前等待至窗口开始后 5 分钟刷新，窗口内每 10 分钟刷新一次，窗口结束后仍未签则每 30 分钟刷新一次。
 >
-> **跨设备授权同步（Davflare，全模块可选）**：全部 6 个模块均支持填写授权码（`HETUNE_SYNC_CODE` / `HUAZHU_SYNC_CODE` / `JD_SYNC_CODE` / `TAOBAO_SYNC_CODE` / `YJB_SYNC_CODE` / `SYNC_CODE`，对应 `*_SYNC_URL` / `SYNC_URL` 默认指向 `https://davflare.anixuan.org`）启用多设备数据同步。在自建 Davflare 的「Egern 同步」（`#/egern`）页面生成授权码后填入各设备即可；**留空或授权未通过时保持纯本地 `ctx.storage` 模式**。
+> **跨设备授权同步（Davflare，全模块可选）**：全部 7 个模块（含「每日签到总览」）均支持填写授权码（`CHECKIN_HUB_SYNC_CODE` / `HETUNE_SYNC_CODE` / `HUAZHU_SYNC_CODE` / `JD_SYNC_CODE` / `TAOBAO_SYNC_CODE` / `YJB_SYNC_CODE` / `SYNC_CODE`，对应 `*_SYNC_URL` / `SYNC_URL` 默认指向 `https://davflare.anixuan.org`）启用多设备数据同步。在自建 Davflare 的「Egern 同步」（`#/egern`）页面生成授权码后填入各设备即可；**留空或授权未通过时保持纯本地 `ctx.storage` 模式**。
 
 ---
 
@@ -56,6 +61,7 @@ egern-modules/
 
 | 模块名称 | 标识 (`slug`) | 类型 | 功能简介 | 远程导入链接（在 Egern 中单独添加） | 详细文档 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
+| **每日签到总览** | `checkin-hub` | 小组件 (`generic` + `widgets`) | 无需 MITM，只读汇总河图、华住会、京东、淘宝红包全部签到状态、计划时间与余额摘要，支持本地与 Davflare 授权码跨设备同步 | [`checkin-hub.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.yaml) | [查看文档](./modules/checkin-hub/README.md) |
 | **实时汇率** | `exchange-rate` | 小组件 + 定时提醒 (`generic` + `schedule` + `widgets`) | 多免费免密钥数据源实时汇率看板，支持自适应尺寸/列数、等宽对齐、自定义基准货币、离线缓存回退与近 N 天新高/新低提醒 | [`exchange-rate.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.yaml) | [查看文档](./modules/exchange-rate/README.md) |
 | **河图每日签到** | `hetune-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获 `hetune.top` 登录 Cookie、Bearer 访问令牌与刷新令牌，并按 Cron 每日自动执行签到 | [`hetune-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-checkin/hetune-checkin.yaml) | [查看文档](./modules/hetune-checkin/README.md) |
 | **华住会每日签到** | `huazhu-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获华住会微信小程序 `appgw.huazhu.com` 的 `userToken` Cookie 与 `deviceToken`，支持预检、每日 Cron 自动签到、网页控制页与状态小组件 | [`huazhu-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.yaml) | [查看文档](./modules/huazhu-checkin/README.md) |
@@ -68,6 +74,16 @@ egern-modules/
 ## 快速导入链接
 
 在 Egern **工具 → 模块 → + → 从链接导入（远程）** 中，按需要复制对应模块的独立 `.yaml` 链接即可：
+
+### 0. 每日签到总览 (`checkin-hub`)
+
+```text
+https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.yaml
+```
+
+- 适用场景：一个桌面 / 锁屏小组件集中查看全部 4 个签到模块的今日状态（`4/4 已签` / `计划 HH:MM` / `异常`）与余额摘要。
+- 主要功能：无需 MITM，只读本机 `ctx.storage`，可选填入 `CHECKIN_HUB_SYNC_CODE` 从 Davflare 跨设备汇总；全部已签后当日不再刷新（次日 UTC+8 `00:05` 自动恢复）。
+- 完整参数见：[modules/checkin-hub/README.md](./modules/checkin-hub/README.md)
 
 ### 1. 实时汇率 (`exchange-rate`)
 
@@ -140,7 +156,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yj
 需要 Node.js 20+（本仓库在 Node.js `v24.23.0` 验证）：
 
 ```bash
-npm run check                                 # 检查全部 6 个模块脚本语法
+npm run check                                 # 检查全部 7 个模块脚本语法
 npm test                                      # 运行全部模块单元测试、清单校验与在线冒烟测试
 node modules/yjb-fund/scripts/preview.mjs --check   # 校验养基宝 77 组 DSL 预览渲染
 ```

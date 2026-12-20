@@ -1,0 +1,37 @@
+name: "每日签到总览"
+description: "汇总河图、华住会、京东、淘宝红包等全部每日签到模块的今日状态、余额与计划时间，支持本机只读与 Davflare 授权码跨设备同步"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/checkin-hub/README.md"
+icon: "checklist.checked"
+env_schema:
+  CHECKIN_HUB_MODULES:
+    name: "汇总模块列表"
+    description: "英文逗号分隔的签到模块 ID，默认汇总全部 4 个签到模块。"
+    default_value: "hetune-checkin,huazhu-checkin,jd-checkin,taobao-hbqd-checkin"
+  CHECKIN_HUB_TITLE:
+    name: "小组件标题"
+    description: "自定义桌面小组件顶部标题，默认「每日签到总览」。"
+    default_value: "每日签到总览"
+  CHECKIN_HUB_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+    description: "填写在 Davflare「Egern 同步」页面生成的授权码以跨设备汇总各模块状态；留空时仅读取本机存储。"
+  CHECKIN_HUB_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    description: "Davflare 同步服务基础地址，默认 https://davflare.anixuan.org；仅在填写授权码后生效。"
+    default_value: "https://davflare.anixuan.org"
+  CHECKIN_HUB_RANDOM_WINDOW:
+    name: "自适应刷新参考窗口（小时）"
+    description: "格式为 开始小时-结束小时（UTC+8，如 08-11），未全部签到时按窗口节奏刷新；全部已签后当日不再刷新。"
+    default_value: "08-11"
+scriptings:
+  - generic:
+      name: "每日签到总览"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261220-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 15
+widgets:
+  - name: "每日签到总览"
+    script_name: "每日签到总览"

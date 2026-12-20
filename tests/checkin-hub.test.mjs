@@ -1,0 +1,246 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import hubMain, {
+  parseEnabledModules,
+  loadHubSnapshot,
+  computeHubRefreshAfter,
+  buildHubWidget,
+} from '../modules/checkin-hub/checkin-hub.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+function createStorage(initial = {}) {
+  const kv = new Map(Object.entries(initial));
+  return {
+    get(key) {
+      return kv.has(key) ? kv.get(key) : null;
+    },
+    set(key, value) {
+      kv.set(key, value);
+    },
+    getJSON(key) {
+      if (!kv.has(key)) return null;
+      const v = kv.get(key);
+      return typeof v === 'string' ? JSON.parse(v) : structuredClone(v);
+    },
+    setJSON(key, value) {
+      kv.set(key, structuredClone(value));
+    },
+  };
+}
+
+function assertNoFlex(node) {
+  assert.equal(node.flex, undefined);
+  if (Array.isArray(node.children)) node.children.forEach(assertNoFlex);
+}
+
+test('checkin-hub manifest follows repo conventions and is zero-MITM pure JS', () => {
+  const yamlPath = path.join(REPO_ROOT, 'modules/checkin-hub/checkin-hub.yaml');
+  const jsPath = path.join(REPO_ROOT, 'modules/checkin-hub/checkin-hub.js');
+  const yamlText = fs.readFileSync(yamlPath, 'utf8');
+  const jsText = fs.readFileSync(jsPath, 'utf8');
+
+  assert.match(yamlText, /^name:\s*"?每日签到总览"?$/m);
+  assert.match(yamlText, /^author:\s*"?Yaniuan"?$/m);
+  assert.match(yamlText, /homepage:\s*"?https:\/\/github\.com\/Yaniuan\/egern-modules"?/m);
+  assert.match(
+    yamlText,
+    /manual:\s*"?https:\/\/github\.com\/Yaniuan\/egern-modules\/blob\/main\/modules\/checkin-hub\/README\.md"?/m,
+  );
+  assert.doesNotMatch(yamlText, /^mitm:/m);
+
+  const scriptUrls = [...yamlText.matchAll(/script_url:\s*"?([^"\s]+)"?/g)].map((m) => m[1]);
+  assert.equal(scriptUrls.length, 1);
+  assert.match(
+    scriptUrls[0],
+    /^https:\/\/raw\.githubusercontent\.com\/Yaniuan\/egern-modules\/main\/modules\/checkin-hub\/checkin-hub\.js(\?v=[^\s]+)?$/,
+  );
+
+  for (const key of [
+    'CHECKIN_HUB_MODULES',
+    'CHECKIN_HUB_TITLE',
+    'CHECKIN_HUB_SYNC_CODE',
+    'CHECKIN_HUB_SYNC_URL',
+    'CHECKIN_HUB_RANDOM_WINDOW',
+  ]) {
+    assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
+  }
+
+  assert.match(yamlText, /^widgets:/m);
+  assert.match(yamlText, /-\s+name:\s*"每日签到总览"\s*\n\s+script_name:\s*"每日签到总览"/);
+  assert.doesNotMatch(jsText, /from\s+['"]node:/);
+  assert.doesNotMatch(jsText, /require\s*\(/);
+});
+
+test('local-only mode aggregates all 4 checkin modules with 0 HTTP calls, zero flex, and zero secret leaks', async () => {
+  const nowMs = Date.parse('2026-12-20T09:30:00+08:00');
+  const todayIso = new Date(nowMs - 60_000).toISOString();
+  const storage = createStorage({
+    'hetune.access_token': 'secret-hetune-tok',
+    'hetune.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: '今日签到成功，到账 $0.42' },
+    'huazhu.cookies': { userToken: 'secret-hz-tok' },
+    'huazhu.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: '今日签到成功' },
+    'huazhu.last_stats': { memberPoint: 120, yearSignInCount: 8 },
+    'jd.cookies': { pt_key: 'secret-jd-key', pt_pin: 'secret-jd-pin' },
+    'jd.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: '京豆 +5' },
+    'jd.last_stats': { jingBeans: 350 },
+    'taobao.hbqd.cookies': { cookie2: 'secret-tb-c2', sgcookie: 'secret-tb-sg' },
+    'taobao.hbqd.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: '今日签到成功' },
+    'taobao.hbqd.last_stats': { amount: 39200, cashValue: '3.92' },
+  });
+
+  let httpCalls = 0;
+  const ctx = {
+    env: {},
+    storage,
+    http: { async get() { httpCalls += 1; throw new Error('should not fetch when sync code is empty'); } },
+  };
+
+  const snap = await loadHubSnapshot(ctx, nowMs);
+  assert.equal(httpCalls, 0);
+  assert.equal(snap.syncStatus, 'disabled');
+  assert.equal(snap.allDone, true);
+  assert.equal(snap.checkedInCount, 4);
+  assert.equal(snap.totalCount, 4);
+  assert.equal(snap.badgeLabel, '4/4 已签');
+  assert.equal(snap.badgeTone, 'ok');
+  assert.equal(computeHubRefreshAfter(nowMs, snap), new Date('2026-12-21T00:05:00+08:00').toISOString());
+
+  for (const family of [
+    'accessoryInline',
+    'accessoryCircular',
+    'accessoryRectangular',
+    'systemSmall',
+    'systemMedium',
+    'systemLarge',
+    'systemExtraLarge',
+  ]) {
+    const widget = await buildHubWidget({ ...ctx, widgetFamily: family }, nowMs);
+    assert.equal(widget.type, 'widget');
+    assertNoFlex(widget);
+    const json = JSON.stringify(widget);
+    assert.doesNotMatch(json, /secret-hetune-tok|secret-hz-tok|secret-jd-key|secret-tb-c2/);
+    if (family === 'systemMedium' || family === 'systemLarge') {
+      assert.match(json, /河图/);
+      assert.match(json, /华住会/);
+      assert.match(json, /京东/);
+      assert.match(json, /淘宝红包/);
+      assert.match(json, /39200元宝/);
+      assert.match(json, /350京豆/);
+      assert.match(json, /120积分/);
+      assert.match(json, /\$0\.42/);
+    }
+  }
+
+  const defaultOut = await hubMain(ctx);
+  assert.equal(defaultOut.type, 'widget');
+});
+
+test('Davflare auth-code cross-device mode aggregates 4 modules onto isolated empty desktop without leaking secrets', async () => {
+  const nowMs = Date.parse('2026-12-20T09:40:00+08:00');
+  const todayIso = new Date(nowMs - 120_000).toISOString();
+  const syncCode = 'egc_hub_test_code_999';
+  const syncBaseUrl = 'https://davflare.anixuan.org';
+  const remote = {
+    'hetune-checkin': {
+      ok: true,
+      meta: { hasAuth: true },
+      data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '今日签到成功，到账 $0.50' }, accessToken: 'never-leak-hetune' },
+    },
+    'huazhu-checkin': {
+      ok: true,
+      meta: { hasAuth: true },
+      data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '今日已签' }, lastStats: { memberPoint: 200, yearSignInCount: 10 }, cookies: { userToken: 'never-leak-hz' } },
+    },
+    'jd-checkin': {
+      ok: true,
+      meta: { hasAuth: true },
+      data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '京豆 +6' }, lastStats: { jingBeans: 420 }, cookies: { pt_key: 'never-leak-jd' } },
+    },
+    'taobao-hbqd-checkin': {
+      ok: true,
+      meta: { hasAuth: true },
+      data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '今日签到成功' }, lastStats: { amount: 40000, cashValue: '4.00' }, cookies: { cookie2: 'never-leak-tb' } },
+    },
+  };
+
+  let fetchedModules = [];
+  let rejectCode = false;
+  const mockHttp = {
+    async get(url, options) {
+      const parsed = new URL(url);
+      assert.equal(parsed.origin, syncBaseUrl);
+      assert.equal(parsed.pathname, '/api/egern/sync');
+      assert.equal(options?.headers?.Authorization, `Bearer ${syncCode}`);
+      assert.equal(options?.headers?.['X-Egern-Code'], syncCode);
+      const mod = parsed.searchParams.get('module');
+      fetchedModules.push(mod);
+      if (rejectCode) {
+        return { status: 401, text: async () => JSON.stringify({ ok: false, error: 'invalid_code' }) };
+      }
+      return { status: 200, text: async () => JSON.stringify(remote[mod]) };
+    },
+  };
+
+  const desktopStorage = createStorage();
+  const widget = await buildHubWidget({
+    env: { CHECKIN_HUB_SYNC_CODE: syncCode, CHECKIN_HUB_SYNC_URL: syncBaseUrl },
+    widgetFamily: 'systemMedium',
+    storage: desktopStorage,
+    http: mockHttp,
+  }, nowMs);
+
+  assert.equal(fetchedModules.length, 4);
+  const json = JSON.stringify(widget);
+  assert.match(json, /4\/4 已签/);
+  assert.match(json, /Davflare 已同步/);
+  assert.doesNotMatch(json, /never-leak-|egc_hub_test_code_999/);
+  assert.equal(widget.refreshAfter, new Date('2026-12-21T00:05:00+08:00').toISOString());
+
+  // 确认本地 remote_cache 不保存任何 Cookie/Token/授权码
+  const cachedText = JSON.stringify(desktopStorage.getJSON('checkin_hub.remote_cache'));
+  assert.doesNotMatch(cachedText, /never-leak-|egc_hub_test_code_999/);
+
+  // 401 时优雅降级为本地状态
+  rejectCode = true;
+  const unauthSnap = await loadHubSnapshot({
+    env: { CHECKIN_HUB_SYNC_CODE: syncCode, CHECKIN_HUB_SYNC_URL: syncBaseUrl },
+    storage: createStorage(),
+    http: mockHttp,
+  }, nowMs);
+  assert.equal(unauthSnap.syncStatus, 'unauthorized');
+  assert.equal(unauthSnap.checkedInCount, 0);
+});
+
+test('mixed states, subset filtering via CHECKIN_HUB_MODULES, and adaptive refreshAfter before/in/after window', async () => {
+  assert.deepEqual(parseEnabledModules('jd-checkin, unknown-mod, taobao-hbqd-checkin'), ['jd-checkin', 'taobao-hbqd-checkin']);
+  assert.equal(parseEnabledModules('').length, 4);
+
+  const nowMs = Date.parse('2026-12-20T09:00:00+08:00');
+  const storage = createStorage({
+    'jd.cookies': { pt_key: 'k', pt_pin: 'p' },
+    'jd.daily_plan': { date: '2026-12-20', targetTime: '09:45' },
+    'taobao.hbqd.cookies': { cookie2: 'c2' },
+    'taobao.hbqd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-20', ok: false, message: 'err' },
+  });
+
+  const snap = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin,taobao-hbqd-checkin' },
+    storage,
+  }, nowMs);
+  assert.equal(snap.totalCount, 2);
+  assert.equal(snap.checkedInCount, 0);
+  assert.equal(snap.failedCount, 1);
+  assert.equal(snap.badgeTone, 'error');
+  assert.equal(snap.items[0].shortStatus, '计划 09:45');
+  assert.equal(snap.items[1].shortStatus, '异常');
+
+  assert.equal(computeHubRefreshAfter(Date.parse('2026-12-20T01:00:00+08:00'), snap), new Date('2026-12-20T08:05:00+08:00').toISOString());
+  assert.equal(computeHubRefreshAfter(nowMs, snap), new Date('2026-12-20T09:10:00+08:00').toISOString());
+  assert.equal(computeHubRefreshAfter(Date.parse('2026-12-20T12:00:00+08:00'), snap), new Date('2026-12-20T12:30:00+08:00').toISOString());
+});

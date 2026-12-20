@@ -47,6 +47,8 @@ egern-modules/
 > **命名与扩展规范**：新增模块统一使用 `modules/<slug>/<slug>.yaml`、`modules/<slug>/<slug>.js`、`modules/<slug>/README.md` 与 `tests/<slug>.test.mjs`，并将 YAML 中的 `author` 设为 `Yaniuan`、`homepage` 与 `manual` 指向本仓库对应位置。
 >
 > **签到模块随机时间规范（方案 A，永久默认）**：所有现有及新增每日签到模块统一采用「时间窗口 + 每日随机目标时间 + 秒级抖动」策略：默认 `CHECKIN_CRON: "*/5 8-10 * * *"`，声明 `<PREFIX>_RANDOM_SCHEDULE`（默认 `true`）与 `<PREFIX>_RANDOM_WINDOW`（默认 `"08-11"`）；每日首次触发生成当天随机时间点并附带 `0–14` 秒随机抖动，今日已签或未到点时毫秒级跳过，同时在网页状态页与小组件展示「今日计划 HH:MM 签到」。小组件采用自适应刷新：**今日已签后当日不再刷新（次日 UTC+8 `00:05` 自动刷新恢复待签状态）**，随机窗口开始前等待至窗口开始后 5 分钟刷新，窗口内每 10 分钟刷新一次，窗口结束后仍未签则每 30 分钟刷新一次。
+>
+> **跨设备授权同步（Davflare，全模块可选）**：全部 6 个模块均支持填写授权码（`HETUNE_SYNC_CODE` / `HUAZHU_SYNC_CODE` / `JD_SYNC_CODE` / `TAOBAO_SYNC_CODE` / `YJB_SYNC_CODE` / `SYNC_CODE`，对应 `*_SYNC_URL` / `SYNC_URL` 默认指向 `https://davflare.anixuan.org`）启用多设备数据同步。在自建 Davflare 的「Egern 同步」（`#/egern`）页面生成授权码后填入各设备即可；**留空或授权未通过时保持纯本地 `ctx.storage` 模式**。
 
 ---
 

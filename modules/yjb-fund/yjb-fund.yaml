@@ -68,6 +68,13 @@ env_schema:
   YJB_WIDGET_URL:
     name: 点击跳转链接（可选）
     description: 点击小组件时打开的 URL 或应用 Scheme，留空则不跳转。
+  YJB_SYNC_CODE:
+    name: 跨设备同步授权码（可选）
+    description: 填写在 Davflare「Egern 同步」页面生成的授权码以启用多设备同步；留空时仅在本地使用，不连接 Davflare。
+  YJB_SYNC_URL:
+    name: 跨设备同步地址（Davflare，可选）
+    description: Davflare 同步服务基础地址，默认 https://davflare.anixuan.org；仅在填写授权码后生效。
+    default_value: "https://davflare.anixuan.org"
 
 mitm:
   hostnames:
@@ -77,7 +84,7 @@ scriptings:
   - http_request:
       name: yjb-fund-web-refresh
       match: ^https://app-api\.yangjibao\.com/__egern/refresh(?:[/?#]|$)
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261220-4
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261220-5
       update_interval: 86400
       env:
         MODE: http-refresh
@@ -85,7 +92,7 @@ scriptings:
   - http_request:
       name: yjb-fund-web-status
       match: ^https://app-api\.yangjibao\.com/__egern/status(?:[/?#]|$)
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261220-4
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261220-5
       update_interval: 86400
       env:
         MODE: http-status
@@ -93,7 +100,7 @@ scriptings:
   - http_request:
       name: yjb-fund-capture-request
       match: ^https://app-api\.yangjibao\.com/(?!__egern/)
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261220-4
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261220-5
       update_interval: 86400
       env:
         MODE: capture-request
@@ -101,7 +108,7 @@ scriptings:
   - http_response:
       name: yjb-fund-capture-auth
       match: ^https://app-api\.yangjibao\.com/.*(?:login|auth)
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261220-4
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261220-5
       update_interval: 86400
       body_required: true
       max_size: 65536
@@ -110,7 +117,7 @@ scriptings:
       timeout: 10
   - generic:
       name: yjb-fund
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261220-4
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261220-5
       update_interval: 86400
       timeout: 60
 

@@ -52,6 +52,8 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-chec
 | `HUAZHU_USER_TOKEN` | *(留空)* | 可选备用 `userToken`（直接填 token 值或 `userToken=...`）；仅保存在本机模块 Env，作兜底使用。 |
 | `HUAZHU_DEVICE_TOKEN` | *(留空)* | 可选备用 `deviceToken`；仅保存在本机模块 Env，在未通过 MITM 捕获到 `/game/sign_in` 时作兜底。 |
 | `HUAZHU_POLICY` | *(留空)* | 可选，指定请求 `appgw.huazhu.com` 使用的 Egern 策略组名称；留空使用默认策略。 |
+| `HUAZHU_SYNC_CODE` | *(留空)* | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备同步；留空时仅在本地使用，不连接 Davflare。 |
+| `HUAZHU_SYNC_URL` | `https://davflare.anixuan.org` | 可选，Davflare 同步服务基础地址；仅在填写 `HUAZHU_SYNC_CODE` 后生效。 |
 
 ## 协议与限制说明
 

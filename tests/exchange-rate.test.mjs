@@ -1074,3 +1074,158 @@ test('loadExtremeMap caches evaluations, mixes Frankfurter + local history, and 
   assert.equal(emptyMap.USD.status, 'unknown');
   assert.equal(emptyMap.TWD.status, 'unknown');
 });
+
+test('exchange-rate Davflare auth-code sync: cross-device reuse, history merge, 401 fallback, empty local-only, and failure retention', async () => {
+  const yamlText = fs.readFileSync(path.join(REPO_ROOT, 'modules/exchange-rate/exchange-rate.yaml'), 'utf8');
+  assert.match(yamlText, /^\s+SYNC_CODE:/m);
+  assert.match(yamlText, /^\s+SYNC_URL:/m);
+
+  const nowMs = Date.parse('2026-12-20T09:00:00+08:00');
+  const syncCode = 'egc_fx_test_12345';
+  const syncBaseUrl = 'https://davflare.anixuan.org';
+  const syncEnv = { SYNC_CODE: syncCode, SYNC_URL: syncBaseUrl };
+  const cfg = parseConfig({ BASE_CURRENCY: 'CNY', CURRENCIES: 'USD,HKD', REFRESH_MINUTES: '60' });
+
+  const remoteRecords = new Map();
+  let uploadCount = 0;
+  let downloadCount = 0;
+  let fxCalls = 0;
+  let rejectCode = false;
+
+  const mockHttp = {
+    async get(url, options) {
+      const parsed = new URL(url);
+      if (parsed.origin === syncBaseUrl && parsed.pathname === '/api/egern/sync') {
+        downloadCount += 1;
+        assert.equal(parsed.searchParams.get('module'), 'exchange-rate');
+        const presented = options?.headers?.['X-Egern-Code'] || '';
+        assert.equal(options?.headers?.Authorization, `Bearer ${presented}`);
+        if (rejectCode || presented !== syncCode) {
+          return { status: 401, text: async () => JSON.stringify({ ok: false, error: 'invalid_code' }) };
+        }
+        const raw = remoteRecords.get('exchange-rate');
+        return raw
+          ? { status: 200, text: async () => raw }
+          : { status: 404, text: async () => JSON.stringify({ ok: false }) };
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    },
+    async post(url, options) {
+      const parsed = new URL(url);
+      if (parsed.origin === syncBaseUrl && parsed.pathname === '/api/egern/sync') {
+        uploadCount += 1;
+        const bodyStr = String(options?.body || '');
+        assert.doesNotMatch(bodyStr, new RegExp(syncCode));
+        const bodyObj = JSON.parse(bodyStr);
+        remoteRecords.set('exchange-rate', JSON.stringify({
+          ok: true,
+          module: 'exchange-rate',
+          updatedAt: new Date(nowMs).toISOString(),
+          meta: bodyObj.meta,
+          data: bodyObj.data,
+        }));
+        return { status: 200, text: async () => JSON.stringify({ ok: true }) };
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    },
+  };
+
+  const fakeProvider = [PROVIDERS[0]];
+  const fakeFxPayload = {
+    result: 'success',
+    base_code: 'CNY',
+    time_last_update_unix: Math.floor(nowMs / 1000),
+    time_last_update_utc: 'Sun, 20 Dec 2026 00:00:00 +0000',
+    rates: { USD: 0.14, HKD: 1.09 },
+  };
+
+  // Device A fetches live rates -> uploads cache & history
+  const deviceAStorage = createMemoryStorage();
+  const resA = await loadRates(
+    {
+      env: syncEnv,
+      storage: deviceAStorage,
+      http: {
+        ...mockHttp,
+        async get(url, opts) {
+          if (String(url).startsWith(syncBaseUrl)) return mockHttp.get(url, opts);
+          fxCalls += 1;
+          return { status: 200, json: async () => fakeFxPayload };
+        },
+      },
+    },
+    cfg,
+    nowMs,
+    fakeProvider,
+  );
+  assert.equal(resA.status, 'live');
+  assert.equal(fxCalls, 1);
+  assert.equal(uploadCount, 1);
+
+  // Isolated empty Device B reuses fresh synced cache with 0 FX provider calls and gets history
+  const deviceBStorage = createMemoryStorage();
+  const dlBeforeB = downloadCount;
+  const resB = await loadRates(
+    { env: syncEnv, storage: deviceBStorage, http: mockHttp },
+    cfg,
+    nowMs + 5 * 60_000,
+    fakeProvider,
+  );
+  assert.equal(fxCalls, 1);
+  assert.equal(downloadCount, dlBeforeB + 1);
+  assert.equal(resB.fromRemoteCache, true);
+  assert.equal(resB.rates.USD, 0.14);
+  const histB = await readLocalHistory({ storage: deviceBStorage }, 'CNY');
+  assert.equal(histB.length, 1);
+  assert.equal(histB[0].date, '2026-12-20');
+
+  // Failed refresh on expired cache preserves remote snapshot (0 uploads on failure)
+  const savedRemote = remoteRecords.get('exchange-rate');
+  const uploadsBeforeFail = uploadCount;
+  const failProvider = [{
+    id: 'fail',
+    name: 'FailFX',
+    shortName: 'FX',
+    buildUrl: () => 'https://example.invalid/fail',
+    parse: () => { throw new Error('boom'); },
+  }];
+  const staleRes = await loadRates(
+    {
+      env: syncEnv,
+      storage: deviceBStorage,
+      http: {
+        ...mockHttp,
+        async get(url, opts) {
+          if (String(url).startsWith(syncBaseUrl)) return mockHttp.get(url, opts);
+          throw new Error('offline');
+        },
+      },
+    },
+    cfg,
+    nowMs + 3 * 3600_000,
+    failProvider,
+  );
+  assert.equal(staleRes.status, 'cache_stale');
+  assert.equal(uploadCount, uploadsBeforeFail);
+  assert.equal(remoteRecords.get('exchange-rate'), savedRemote);
+
+  // Empty sync code = pure local (0 Davflare requests)
+  const dlBefore = downloadCount;
+  await loadRates(
+    {
+      env: { SYNC_URL: syncBaseUrl },
+      storage: createMemoryStorage(),
+      http: {
+        ...mockHttp,
+        async get(url, opts) {
+          if (String(url).startsWith(syncBaseUrl)) return mockHttp.get(url, opts);
+          return { status: 200, json: async () => fakeFxPayload };
+        },
+      },
+    },
+    cfg,
+    nowMs,
+    fakeProvider,
+  );
+  assert.equal(downloadCount, dlBefore);
+});

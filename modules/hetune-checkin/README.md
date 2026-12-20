@@ -50,6 +50,8 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-chec
 | `HETUNE_RANDOM_WINDOW` | `08-11` | 随机时间窗口（UTC+8 小时范围 `开始-结束`，如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
 | `HETUNE_REFRESH_TOKEN` | *(留空)* | 可选备用 `refresh_token`，仅保存在本机模块 Env；本地未通过 MITM 捕获到刷新令牌时自动使用该值续签。 |
 | `HETUNE_POLICY` | *(留空)* | 可选，指定请求 `hetune.top` 所用的 Egern 策略组名称；留空则使用默认策略。 |
+| `HETUNE_SYNC_CODE` | *(留空)* | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备同步；留空时仅在本地使用，不连接 Davflare。 |
+| `HETUNE_SYNC_URL` | `https://davflare.anixuan.org` | 可选，Davflare 同步服务基础地址；仅在填写 `HETUNE_SYNC_CODE` 后生效。 |
 
 ## 自动续签与容错机制
 

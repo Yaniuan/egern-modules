@@ -1,6 +1,11 @@
 const DEFAULT_BASE_CURRENCY = 'CNY';
 const DEFAULT_DISPLAY_CURRENCIES = ['USD', 'HKD', 'EUR', 'JPY', 'GBP'];
 const DEFAULT_REFRESH_MINUTES = 60;
+const SYNC_MODULE_ID = 'exchange-rate';
+const DEFAULT_SYNC_URL = 'https://davflare.anixuan.org';
+const SYNC_SCHEMA_VERSION = 1;
+const SYNC_HTTP_TIMEOUT_MS = 8000;
+const SYNC_STATUS_KEY = 'egern_fx_sync_status_v1';
 const MIN_REFRESH_MINUTES = 5;
 const MAX_REFRESH_MINUTES = 1440;
 const FALLBACK_RETRY_MINUTES = 5;
@@ -1095,17 +1100,253 @@ function renderAlertSummaryWidget(report, nowMs = Date.now()) {
 /**
  * 结合 TTL 缓存与多源回退加载汇率数据。
  */
+function getSyncConfig(ctx) {
+  const env = (ctx && ctx.env) || {};
+  const code = String(env.SYNC_CODE ?? '').trim();
+  if (!code) return null;
+  const rawUrl = String(env.SYNC_URL ?? '').trim() || DEFAULT_SYNC_URL;
+  if (!/^https?:\/\//i.test(rawUrl)) return null;
+  return {
+    baseUrl: rawUrl.replace(/\/+$/, ''),
+    code,
+    moduleId: SYNC_MODULE_ID,
+  };
+}
+
+async function writeSyncStatus(ctx, status) {
+  if (!ctx?.storage || typeof ctx.storage.setJSON !== 'function') return;
+  try {
+    await ctx.storage.setJSON(SYNC_STATUS_KEY, { status, at: Date.now() });
+  } catch {
+    // ignore telemetry errors
+  }
+}
+
+function sanitizeSyncCacheRecord(raw, baseCurrency) {
+  if (!raw || typeof raw !== 'object') return null;
+  const rates = normalizeRateMap(raw.rates);
+  if (!rates || !Number.isFinite(raw.fetchedAt)) return null;
+  return {
+    base: String(raw.base || baseCurrency || DEFAULT_BASE_CURRENCY).toUpperCase(),
+    rates,
+    sourceId: typeof raw.sourceId === 'string' ? raw.sourceId : '',
+    sourceName: typeof raw.sourceName === 'string' ? raw.sourceName : '',
+    sourceShortName: typeof raw.sourceShortName === 'string' ? raw.sourceShortName : '',
+    rateUpdatedAt: raw.rateUpdatedAt ?? null,
+    rateDate: typeof raw.rateDate === 'string' ? raw.rateDate : '',
+    fetchedAt: Number(raw.fetchedAt),
+  };
+}
+
+function sanitizeSyncHistoryMap(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const clean = {};
+  for (const [dateKey, rateMap] of Object.entries(raw)) {
+    const date = String(dateKey || '').trim();
+    if (!isValidIsoDate(date)) continue;
+    const normalized = normalizeRateMap(rateMap);
+    if (normalized) clean[date] = normalized;
+  }
+  return Object.keys(clean).length > 0 ? clean : null;
+}
+
+async function mergeHistoryIntoStorage(ctx, baseCurrency, remoteHistory) {
+  const clean = sanitizeSyncHistoryMap(remoteHistory);
+  if (!clean || !ctx?.storage || typeof ctx.storage.getJSON !== 'function' || typeof ctx.storage.setJSON !== 'function') {
+    return false;
+  }
+  const key = `${HISTORY_KEY_PREFIX}${String(baseCurrency || DEFAULT_BASE_CURRENCY).toUpperCase()}`;
+  try {
+    const existing = await ctx.storage.getJSON(key);
+    const merged = existing && typeof existing === 'object' && !Array.isArray(existing) ? { ...existing } : {};
+    let changed = false;
+    for (const [date, rates] of Object.entries(clean)) {
+      if (!merged[date]) {
+        merged[date] = rates;
+        changed = true;
+      } else {
+        const nextDay = { ...merged[date], ...rates };
+        if (JSON.stringify(nextDay) !== JSON.stringify(merged[date])) {
+          merged[date] = nextDay;
+          changed = true;
+        }
+      }
+    }
+    if (!changed) return false;
+    const validDates = Object.keys(merged).filter(isValidIsoDate).sort();
+    const latestDate = validDates[validDates.length - 1];
+    const cutoffDate = latestDate ? shiftIsoDate(latestDate, -(HISTORY_MAX_DAYS - 1)) : '';
+    const kept = validDates.filter((d) => !cutoffDate || d >= cutoffDate).slice(-HISTORY_MAX_DAYS);
+    const pruned = {};
+    for (const d of kept) pruned[d] = merged[d];
+    await ctx.storage.setJSON(key, pruned);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function pullRemoteCache(ctx, config, nowMs = Date.now()) {
+  const syncCfg = getSyncConfig(ctx);
+  if (!syncCfg || !ctx?.http || typeof ctx.http.get !== 'function') {
+    return { used: false, updatedLocal: false, unauthorized: false, reason: 'unconfigured' };
+  }
+  const base = String(config?.baseCurrency || DEFAULT_BASE_CURRENCY).toUpperCase();
+  try {
+    const url = `${syncCfg.baseUrl}/api/egern/sync?module=${encodeURIComponent(syncCfg.moduleId)}`;
+    const resp = await ctx.http.get(url, {
+      headers: {
+        Authorization: `Bearer ${syncCfg.code}`,
+        'X-Egern-Code': syncCfg.code,
+        Accept: 'application/json',
+      },
+      timeout: SYNC_HTTP_TIMEOUT_MS,
+    });
+    const status = Number(resp?.status);
+    if (status === 401 || status === 403) {
+      await writeSyncStatus(ctx, 'unauthorized');
+      return { used: false, updatedLocal: false, unauthorized: true, reason: 'unauthorized' };
+    }
+    if (!(status >= 200 && status < 300)) {
+      return { used: false, updatedLocal: false, unauthorized: false, reason: status === 404 ? 'not_found' : `http_${status || 'error'}` };
+    }
+    const rawText = typeof resp.text === 'function' ? await resp.text() : JSON.stringify(await resp.json());
+    let parsed;
+    try { parsed = JSON.parse(rawText); } catch { return { used: false, updatedLocal: false, unauthorized: false, reason: 'invalid_snapshot' }; }
+    const payload = (parsed?.ok === true && parsed?.data && typeof parsed.data === 'object') ? parsed.data : parsed;
+    if (!payload || typeof payload !== 'object' || payload.version !== SYNC_SCHEMA_VERSION) {
+      return { used: false, updatedLocal: false, unauthorized: false, reason: 'invalid_snapshot' };
+    }
+
+    let updatedLocal = false;
+    const remoteCaches = payload.caches && typeof payload.caches === 'object' ? payload.caches : {};
+    const remoteRecord = sanitizeSyncCacheRecord(remoteCaches[base], base);
+    if (remoteRecord) {
+      const cacheKey = `${CACHE_KEY_PREFIX}${base}`;
+      const localCached = await readCache(ctx, cacheKey);
+      if (!localCached || remoteRecord.fetchedAt > localCached.fetchedAt) {
+        await writeCache(ctx, cacheKey, remoteRecord);
+        updatedLocal = true;
+      }
+    }
+
+    const remoteHistories = payload.histories && typeof payload.histories === 'object' ? payload.histories : {};
+    if (remoteHistories[base]) {
+      if (await mergeHistoryIntoStorage(ctx, base, remoteHistories[base])) {
+        updatedLocal = true;
+      }
+    }
+
+    await writeSyncStatus(ctx, 'synced');
+    return { used: true, updatedLocal, unauthorized: false, record: remoteRecord || null, fetchedAt: nowMs };
+  } catch {
+    return { used: false, updatedLocal: false, unauthorized: false, reason: 'network_error' };
+  }
+}
+
+export async function pushRemoteCache(ctx, config, record, historyEntries = null, nowMs = Date.now()) {
+  const syncCfg = getSyncConfig(ctx);
+  if (!syncCfg || !ctx?.http || typeof ctx.http.post !== 'function') {
+    return { uploaded: false, reason: 'unconfigured' };
+  }
+  const base = String(config?.baseCurrency || DEFAULT_BASE_CURRENCY).toUpperCase();
+  const cleanRecord = sanitizeSyncCacheRecord(record, base);
+  if (!cleanRecord) return { uploaded: false, reason: 'empty_payload' };
+
+  const historyMap = {};
+  if (Array.isArray(historyEntries)) {
+    for (const item of historyEntries) {
+      if (item && isValidIsoDate(item.date)) {
+        const rates = normalizeRateMap(item.rates);
+        if (rates) historyMap[item.date] = rates;
+      }
+    }
+  } else {
+    const localEntries = await readLocalHistory(ctx, base);
+    for (const item of localEntries) {
+      historyMap[item.date] = item.rates;
+    }
+  }
+
+  const body = {
+    meta: {
+      date: cleanRecord.rateDate || formatUtc8DateTime(nowMs, true).slice(0, 10),
+      summary: `${base} · ${Object.keys(cleanRecord.rates).length} 币种 · ${cleanRecord.sourceShortName || '汇率'}`,
+      checkedIn: true,
+      hasAuth: false,
+      cookieCount: 0,
+    },
+    data: {
+      version: SYNC_SCHEMA_VERSION,
+      updatedAt: new Date(nowMs).toISOString(),
+      caches: { [base]: cleanRecord },
+      histories: Object.keys(historyMap).length > 0 ? { [base]: historyMap } : {},
+    },
+  };
+  try {
+    const url = `${syncCfg.baseUrl}/api/egern/sync?module=${encodeURIComponent(syncCfg.moduleId)}`;
+    const resp = await ctx.http.post(url, {
+      headers: {
+        Authorization: `Bearer ${syncCfg.code}`,
+        'X-Egern-Code': syncCfg.code,
+        'Content-Type': 'application/json; charset=utf-8',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(body),
+      timeout: SYNC_HTTP_TIMEOUT_MS,
+    });
+    const status = Number(resp?.status);
+    if (status === 401 || status === 403) {
+      await writeSyncStatus(ctx, 'unauthorized');
+      return { uploaded: false, unauthorized: true, reason: 'unauthorized' };
+    }
+    if (!(status >= 200 && status < 300)) return { uploaded: false, reason: `http_${status || 'error'}` };
+    await writeSyncStatus(ctx, 'synced');
+    return { uploaded: true, status };
+  } catch {
+    return { uploaded: false, reason: 'network_error' };
+  }
+}
+
 export async function loadRates(ctx, config, nowMs = Date.now(), providers = PROVIDERS) {
   const cacheKey = `${CACHE_KEY_PREFIX}${config.baseCurrency}`;
-  const cached = await readCache(ctx, cacheKey);
+  let cached = await readCache(ctx, cacheKey);
   const ttlMs = config.refreshMinutes * 60 * 1000;
 
-  if (
-    cached
-    && nowMs - cached.fetchedAt >= 0
-    && nowMs - cached.fetchedAt < ttlMs
-    && hasAllCurrencies(cached.rates, config.currencies)
-  ) {
+  const isFreshCache = (entry) => (
+    entry
+    && nowMs - entry.fetchedAt >= 0
+    && nowMs - entry.fetchedAt < ttlMs
+    && hasAllCurrencies(entry.rates, config.currencies)
+  );
+
+  if (!isFreshCache(cached) && getSyncConfig(ctx)) {
+    const pulled = await pullRemoteCache(ctx, config, nowMs);
+    if (pulled.updatedLocal) {
+      cached = await readCache(ctx, cacheKey);
+      if (isFreshCache(cached)) {
+        return {
+          status: 'cache_fresh',
+          cacheLabel: '同步缓存',
+          isCached: true,
+          isStale: false,
+          fromRemoteCache: true,
+          base: config.baseCurrency,
+          rates: cached.rates,
+          sourceId: cached.sourceId || '',
+          sourceName: cached.sourceName || '同步缓存',
+          sourceShortName: cached.sourceShortName || '同步',
+          rateUpdatedAt: cached.rateUpdatedAt ?? null,
+          rateDate: cached.rateDate || '',
+          fetchedAt: cached.fetchedAt,
+          refreshAfterMs: cached.fetchedAt + ttlMs,
+          errorSummary: '',
+        };
+      }
+    }
+  }
+
+  if (isFreshCache(cached)) {
     return {
       status: 'cache_fresh',
       cacheLabel: '本地缓存',
@@ -1141,6 +1382,7 @@ export async function loadRates(ctx, config, nowMs = Date.now(), providers = PRO
       ? live.rateDate
       : formatUtc8DateTime(nowMs, true).slice(0, 10);
     await recordLocalHistory(ctx, config.baseCurrency, snapshotDate, live.rates);
+    await pushRemoteCache(ctx, config, record, null, nowMs);
 
     return {
       status: live.isFallback ? 'live_fallback' : 'live',

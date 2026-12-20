@@ -51,6 +51,8 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/
 | `JD_RANDOM_WINDOW` | `08-11` | 随机时间窗口（UTC+8 小时范围 `开始-结束`，如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
 | `JD_COOKIE` | *(留空)* | 可选备用 Cookie（格式 `pt_key=...; pt_pin=...`）；仅保存在本机模块 Env，作兜底覆盖。 |
 | `JD_POLICY` | *(留空)* | 可选，指定请求 `api.m.jd.com` 使用的 Egern 策略组名称；留空使用默认策略。 |
+| `JD_SYNC_CODE` | *(留空)* | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备同步；留空时仅在本地使用，不连接 Davflare。 |
+| `JD_SYNC_URL` | `https://davflare.anixuan.org` | 可选，Davflare 同步服务基础地址；仅在填写 `JD_SYNC_CODE` 后生效。 |
 
 ## 协议与安全说明
 

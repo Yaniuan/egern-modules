@@ -3,6 +3,11 @@ const DEFAULT_SIGNING_SECRET = 'Zk0w9mX7IKFGo5qp5jyDwJKnU7ZJZZJwGhs5myg4vlv4lKEH
 const CACHE_KEY = 'yjb-fund-widget-cache-v2';
 const AUTH_STORAGE_KEY = 'yjb-fund-auth-v1';
 const CAPTURE_NOTICE_KEY = 'yjb-fund-capture-notice-v1';
+const SYNC_STATUS_KEY = 'yjb-fund-sync-status-v1';
+const SYNC_MODULE_ID = 'yjb-fund';
+const DEFAULT_SYNC_URL = 'https://davflare.anixuan.org';
+const SYNC_SCHEMA_VERSION = 1;
+const SYNC_HTTP_TIMEOUT_MS = 8000;
 const CACHE_TTL_SECONDS = 60 * 60 * 24;
 const OPEN_REFRESH_SECONDS = 60;
 const FAST_RECOVERY_REFRESH_SECONDS = 30;
@@ -2501,6 +2506,190 @@ function extractAccountIdFromAuthPayload(payload) {
   return raw ? String(raw).trim() : '';
 }
 
+function getSyncConfig(ctx) {
+  const env = (ctx && ctx.env) || {};
+  const code = pickText(env.YJB_SYNC_CODE).trim();
+  if (!code) return null;
+  const rawUrl = pickText(env.YJB_SYNC_URL).trim() || DEFAULT_SYNC_URL;
+  if (!/^https?:\/\//i.test(rawUrl)) return null;
+  return {
+    baseUrl: rawUrl.replace(/\/+$/, ''),
+    code,
+    moduleId: SYNC_MODULE_ID,
+  };
+}
+
+async function writeSyncStatus(ctx, status) {
+  try {
+    await writeStorageJsonStrict(ctx, SYNC_STATUS_KEY, { status, at: Date.now() });
+  } catch (_) {
+    // Sync status telemetry is best-effort.
+  }
+}
+
+function buildSyncPayload({ cache = null, auth = null, nowMs = Date.now(), secret = '' }) {
+  const validCache = cache && Array.isArray(cache.rows) && Number.isFinite(cache.savedAt) ? cache : null;
+  const validAuth = auth && typeof auth === 'object' && pickText(auth.token).trim() ? auth : null;
+  if (!validCache && !validAuth) return null;
+
+  const updatedAt = new Date(nowMs).toISOString();
+  const cleanSummary = validCache
+    ? `${validCache.rows.length} 只基金 · ${validCache.updatedAt || ''}`.trim()
+    : (validAuth ? '已同步养基宝登录令牌' : '');
+  const safeSummary = secret && cleanSummary.includes(secret)
+    ? cleanSummary.split(secret).join('***')
+    : cleanSummary;
+  const dateStr = validCache && Number.isFinite(validCache.savedAt)
+    ? new Date(validCache.savedAt + 8 * 3600 * 1000).toISOString().slice(0, 10)
+    : null;
+
+  return {
+    meta: {
+      date: dateStr,
+      summary: safeSummary || null,
+      checkedIn: Boolean(validCache),
+      hasAuth: Boolean(validAuth),
+      cookieCount: validAuth ? 1 : 0,
+    },
+    data: {
+      version: SYNC_SCHEMA_VERSION,
+      updatedAt,
+      auth: validAuth
+        ? {
+            token: pickText(validAuth.token).trim(),
+            tokenHash: validAuth.tokenHash || md5(pickText(validAuth.token).trim()),
+            accountId: pickText(validAuth.accountId).trim(),
+            source: validAuth.source || 'sync',
+            status: validAuth.status || 'valid',
+            capturedAt: Number.isFinite(validAuth.capturedAt) ? validAuth.capturedAt : nowMs,
+          }
+        : null,
+      cache: validCache,
+    },
+  };
+}
+
+function parseRemoteSyncSnapshot(rawText) {
+  if (typeof rawText !== 'string' || !rawText.trim()) return null;
+  let parsed;
+  try { parsed = JSON.parse(rawText); } catch (_) { return null; }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const payload = (parsed.ok === true && parsed.data && typeof parsed.data === 'object') ? parsed.data : parsed;
+  if (!payload || typeof payload !== 'object' || payload.version !== SYNC_SCHEMA_VERSION) return null;
+  const auth = payload.auth && typeof payload.auth === 'object' && pickText(payload.auth.token).trim()
+    ? payload.auth
+    : null;
+  const cache = payload.cache && typeof payload.cache === 'object' && Array.isArray(payload.cache.rows) && Number.isFinite(payload.cache.savedAt)
+    ? payload.cache
+    : null;
+  if (!auth && !cache) return null;
+  return { auth, cache, updatedAt: payload.updatedAt || null };
+}
+
+export async function pullRemoteCache(ctx, nowMs = Date.now()) {
+  const config = getSyncConfig(ctx);
+  if (!config || !ctx || !ctx.http || typeof ctx.http.get !== 'function') {
+    return { used: false, updatedLocal: false, unauthorized: false, reason: 'unconfigured' };
+  }
+  try {
+    const url = `${config.baseUrl}/api/egern/sync?module=${encodeURIComponent(config.moduleId)}`;
+    const resp = await ctx.http.get(url, {
+      headers: {
+        Authorization: `Bearer ${config.code}`,
+        'X-Egern-Code': config.code,
+        Accept: 'application/json',
+      },
+      timeout: SYNC_HTTP_TIMEOUT_MS,
+    });
+    const status = Number(resp && resp.status);
+    if (status === 401 || status === 403) {
+      await writeSyncStatus(ctx, 'unauthorized');
+      return { used: false, updatedLocal: false, unauthorized: true, reason: 'unauthorized' };
+    }
+    if (!(status >= 200 && status < 300)) {
+      return { used: false, updatedLocal: false, unauthorized: false, reason: status === 404 ? 'not_found' : `http_${status || 'error'}` };
+    }
+    const rawText = await readBodyTextSafe(resp);
+    const snapshot = parseRemoteSyncSnapshot(rawText);
+    if (!snapshot) {
+      return { used: false, updatedLocal: false, unauthorized: false, reason: 'invalid_snapshot' };
+    }
+
+    let updatedLocal = false;
+    if (snapshot.auth) {
+      const localAuth = await readStorageJson(ctx, AUTH_STORAGE_KEY);
+      const localHasToken = Boolean(localAuth && localAuth.status !== 'invalid' && pickText(localAuth.token).trim());
+      const localAt = localAuth && Number.isFinite(localAuth.capturedAt) ? localAuth.capturedAt : -Infinity;
+      const remoteAt = Number.isFinite(snapshot.auth.capturedAt) ? snapshot.auth.capturedAt : nowMs;
+      if (!localHasToken || remoteAt > localAt) {
+        try {
+          await writeStorageJsonStrict(ctx, AUTH_STORAGE_KEY, {
+            token: pickText(snapshot.auth.token).trim(),
+            tokenHash: snapshot.auth.tokenHash || md5(pickText(snapshot.auth.token).trim()),
+            accountId: pickText(snapshot.auth.accountId).trim(),
+            source: snapshot.auth.source || 'sync',
+            status: 'valid',
+            capturedAt: remoteAt,
+          });
+          updatedLocal = true;
+        } catch (_) {
+          // ignore local storage write failure
+        }
+      }
+    }
+
+    if (snapshot.cache) {
+      const localCache = await readCache(ctx);
+      const localSavedAt = localCache && Number.isFinite(localCache.savedAt) ? localCache.savedAt : -Infinity;
+      if (snapshot.cache.savedAt > localSavedAt) {
+        await writeCache(ctx, snapshot.cache);
+        updatedLocal = true;
+      }
+    }
+
+    await writeSyncStatus(ctx, 'synced');
+    return { used: true, updatedLocal, unauthorized: false, snapshot };
+  } catch (_) {
+    return { used: false, updatedLocal: false, unauthorized: false, reason: 'network_error' };
+  }
+}
+
+export async function pushRemoteCache(ctx, cacheOverride = null, authOverride = null, nowMs = Date.now()) {
+  const config = getSyncConfig(ctx);
+  if (!config || !ctx || !ctx.http || typeof ctx.http.post !== 'function') {
+    return { uploaded: false, reason: 'unconfigured' };
+  }
+  const cache = cacheOverride || (await readCache(ctx));
+  const auth = authOverride || (await readStorageJson(ctx, AUTH_STORAGE_KEY));
+  const payload = buildSyncPayload({ cache, auth, nowMs, secret: config.code });
+  if (!payload) return { uploaded: false, reason: 'empty_payload' };
+  try {
+    const url = `${config.baseUrl}/api/egern/sync?module=${encodeURIComponent(config.moduleId)}`;
+    const resp = await ctx.http.post(url, {
+      headers: {
+        Authorization: `Bearer ${config.code}`,
+        'X-Egern-Code': config.code,
+        'Content-Type': 'application/json; charset=utf-8',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+      timeout: SYNC_HTTP_TIMEOUT_MS,
+    });
+    const status = Number(resp && resp.status);
+    if (status === 401 || status === 403) {
+      await writeSyncStatus(ctx, 'unauthorized');
+      return { uploaded: false, unauthorized: true, reason: 'unauthorized' };
+    }
+    if (!(status >= 200 && status < 300)) {
+      return { uploaded: false, reason: `http_${status || 'error'}` };
+    }
+    await writeSyncStatus(ctx, 'synced');
+    return { uploaded: true, status };
+  } catch (_) {
+    return { uploaded: false, reason: 'network_error' };
+  }
+}
+
 export async function captureRequest(ctx = {}) {
   const env = ctx.env || {};
   if (!settingEnabled(env, 'YJB_AUTO_CAPTURE', true)) return;
@@ -2539,15 +2728,16 @@ export async function captureRequest(ctx = {}) {
     return;
   }
 
+  const nextAuth = {
+    token,
+    tokenHash,
+    accountId: nextAccountId,
+    source: 'request',
+    status: 'valid',
+    capturedAt: Date.now(),
+  };
   try {
-    await writeStorageJsonStrict(ctx, AUTH_STORAGE_KEY, {
-      token,
-      tokenHash,
-      accountId: nextAccountId,
-      source: 'request',
-      status: 'valid',
-      capturedAt: Date.now(),
-    });
+    await writeStorageJsonStrict(ctx, AUTH_STORAGE_KEY, nextAuth);
   } catch (_) {
     await emitCaptureNotice(
       ctx,
@@ -2570,6 +2760,7 @@ export async function captureRequest(ctx = {}) {
       false,
     );
   }
+  await pushRemoteCache(ctx, await readCache(ctx), nextAuth);
 }
 
 export async function captureAuthResponse(ctx = {}) {
@@ -2612,15 +2803,16 @@ export async function captureAuthResponse(ctx = {}) {
   const tokenHash = md5(token);
   const accountId = extractAccountIdFromAuthPayload(parsed) || (existing && existing.accountId) || '';
 
+  const nextAuth = {
+    token,
+    tokenHash,
+    accountId,
+    source: 'auth-response',
+    status: 'valid',
+    capturedAt: Date.now(),
+  };
   try {
-    await writeStorageJsonStrict(ctx, AUTH_STORAGE_KEY, {
-      token,
-      tokenHash,
-      accountId,
-      source: 'auth-response',
-      status: 'valid',
-      capturedAt: Date.now(),
-    });
+    await writeStorageJsonStrict(ctx, AUTH_STORAGE_KEY, nextAuth);
   } catch (_) {
     await emitCaptureNotice(
       ctx,
@@ -2641,6 +2833,7 @@ export async function captureAuthResponse(ctx = {}) {
     '已从登录响应安全保存令牌（仅存本机），桌面小组件将自动读取持仓数据。',
     false,
   );
+  await pushRemoteCache(ctx, await readCache(ctx), nextAuth);
   return passthrough;
 }
 
@@ -2855,13 +3048,13 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
   const options = displayOptions(env);
   const widgetUrl = pickText(env.YJB_WIDGET_URL).trim();
   const manualToken = pickText(env.YJB_TOKEN).trim();
-  const authRecord = manualToken ? null : await readStorageJson(ctx, AUTH_STORAGE_KEY);
-  const capturedToken = authRecord && authRecord.status !== 'invalid' ? pickText(authRecord.token).trim() : '';
-  const token = manualToken || capturedToken;
-  const usedCapturedToken = !manualToken && Boolean(capturedToken);
+  let authRecord = manualToken ? null : await readStorageJson(ctx, AUTH_STORAGE_KEY);
+  let capturedToken = authRecord && authRecord.status !== 'invalid' ? pickText(authRecord.token).trim() : '';
+  let token = manualToken || capturedToken;
+  let usedCapturedToken = !manualToken && Boolean(capturedToken);
   const base = (pickText(env.YJB_API_BASE).trim() || (api === 'old' ? 'http://browser-plug-api.yangjibao.com' : DEFAULT_BASE)).replace(/\/+$/, '');
-  const configuredAccountId = pickText(env.YJB_ACCOUNT_ID).trim() || (usedCapturedToken ? pickText(authRecord && authRecord.accountId).trim() : '');
-  const effectiveEnv = {
+  let configuredAccountId = pickText(env.YJB_ACCOUNT_ID).trim() || (usedCapturedToken ? pickText(authRecord && authRecord.accountId).trim() : '');
+  let effectiveEnv = {
     ...env,
     YJB_TOKEN: token,
     YJB_ACCOUNT_ID: configuredAccountId,
@@ -2869,10 +3062,30 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
   const parsedNow = ctx && ctx.now ? new Date(ctx.now) : new Date();
   const now = !Number.isNaN(parsedNow.getTime()) ? parsedNow : new Date();
   const nowMs = now.getTime();
-  const tokenState = createTokenState(token);
-  const rawCache = await readCache(ctx);
-  const cacheState = inspectCacheValidity(rawCache, { token, base, configuredAccountId, nowMs });
-  const sameAccountCache = cacheState.sameAccountCache;
+  let tokenState = createTokenState(token);
+  let rawCache = await readCache(ctx);
+  let cacheState = inspectCacheValidity(rawCache, { token, base, configuredAccountId, nowMs });
+  let sameAccountCache = cacheState.sameAccountCache;
+
+  if (!forceRefresh && (!cacheState.isFresh || !token) && getSyncConfig(ctx)) {
+    const pulled = await pullRemoteCache(ctx, nowMs);
+    if (pulled.updatedLocal) {
+      authRecord = manualToken ? null : await readStorageJson(ctx, AUTH_STORAGE_KEY);
+      capturedToken = authRecord && authRecord.status !== 'invalid' ? pickText(authRecord.token).trim() : '';
+      token = manualToken || capturedToken;
+      usedCapturedToken = !manualToken && Boolean(capturedToken);
+      configuredAccountId = pickText(env.YJB_ACCOUNT_ID).trim() || (usedCapturedToken ? pickText(authRecord && authRecord.accountId).trim() : '');
+      effectiveEnv = {
+        ...env,
+        YJB_TOKEN: token,
+        YJB_ACCOUNT_ID: configuredAccountId,
+      };
+      tokenState = createTokenState(token);
+      rawCache = await readCache(ctx);
+      cacheState = inspectCacheValidity(rawCache, { token, base, configuredAccountId, nowMs });
+      sameAccountCache = cacheState.sameAccountCache;
+    }
+  }
 
   // 1) 未过期缓存：小组件和网页均直接复用，不重复发起抓取
   if (!forceRefresh && cacheState.isFresh) {
@@ -3047,7 +3260,7 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
     const ttlSeconds = Math.min(CACHE_TTL_SECONDS, Math.max(MIN_REFRESH_SECONDS, refreshSeconds));
     const expiresAt = lastSuccessAt + ttlSeconds * 1000;
 
-    await writeCache(ctx, {
+    const cacheRecord = {
       rows,
       marketStatus,
       updatedAt,
@@ -3058,7 +3271,9 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
       dataStatus,
       accountId: fetched.accountId || (sameAccountCache && sameAccountCache.accountId) || '',
       tokenKey: fetched.tokenKey || (sameAccountCache && sameAccountCache.tokenKey) || '',
-    });
+    };
+    await writeCache(ctx, cacheRecord);
+    await pushRemoteCache(ctx, cacheRecord, authRecord, lastSuccessAt);
 
     return {
       rows,

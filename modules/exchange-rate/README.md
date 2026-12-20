@@ -47,6 +47,8 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-ra
 | `ALERT_LOOKBACK_DAYS` | `30` | `2`–`365` 整数 | 自然日回看窗口 `N`（含当前数据日期），默认 30 天。 |
 | `ALERT_CURRENCIES` | *(留空)* | 英文逗号分隔货币代码 | 指定参与极值检查的币种；留空时默认与 `CURRENCIES` 相同。 |
 | `ALERT_TYPES` | `both` | `both` / `high` / `low` | 按当前 `DISPLAY_MODE` 换算方向判断：`both` 新高与新低都提醒，`high` 仅新高，`low` 仅新低。 |
+| `SYNC_CODE` | *(留空)* | 授权码 | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备缓存与历史同步；留空时仅本地使用。 |
+| `SYNC_URL` | `https://davflare.anixuan.org` | URL | 可选，Davflare 同步服务基础地址；仅在填写 `SYNC_CODE` 后生效。 |
 
 ---
 

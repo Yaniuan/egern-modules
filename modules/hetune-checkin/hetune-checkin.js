@@ -8,17 +8,25 @@ const SETTINGS = {
   randomWindow: 'HETUNE_RANDOM_WINDOW',
   refreshTokenEnv: 'HETUNE_REFRESH_TOKEN',
   policy: 'HETUNE_POLICY',
+  syncCode: 'HETUNE_SYNC_CODE',
+  syncUrl: 'HETUNE_SYNC_URL',
 };
+const SYNC_MODULE_ID = 'hetune-checkin';
+const DEFAULT_SYNC_URL = 'https://davflare.anixuan.org';
+const SYNC_SCHEMA_VERSION = 1;
+const SYNC_HTTP_TIMEOUT_MS = 8000;
 const KEYS = {
   accessToken: 'hetune.access_token',
   refreshToken: 'hetune.refresh_token',
   tokenExpiresAt: 'hetune.token_expires_at',
   cookies: 'hetune.cookies',
+  authUpdatedAt: 'hetune.auth_updated_at',
   lastResult: 'hetune.last_result',
   lastSuccess: 'hetune.last_success',
   dailyPlan: 'hetune.daily_plan',
   captureNoticeState: 'hetune.capture_notice_state',
   captureCompleteness: 'hetune.capture_completeness',
+  syncStatus: 'hetune.sync_status',
 };
 const HTTP_TIMEOUT_MS = 15000;
 const PROACTIVE_REFRESH_MARGIN_MS = 60 * 1000;
@@ -168,13 +176,23 @@ export async function runScheduledCheckin(ctx, options = {}) {
     return { skipped: true, reason: 'disabled' };
   }
 
-  const lastSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
-  const lastResult = await readJSON(ctx, KEYS.lastResult, null);
-  const validity = inspectDailyCacheValidity(lastSuccess, lastResult, nowMs);
-  const todayDate = validity.todayDate;
+  let lastSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+  let lastResult = await readJSON(ctx, KEYS.lastResult, null);
+  let validity = inspectDailyCacheValidity(lastSuccess, lastResult, nowMs);
   if (validity.isValid) {
-    return { skipped: true, reason: 'already_checked_in', date: todayDate };
+    return { skipped: true, reason: 'already_checked_in', date: validity.todayDate };
   }
+
+  const remote = await pullRemoteCache(ctx, nowMs);
+  if (remote.updatedLocal) {
+    lastSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+    lastResult = await readJSON(ctx, KEYS.lastResult, null);
+    validity = inspectDailyCacheValidity(lastSuccess, lastResult, nowMs);
+    if (validity.isValid) {
+      return { skipped: true, reason: 'already_checked_in', date: validity.todayDate, fromRemoteCache: true };
+    }
+  }
+  const todayDate = validity.todayDate;
 
   if (settingEnabled(ctx, SETTINGS.randomSchedule, true)) {
     const plan = await getOrCreateDailyPlan(ctx, nowMs, randomFn);
@@ -291,19 +309,293 @@ function parseCookiePair(value) {
   };
 }
 
+function getSyncConfig(ctx) {
+  const code = getEnvString(ctx, SETTINGS.syncCode);
+  if (!code) return null;
+  const rawUrl = getEnvString(ctx, SETTINGS.syncUrl) || DEFAULT_SYNC_URL;
+  if (!/^https?:\/\//i.test(rawUrl)) return null;
+  return {
+    baseUrl: rawUrl.replace(/\/+$/, ''),
+    code,
+    moduleId: SYNC_MODULE_ID,
+  };
+}
+
+function sanitizeSyncCookies(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const clean = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const k = String(key || '').trim();
+    if (!k || value === null || value === undefined || value === '') continue;
+    clean[k] = String(value);
+  }
+  return Object.keys(clean).length > 0 ? clean : null;
+}
+
+function redactSyncSecret(text, secret) {
+  const out = String(text ?? '');
+  if (!secret || !out.includes(secret)) return out;
+  return out.split(secret).join('***');
+}
+
+function normalizeUsableSuccessRecord(record) {
+  if (!record || typeof record !== 'object' || record.ok !== true) return null;
+  const hasValidDate = typeof record.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(record.date)
+    && Number.isFinite(Date.parse(`${record.date}T00:00:00+08:00`));
+  const hasValidAt = typeof record.at === 'string' && Number.isFinite(Date.parse(record.at));
+  return hasValidDate || hasValidAt ? record : null;
+}
+
+function sanitizeSyncSuccessRecord(record, secret = '') {
+  const valid = normalizeUsableSuccessRecord(record);
+  if (!valid) return null;
+  const atMs = typeof valid.at === 'string' ? Date.parse(valid.at) : NaN;
+  const hasValidDate = typeof valid.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(valid.date)
+    && Number.isFinite(Date.parse(`${valid.date}T00:00:00+08:00`));
+  const date = hasValidDate
+    ? valid.date
+    : (Number.isFinite(atMs) ? formatUtc8(atMs).slice(0, 10) : '');
+  const at = Number.isFinite(atMs)
+    ? new Date(atMs).toISOString()
+    : new Date(`${date}T00:00:00+08:00`).toISOString();
+  return {
+    at,
+    date,
+    ok: true,
+    status: valid.status ?? 200,
+    message: redactSyncSecret(String(valid.message || '').slice(0, 160), secret),
+  };
+}
+
+function getSuccessTimestampMs(record) {
+  const valid = normalizeUsableSuccessRecord(record);
+  if (!valid) return -Infinity;
+  const atMs = typeof valid.at === 'string' ? Date.parse(valid.at) : NaN;
+  if (Number.isFinite(atMs)) return atMs;
+  const dayMs = typeof valid.date === 'string' ? Date.parse(`${valid.date}T00:00:00+08:00`) : NaN;
+  return Number.isFinite(dayMs) ? dayMs : -Infinity;
+}
+
+function parseTimestampMs(iso) {
+  if (typeof iso !== 'string' || !iso) return -Infinity;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : -Infinity;
+}
+
+function buildSyncPayload({
+  lastSuccess = null,
+  accessToken = '',
+  refreshToken = '',
+  tokenExpiresAt = '',
+  cookies = null,
+  authUpdatedAt = '',
+  nowMs = Date.now(),
+  secret = '',
+}) {
+  const cleanSuccess = sanitizeSyncSuccessRecord(lastSuccess, secret);
+  const cleanCookies = sanitizeSyncCookies(cookies);
+  const cleanAccess = typeof accessToken === 'string' ? accessToken.trim() : '';
+  const cleanRefresh = typeof refreshToken === 'string' ? refreshToken.trim() : '';
+  const cleanExpires = tokenExpiresAt != null && String(tokenExpiresAt).trim() ? String(tokenExpiresAt).trim() : '';
+  if (!cleanSuccess && !cleanCookies && !cleanAccess && !cleanRefresh) return null;
+
+  const cookieCount = cleanCookies ? Object.keys(cleanCookies).length : 0;
+  const hasAuth = Boolean(cleanAccess || cleanRefresh);
+  const updatedAt = new Date(nowMs).toISOString();
+  const authAtMs = parseTimestampMs(authUpdatedAt);
+  const cleanAuthUpdatedAt = (hasAuth || cleanCookies)
+    ? (Number.isFinite(authAtMs) ? new Date(authAtMs).toISOString() : updatedAt)
+    : null;
+
+  return {
+    meta: {
+      date: cleanSuccess?.date || null,
+      summary: cleanSuccess?.message || (hasAuth ? '已同步登录令牌' : null),
+      checkedIn: Boolean(cleanSuccess),
+      hasAuth,
+      cookieCount,
+    },
+    data: {
+      version: SYNC_SCHEMA_VERSION,
+      updatedAt,
+      date: cleanSuccess?.date || null,
+      lastSuccess: cleanSuccess,
+      accessToken: cleanAccess || null,
+      refreshToken: cleanRefresh || null,
+      tokenExpiresAt: cleanExpires || null,
+      cookies: cleanCookies,
+      authUpdatedAt: cleanAuthUpdatedAt,
+    },
+  };
+}
+
+function parseRemoteSyncSnapshot(rawText, secret = '') {
+  if (typeof rawText !== 'string' || !rawText.trim()) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  const payload = (parsed.ok === true && parsed.data && typeof parsed.data === 'object') ? parsed.data : parsed;
+  if (!payload || typeof payload !== 'object' || payload.version !== SYNC_SCHEMA_VERSION) return null;
+
+  const lastSuccess = sanitizeSyncSuccessRecord(payload.lastSuccess, secret);
+  const cookies = sanitizeSyncCookies(payload.cookies);
+  const accessToken = typeof payload.accessToken === 'string' && payload.accessToken.trim() ? payload.accessToken.trim() : '';
+  const refreshToken = typeof payload.refreshToken === 'string' && payload.refreshToken.trim() ? payload.refreshToken.trim() : '';
+  const tokenExpiresAt = payload.tokenExpiresAt != null && String(payload.tokenExpiresAt).trim() ? String(payload.tokenExpiresAt).trim() : '';
+  if (!lastSuccess && !cookies && !accessToken && !refreshToken) return null;
+
+  const updatedAtMs = parseTimestampMs(payload.updatedAt);
+  const updatedAt = Number.isFinite(updatedAtMs) ? new Date(updatedAtMs).toISOString() : (lastSuccess?.at || new Date().toISOString());
+  const authAtMs = parseTimestampMs(payload.authUpdatedAt);
+  const authUpdatedAt = Number.isFinite(authAtMs) ? new Date(authAtMs).toISOString() : updatedAt;
+  return { lastSuccess, cookies, accessToken, refreshToken, tokenExpiresAt, authUpdatedAt, updatedAt };
+}
+
+/**
+ * 从 Davflare 授权同步接口拉取河图模块数据（签到结果、令牌与 Cookie），按时间戳增量回填本地。
+ */
+export async function pullRemoteCache(ctx, nowMs = Date.now()) {
+  const config = getSyncConfig(ctx);
+  if (!config || !ctx?.http || typeof ctx.http.get !== 'function') {
+    return { used: false, updatedLocal: false, unauthorized: false, reason: 'unconfigured' };
+  }
+  try {
+    const url = `${config.baseUrl}/api/egern/sync?module=${encodeURIComponent(config.moduleId)}`;
+    const resp = await ctx.http.get(url, {
+      headers: {
+        Authorization: `Bearer ${config.code}`,
+        'X-Egern-Code': config.code,
+        Accept: 'application/json',
+      },
+      timeout: SYNC_HTTP_TIMEOUT_MS,
+    });
+    const status = Number(resp?.status);
+    if (status === 401 || status === 403) {
+      await storageSet(ctx, KEYS.syncStatus, 'unauthorized');
+      return { used: false, updatedLocal: false, unauthorized: true, reason: 'unauthorized' };
+    }
+    if (!isHttpSuccess(resp)) {
+      return { used: false, updatedLocal: false, unauthorized: false, reason: status === 404 ? 'not_found' : `http_${status || 'error'}` };
+    }
+    const rawText = await readBodyTextSafe(resp);
+    const snapshot = parseRemoteSyncSnapshot(rawText, config.code);
+    if (!snapshot) {
+      return { used: false, updatedLocal: false, unauthorized: false, reason: 'invalid_snapshot' };
+    }
+
+    let updatedLocal = false;
+    let validToday = false;
+    if (snapshot.lastSuccess) {
+      const localSuccess = normalizeUsableSuccessRecord(await readJSON(ctx, KEYS.lastSuccess, null));
+      const remoteValidity = inspectDailyCacheValidity(snapshot.lastSuccess, null, nowMs);
+      validToday = remoteValidity.isValid;
+      if (!localSuccess || getSuccessTimestampMs(snapshot.lastSuccess) > getSuccessTimestampMs(localSuccess)) {
+        await writeJSON(ctx, KEYS.lastSuccess, snapshot.lastSuccess);
+        if (remoteValidity.isValid) {
+          await writeJSON(ctx, KEYS.lastResult, snapshot.lastSuccess);
+        }
+        updatedLocal = true;
+      }
+    }
+
+    const localAccess = await storageGet(ctx, KEYS.accessToken, '');
+    const localRefresh = await storageGet(ctx, KEYS.refreshToken, '');
+    const localAuthTs = parseTimestampMs(await storageGet(ctx, KEYS.authUpdatedAt, ''));
+    const remoteAuthTs = parseTimestampMs(snapshot.authUpdatedAt);
+    const remoteHasAuth = Boolean(snapshot.accessToken || snapshot.refreshToken || snapshot.cookies);
+    if (remoteHasAuth && ((!localAccess && !localRefresh) || remoteAuthTs > localAuthTs)) {
+      if (snapshot.accessToken) await storageSet(ctx, KEYS.accessToken, snapshot.accessToken);
+      if (snapshot.refreshToken) await storageSet(ctx, KEYS.refreshToken, snapshot.refreshToken);
+      if (snapshot.tokenExpiresAt) await storageSet(ctx, KEYS.tokenExpiresAt, snapshot.tokenExpiresAt);
+      if (snapshot.cookies) await writeJSON(ctx, KEYS.cookies, snapshot.cookies);
+      await storageSet(ctx, KEYS.authUpdatedAt, snapshot.authUpdatedAt);
+      if (snapshot.accessToken && snapshot.refreshToken) {
+        await storageSet(ctx, KEYS.captureCompleteness, 'complete');
+      }
+      updatedLocal = true;
+    }
+
+    await storageSet(ctx, KEYS.syncStatus, 'synced');
+    return { used: true, updatedLocal, unauthorized: false, validToday, snapshot };
+  } catch {
+    return { used: false, updatedLocal: false, unauthorized: false, reason: 'network_error' };
+  }
+}
+
+/**
+ * 通过授权码将河图模块所需数据（签到结果、令牌与 Cookie）上传至 Davflare；绝不包含授权码本身。
+ */
+export async function pushRemoteCache(ctx, lastSuccess = null, nowMs = Date.now()) {
+  const config = getSyncConfig(ctx);
+  if (!config || !ctx?.http || typeof ctx.http.post !== 'function') {
+    return { uploaded: false, reason: 'unconfigured' };
+  }
+  const payload = buildSyncPayload({
+    lastSuccess,
+    accessToken: await storageGet(ctx, KEYS.accessToken, ''),
+    refreshToken: await storageGet(ctx, KEYS.refreshToken, ''),
+    tokenExpiresAt: await storageGet(ctx, KEYS.tokenExpiresAt, ''),
+    cookies: await readJSON(ctx, KEYS.cookies, null),
+    authUpdatedAt: await storageGet(ctx, KEYS.authUpdatedAt, ''),
+    nowMs,
+    secret: config.code,
+  });
+  if (!payload) return { uploaded: false, reason: 'empty_payload' };
+  try {
+    const url = `${config.baseUrl}/api/egern/sync?module=${encodeURIComponent(config.moduleId)}`;
+    const resp = await ctx.http.post(url, {
+      headers: {
+        Authorization: `Bearer ${config.code}`,
+        'X-Egern-Code': config.code,
+        'Content-Type': 'application/json; charset=utf-8',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify(payload),
+      timeout: SYNC_HTTP_TIMEOUT_MS,
+    });
+    const status = Number(resp?.status);
+    if (status === 401 || status === 403) {
+      await storageSet(ctx, KEYS.syncStatus, 'unauthorized');
+      return { uploaded: false, unauthorized: true, reason: 'unauthorized' };
+    }
+    if (!isHttpSuccess(resp)) {
+      return { uploaded: false, reason: `http_${status || 'error'}` };
+    }
+    await storageSet(ctx, KEYS.syncStatus, 'synced');
+    return { uploaded: true, status };
+  } catch {
+    return { uploaded: false, reason: 'network_error' };
+  }
+}
+
 async function mergeCookieHeader(ctx, cookieHeaderStr) {
-  if (!cookieHeaderStr) return;
+  if (!cookieHeaderStr) return false;
   const jar = await readJSON(ctx, KEYS.cookies, {});
+  let changed = false;
   for (const item of String(cookieHeaderStr).split(';')) {
     const pair = parseCookiePair(item);
-    if (pair) jar[pair.name] = pair.value;
+    if (pair && jar[pair.name] !== pair.value) {
+      jar[pair.name] = pair.value;
+      changed = true;
+    }
   }
-  await writeJSON(ctx, KEYS.cookies, jar);
+  if (changed) {
+    await writeJSON(ctx, KEYS.cookies, jar);
+    await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
+  }
+  return changed;
 }
 
 async function mergeSetCookies(ctx, setCookieHeaders) {
-  if (!Array.isArray(setCookieHeaders) || setCookieHeaders.length === 0) return;
+  if (!Array.isArray(setCookieHeaders) || setCookieHeaders.length === 0) return false;
   const jar = await readJSON(ctx, KEYS.cookies, {});
+  let changed = false;
   for (const raw of setCookieHeaders) {
     const pair = parseCookiePair(raw);
     if (!pair) continue;
@@ -313,12 +605,20 @@ async function mergeSetCookies(ctx, setCookieHeaders) {
       (maxAge && Number(maxAge[1]) <= 0) ||
       (expires && Number.isFinite(Date.parse(expires[1])) && Date.parse(expires[1]) <= Date.now());
     if (isExpired) {
-      delete jar[pair.name];
-    } else {
+      if (Object.prototype.hasOwnProperty.call(jar, pair.name)) {
+        delete jar[pair.name];
+        changed = true;
+      }
+    } else if (jar[pair.name] !== pair.value) {
       jar[pair.name] = pair.value;
+      changed = true;
     }
   }
-  await writeJSON(ctx, KEYS.cookies, jar);
+  if (changed) {
+    await writeJSON(ctx, KEYS.cookies, jar);
+    await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
+  }
+  return changed;
 }
 
 async function buildCookieHeader(ctx) {
@@ -335,17 +635,25 @@ function unwrapPayload(data) {
 
 async function saveTokens(ctx, data, nowMs = Date.now()) {
   const payload = unwrapPayload(data);
-  if (!payload || typeof payload !== 'object') return;
+  if (!payload || typeof payload !== 'object') return false;
+  let updated = false;
   if (typeof payload.access_token === 'string' && payload.access_token.trim()) {
     await storageSet(ctx, KEYS.accessToken, payload.access_token.trim());
+    updated = true;
   }
   if (typeof payload.refresh_token === 'string' && payload.refresh_token.trim()) {
     await storageSet(ctx, KEYS.refreshToken, payload.refresh_token.trim());
+    updated = true;
   }
   const expiresIn = Number(payload.expires_in);
   if (Number.isFinite(expiresIn) && expiresIn > 0) {
     await storageSet(ctx, KEYS.tokenExpiresAt, String(nowMs + expiresIn * 1000));
+    updated = true;
   }
+  if (updated) {
+    await storageSet(ctx, KEYS.authUpdatedAt, new Date(nowMs).toISOString());
+  }
+  return updated;
 }
 
 function safeNotify(ctx, options) {
@@ -427,14 +735,22 @@ export async function captureRequest(ctx) {
   if (!request || !isHetuneURL(request.url)) return;
 
   const accessToken = parseAccessToken(firstHeader(request.headers, 'authorization'));
+  let changed = false;
   if (accessToken) {
     await storageSet(ctx, KEYS.accessToken, accessToken);
+    await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
     const refreshToken = await storageGet(ctx, KEYS.refreshToken, '');
     await storageSet(ctx, KEYS.captureCompleteness, refreshToken ? 'complete' : 'partial');
+    changed = true;
   }
 
-  await mergeCookieHeader(ctx, firstHeader(request.headers, 'cookie'));
+  if (await mergeCookieHeader(ctx, firstHeader(request.headers, 'cookie'))) {
+    changed = true;
+  }
   await notifyCaptureState(ctx);
+  if (changed && (await storageGet(ctx, KEYS.captureCompleteness, '')) === 'complete') {
+    await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null));
+  }
 }
 
 export async function captureRefreshRequest(ctx) {
@@ -446,10 +762,12 @@ export async function captureRefreshRequest(ctx) {
   const parsed = parseJsonSafe(rawText);
   if (parsed && typeof parsed.refresh_token === 'string' && parsed.refresh_token.trim()) {
     await storageSet(ctx, KEYS.refreshToken, parsed.refresh_token.trim());
+    await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
     const accessToken = await storageGet(ctx, KEYS.accessToken, '');
     if (accessToken) {
       await storageSet(ctx, KEYS.captureCompleteness, 'complete');
       await notifyCaptureState(ctx, true);
+      await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null));
     }
   }
   return rawText ? { body: rawText } : undefined;
@@ -459,7 +777,11 @@ export async function captureResponseCookie(ctx) {
   if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
   const response = ctx?.response;
   if (!response) return;
-  await mergeSetCookies(ctx, getHeader(response.headers, 'set-cookie'));
+  if (await mergeSetCookies(ctx, getHeader(response.headers, 'set-cookie'))) {
+    if ((await storageGet(ctx, KEYS.captureCompleteness, '')) === 'complete') {
+      await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null));
+    }
+  }
 }
 
 export async function captureAuthResponse(ctx) {
@@ -488,7 +810,7 @@ export async function captureAuthResponse(ctx) {
   const accessToken = typeof payload?.access_token === 'string' ? payload.access_token.trim() : '';
   const refreshToken = typeof payload?.refresh_token === 'string' ? payload.refresh_token.trim() : '';
 
-  await saveTokens(ctx, body);
+  const savedTokens = await saveTokens(ctx, body);
 
   if (!isRefresh && accessToken) {
     if (refreshToken) {
@@ -505,6 +827,10 @@ export async function captureAuthResponse(ctx) {
       await storageSet(ctx, KEYS.captureCompleteness, 'complete');
       await notifyCaptureState(ctx, true);
     }
+  }
+
+  if (savedTokens && (await storageGet(ctx, KEYS.captureCompleteness, '')) === 'complete') {
+    await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null));
   }
 
   return { body: rawText };
@@ -656,6 +982,14 @@ export async function checkin(ctx, options = {}) {
   }
 
   let accessToken = await storageGet(ctx, KEYS.accessToken, '');
+  let storedRefresh = await storageGet(ctx, KEYS.refreshToken, '');
+  if (!accessToken && !storedRefresh && !getEnvString(ctx, SETTINGS.refreshTokenEnv) && getSyncConfig(ctx)) {
+    const pulled = await pullRemoteCache(ctx, nowMs);
+    if (pulled.updatedLocal) {
+      accessToken = await storageGet(ctx, KEYS.accessToken, '');
+      storedRefresh = await storageGet(ctx, KEYS.refreshToken, '');
+    }
+  }
   const expiresAtRaw = await storageGet(ctx, KEYS.tokenExpiresAt, '');
   const expiresAt = Number(expiresAtRaw);
   const needsProactiveRefresh =
@@ -710,23 +1044,36 @@ export async function checkin(ctx, options = {}) {
     });
   }
 
+  await pushRemoteCache(ctx, resultRecord, nowMs);
   return resultRecord;
 }
 
 async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null) {
-  const accessToken = await storageGet(ctx, KEYS.accessToken, '');
-  const refreshToken = (await storageGet(ctx, KEYS.refreshToken, '')) || getEnvString(ctx, SETTINGS.refreshTokenEnv);
-  const expiresAt = Number(await storageGet(ctx, KEYS.tokenExpiresAt, ''));
-  const jar = await readJSON(ctx, KEYS.cookies, {});
-  const cookieCount = Object.keys(jar || {}).length;
-  const storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
-  const lastResult = overrideResult || (await readJSON(ctx, KEYS.lastResult, null));
+  let accessToken = await storageGet(ctx, KEYS.accessToken, '');
+  let refreshToken = (await storageGet(ctx, KEYS.refreshToken, '')) || getEnvString(ctx, SETTINGS.refreshTokenEnv);
+  let expiresAt = Number(await storageGet(ctx, KEYS.tokenExpiresAt, ''));
+  let jar = await readJSON(ctx, KEYS.cookies, {});
+  let storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+  let lastResult = overrideResult || (await readJSON(ctx, KEYS.lastResult, null));
   const dailyPlan = await readJSON(ctx, KEYS.dailyPlan, null);
   const randomEnabled = settingEnabled(ctx, SETTINGS.randomSchedule, true);
   const randomWindow = parseRandomWindow(getEnvString(ctx, SETTINGS.randomWindow)).key;
 
   const effectiveLastSuccessArg = overrideResult?.ok === true ? overrideResult : storedSuccess;
-  const validity = inspectDailyCacheValidity(effectiveLastSuccessArg, lastResult, nowMs);
+  let validity = inspectDailyCacheValidity(effectiveLastSuccessArg, lastResult, nowMs);
+  if (!overrideResult && (!validity.isValid || (!accessToken && !refreshToken))) {
+    const remote = await pullRemoteCache(ctx, nowMs);
+    if (remote.updatedLocal) {
+      accessToken = await storageGet(ctx, KEYS.accessToken, '');
+      refreshToken = (await storageGet(ctx, KEYS.refreshToken, '')) || getEnvString(ctx, SETTINGS.refreshTokenEnv);
+      expiresAt = Number(await storageGet(ctx, KEYS.tokenExpiresAt, ''));
+      jar = await readJSON(ctx, KEYS.cookies, {});
+      storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+      lastResult = await readJSON(ctx, KEYS.lastResult, null);
+      validity = inspectDailyCacheValidity(storedSuccess, lastResult, nowMs);
+    }
+  }
+  const cookieCount = Object.keys(jar || {}).length;
   const {
     todayDate,
     checkedInToday,
@@ -851,6 +1198,8 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     plannedTime,
     randomScheduleEnabled: randomEnabled,
     randomWindow,
+    syncConfigured: Boolean(getSyncConfig(ctx)),
+    syncStatus: getSyncConfig(ctx) ? (await storageGet(ctx, KEYS.syncStatus, '') || 'ready') : 'disabled',
   };
 }
 
@@ -1242,16 +1591,29 @@ export default async function (ctx = {}) {
   if (mode === 'http-checkin') {
     const nowMs = Date.now();
     const force = /[?&]force=(?:1|true)(?:&|$)/i.test(String(ctx?.request?.url || ''));
-    const storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
-    const storedResult = await readJSON(ctx, KEYS.lastResult, null);
-    const preValidity = inspectDailyCacheValidity(storedSuccess, storedResult, nowMs);
+    let storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+    let storedResult = await readJSON(ctx, KEYS.lastResult, null);
+    let preValidity = inspectDailyCacheValidity(storedSuccess, storedResult, nowMs);
+    let fromRemoteCache = false;
+    if (!preValidity.isValid && !force) {
+      const remote = await pullRemoteCache(ctx, nowMs);
+      if (remote.updatedLocal) {
+        storedSuccess = await readJSON(ctx, KEYS.lastSuccess, null);
+        storedResult = await readJSON(ctx, KEYS.lastResult, null);
+        preValidity = inspectDailyCacheValidity(storedSuccess, storedResult, nowMs);
+        if (preValidity.isValid) fromRemoteCache = true;
+      }
+    }
     let actionResult;
     if (preValidity.isValid && !force) {
       actionResult = {
         ...preValidity.lastSuccess,
         reusedCache: true,
         cached: true,
-        bannerMessage: `今日数据仍在有效期内，已复用缓存（未重复抓取）：${preValidity.lastSuccess.message}`,
+        fromRemoteCache,
+        bannerMessage: fromRemoteCache
+          ? `已从跨设备同步缓存复用今日数据（未重复抓取）：${preValidity.lastSuccess.message}`
+          : `今日数据仍在有效期内，已复用缓存（未重复抓取）：${preValidity.lastSuccess.message}`,
       };
     } else {
       try {

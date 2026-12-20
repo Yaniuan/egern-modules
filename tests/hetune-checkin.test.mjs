@@ -86,6 +86,8 @@ test('hetune-checkin module YAML has unified metadata and 10 script entries poin
     'HETUNE_RANDOM_WINDOW',
     'HETUNE_REFRESH_TOKEN',
     'HETUNE_POLICY',
+    'HETUNE_SYNC_CODE',
+    'HETUNE_SYNC_URL',
   ]) {
     assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
   }
@@ -649,4 +651,124 @@ test('unified daily cache validity, cache reuse, expiry display, and refetch fai
   const refreshedWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredStorage }, nowMs);
   assert.match(JSON.stringify(refreshedWidget), /今日已签/);
   assert.match(JSON.stringify(refreshedWidget), /今日签到成功，到账 \$0\.42/);
+});
+
+test('hetune-checkin Davflare auth-code sync: full sync, isolated desktop reuse, 401 fallback, empty local-only, and failure retention', async () => {
+  const nowMs = Date.parse('2026-12-20T09:30:00+08:00');
+  const syncCode = 'egc_hetune_test_12345';
+  const syncBaseUrl = 'https://davflare.anixuan.org';
+  const syncEnv = {
+    HETUNE_SYNC_URL: syncBaseUrl,
+    HETUNE_SYNC_CODE: syncCode,
+    HETUNE_RANDOM_SCHEDULE: 'false',
+  };
+  const remoteRecords = new Map();
+  let uploadCount = 0;
+  let downloadCount = 0;
+  let hetuneCalls = 0;
+  let failHetune = false;
+  let rejectCode = false;
+
+  const mockHttp = {
+    async get(url, options) {
+      const parsed = new URL(url);
+      if (parsed.origin === syncBaseUrl && parsed.pathname === '/api/egern/sync') {
+        downloadCount += 1;
+        assert.equal(parsed.searchParams.get('module'), 'hetune-checkin');
+        const presented = options?.headers?.['X-Egern-Code'] || '';
+        assert.equal(options?.headers?.Authorization, `Bearer ${presented}`);
+        if (rejectCode || presented !== syncCode) {
+          return makeEgernHttpResponse(401, { ok: false, error: 'invalid_code' });
+        }
+        const raw = remoteRecords.get('hetune-checkin');
+        return raw ? makeEgernHttpResponse(200, raw) : makeEgernHttpResponse(404, { ok: false });
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    },
+    async post(url, options) {
+      const parsed = new URL(url);
+      if (parsed.origin === syncBaseUrl && parsed.pathname === '/api/egern/sync') {
+        uploadCount += 1;
+        const bodyStr = String(options?.body || '');
+        assert.doesNotMatch(bodyStr, new RegExp(syncCode));
+        const bodyObj = JSON.parse(bodyStr);
+        remoteRecords.set('hetune-checkin', JSON.stringify({
+          ok: true,
+          module: 'hetune-checkin',
+          updatedAt: new Date(nowMs).toISOString(),
+          meta: bodyObj.meta,
+          data: bodyObj.data,
+        }));
+        return makeEgernHttpResponse(200, { ok: true });
+      }
+      if (parsed.hostname === 'hetune.top') {
+        hetuneCalls += 1;
+        if (failHetune) {
+          return makeEgernHttpResponse(503, { code: 500, message: 'service busy' });
+        }
+        return makeEgernHttpResponse(200, { code: 0, data: { credited: true, amount: 0.66 } });
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    },
+  };
+
+  // Phone checks in & uploads tokens + cookies + lastSuccess
+  const phoneStorage = createStorage({
+    'hetune.access_token': 'acc-phone-secret',
+    'hetune.refresh_token': 'ref-phone-secret',
+    'hetune.token_expires_at': String(nowMs + 3600_000),
+    'hetune.cookies': { sid: 'sid-phone' },
+  });
+  const res = await checkin({ env: syncEnv, storage: phoneStorage, notify() {}, http: mockHttp }, { manual: true, nowMs });
+  assert.equal(res.ok, true);
+  assert.equal(hetuneCalls, 1);
+  assert.equal(uploadCount, 1);
+
+  // Isolated empty desktop reuses today's result with 0 Hetune calls and backfills tokens
+  const desktopStorage = createStorage();
+  const widget = await buildStatusWidget({ env: syncEnv, widgetFamily: 'systemMedium', storage: desktopStorage, http: mockHttp }, nowMs);
+  assert.equal(hetuneCalls, 1);
+  assert.equal(downloadCount, 1);
+  assert.match(JSON.stringify(widget), /今日已签/);
+  assert.doesNotMatch(JSON.stringify(widget), /acc-phone-secret/);
+  assert.doesNotMatch(JSON.stringify(widget), new RegExp(syncCode));
+  assert.equal(desktopStorage.get('hetune.access_token'), 'acc-phone-secret');
+  assert.equal(desktopStorage.get('hetune.refresh_token'), 'ref-phone-secret');
+
+  // Next day failed refresh preserves local & remote lastSuccess (0 uploads on failure)
+  const savedRemote = remoteRecords.get('hetune-checkin');
+  const savedLocalSuccess = desktopStorage.getJSON('hetune.last_success');
+  const uploadsBeforeFail = uploadCount;
+  failHetune = true;
+  await assert.rejects(() => runScheduledCheckin(
+    { env: syncEnv, storage: desktopStorage, notify() {}, http: mockHttp },
+    { nowMs: nowMs + 24 * 3600 * 1000 },
+  ));
+  assert.equal(uploadCount, uploadsBeforeFail);
+  assert.equal(remoteRecords.get('hetune-checkin'), savedRemote);
+  assert.deepEqual(desktopStorage.getJSON('hetune.last_success'), savedLocalSuccess);
+
+  // 401 unauthorized gracefully falls back to local
+  rejectCode = true;
+  const unauthResp = await hetuneMain({
+    env: { ...syncEnv, MODE: 'http-status' },
+    storage: createStorage(),
+    request: { url: 'https://hetune.top/__egern/status?format=json', headers: {} },
+    respond: (p) => p,
+    http: mockHttp,
+  });
+  assert.equal(JSON.parse(unauthResp.body).syncStatus, 'unauthorized');
+  rejectCode = false;
+
+  // Empty auth code = pure local (0 Davflare requests)
+  const dlBefore = downloadCount;
+  const localResp = await hetuneMain({
+    env: { HETUNE_SYNC_URL: syncBaseUrl, MODE: 'http-status' },
+    storage: createStorage(),
+    request: { url: 'https://hetune.top/__egern/status?format=json', headers: {} },
+    respond: (p) => p,
+    http: mockHttp,
+  });
+  assert.equal(JSON.parse(localResp.body).syncStatus, 'disabled');
+  assert.equal(downloadCount, dlBefore);
 });

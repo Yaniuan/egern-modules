@@ -57,24 +57,31 @@ env_schema:
       - "both"
       - "high"
       - "low"
+  SYNC_CODE:
+    name: 跨设备同步授权码（可选）
+    description: 填写在 Davflare「Egern 同步」页面生成的授权码以启用多设备同步；留空时仅在本地使用，不连接 Davflare。
+  SYNC_URL:
+    name: 跨设备同步地址（Davflare，可选）
+    description: Davflare 同步服务基础地址，默认 https://davflare.anixuan.org；仅在填写授权码后生效。
+    default_value: "https://davflare.anixuan.org"
 
 scriptings:
   - generic:
       name: exchange-rate
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261220-2
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261220-3
       update_interval: 86400
       timeout: 20
   - schedule:
       name: exchange-rate-alert
       cron: "{{{ALERT_CRON}}}"
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261220-2
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261220-3
       update_interval: 86400
       env:
         MODE: "alert-check"
       timeout: 25
   - generic:
       name: exchange-rate-alert-manual
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261220-2
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.js?v=20261220-3
       update_interval: 86400
       env:
         MODE: "alert-manual"

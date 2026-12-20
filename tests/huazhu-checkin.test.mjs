@@ -85,6 +85,8 @@ test('huazhu-checkin manifest follows repo naming, MITM, scripting, and widget c
     'HUAZHU_USER_TOKEN',
     'HUAZHU_DEVICE_TOKEN',
     'HUAZHU_POLICY',
+    'HUAZHU_SYNC_CODE',
+    'HUAZHU_SYNC_URL',
   ]) {
     assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
   }
@@ -762,4 +764,119 @@ test('unified daily cache validity, cache reuse, expiry display, and refetch fai
   const refreshedWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredStorage }, nowMs);
   assert.match(JSON.stringify(refreshedWidget), /今日已签/);
   assert.match(JSON.stringify(refreshedWidget), /获得 5 积分/);
+});
+
+test('huazhu-checkin Davflare auth-code sync: full sync, isolated desktop reuse, 401 fallback, empty local-only, and failure retention', async () => {
+  const nowMs = Date.parse('2026-12-20T09:30:00+08:00');
+  const syncCode = 'egc_huazhu_test_12345';
+  const syncBaseUrl = 'https://davflare.anixuan.org';
+  const syncEnv = {
+    HUAZHU_SYNC_URL: syncBaseUrl,
+    HUAZHU_SYNC_CODE: syncCode,
+    HUAZHU_RANDOM_SCHEDULE: 'false',
+  };
+  const remoteRecords = new Map();
+  let uploadCount = 0;
+  let downloadCount = 0;
+  let huazhuCalls = 0;
+  let failHuazhu = false;
+  let rejectCode = false;
+
+  const mockHttp = {
+    async get(url, options) {
+      const parsed = new URL(url);
+      if (parsed.origin === syncBaseUrl && parsed.pathname === '/api/egern/sync') {
+        downloadCount += 1;
+        assert.equal(parsed.searchParams.get('module'), 'huazhu-checkin');
+        const presented = options?.headers?.['X-Egern-Code'] || '';
+        assert.equal(options?.headers?.Authorization, `Bearer ${presented}`);
+        if (rejectCode || presented !== syncCode) {
+          return makeEgernHttpResponse(401, { ok: false, error: 'invalid_code' });
+        }
+        const raw = remoteRecords.get('huazhu-checkin');
+        return raw ? makeEgernHttpResponse(200, raw) : makeEgernHttpResponse(404, { ok: false });
+      }
+      if (parsed.hostname === 'appgw.huazhu.com') {
+        huazhuCalls += 1;
+        if (failHuazhu) return makeEgernHttpResponse(503, { message: 'busy' });
+        if (parsed.pathname === '/game/sign_header') {
+          return makeEgernHttpResponse(200, { code: 200, content: { signToday: false, memberPoint: 100, yearSignInCount: 5 } });
+        }
+        return makeEgernHttpResponse(200, { code: 200, content: { signResult: true, point: 10, yearSignInCount: 6, riskResult: null } });
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    },
+    async post(url, options) {
+      const parsed = new URL(url);
+      if (parsed.origin === syncBaseUrl && parsed.pathname === '/api/egern/sync') {
+        uploadCount += 1;
+        const bodyStr = String(options?.body || '');
+        assert.doesNotMatch(bodyStr, new RegExp(syncCode));
+        const bodyObj = JSON.parse(bodyStr);
+        remoteRecords.set('huazhu-checkin', JSON.stringify({
+          ok: true,
+          module: 'huazhu-checkin',
+          updatedAt: new Date(nowMs).toISOString(),
+          meta: bodyObj.meta,
+          data: bodyObj.data,
+        }));
+        return makeEgernHttpResponse(200, { ok: true });
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    },
+  };
+
+  const phoneStorage = createStorage({
+    'huazhu.cookies': { userToken: 'hz-secret-token' },
+    'huazhu.device_token': 'v2:hz-device-1',
+  });
+  const res = await checkin({ env: syncEnv, storage: phoneStorage, notify() {}, http: mockHttp }, { manual: true, nowMs });
+  assert.equal(res.ok, true);
+  assert.equal(huazhuCalls, 2);
+  assert.equal(uploadCount, 1);
+
+  const desktopStorage = createStorage();
+  const widget = await buildStatusWidget({ env: syncEnv, widgetFamily: 'systemMedium', storage: desktopStorage, http: mockHttp }, nowMs);
+  assert.equal(huazhuCalls, 2);
+  assert.equal(downloadCount, 1);
+  assert.match(JSON.stringify(widget), /今日已签/);
+  assert.doesNotMatch(JSON.stringify(widget), /hz-secret-token/);
+  assert.doesNotMatch(JSON.stringify(widget), new RegExp(syncCode));
+  assert.equal(desktopStorage.getJSON('huazhu.cookies').userToken, 'hz-secret-token');
+  assert.equal(desktopStorage.get('huazhu.device_token'), 'v2:hz-device-1');
+
+  const savedRemote = remoteRecords.get('huazhu-checkin');
+  const savedLocalSuccess = desktopStorage.getJSON('huazhu.last_success');
+  const uploadsBeforeFail = uploadCount;
+  failHuazhu = true;
+  const failed = await runScheduledCheckin(
+    { env: syncEnv, storage: desktopStorage, notify() {}, http: mockHttp },
+    { nowMs: nowMs + 24 * 3600 * 1000 },
+  );
+  assert.equal(failed.ok, false);
+  assert.equal(uploadCount, uploadsBeforeFail);
+  assert.equal(remoteRecords.get('huazhu-checkin'), savedRemote);
+  assert.deepEqual(desktopStorage.getJSON('huazhu.last_success'), savedLocalSuccess);
+
+  rejectCode = true;
+  const unauthResp = await huazhuMain({
+    env: { ...syncEnv, MODE: 'http-status' },
+    storage: createStorage(),
+    request: { url: 'https://appgw.huazhu.com/__egern/status?format=json', headers: {} },
+    respond: (p) => p,
+    http: mockHttp,
+  });
+  assert.equal(JSON.parse(unauthResp.body).syncStatus, 'unauthorized');
+  rejectCode = false;
+
+  const dlBefore = downloadCount;
+  const localResp = await huazhuMain({
+    env: { HUAZHU_SYNC_URL: syncBaseUrl, MODE: 'http-status' },
+    storage: createStorage(),
+    request: { url: 'https://appgw.huazhu.com/__egern/status?format=json', headers: {} },
+    respond: (p) => p,
+    http: mockHttp,
+  });
+  assert.equal(JSON.parse(localResp.body).syncStatus, 'disabled');
+  assert.equal(downloadCount, dlBefore);
 });

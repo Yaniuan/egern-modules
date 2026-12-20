@@ -1755,6 +1755,161 @@ async function testUnifiedCacheValidityAndRefetchFlow() {
   assert.equal(statusRecovered.rows[0].dailyChangeAmount, 28.8);
 }
 
+async function testDavflareAuthCodeSync() {
+  const yamlText = fs.readFileSync(path.join(REPO_ROOT, 'modules/yjb-fund/yjb-fund.yaml'), 'utf8');
+  assert.match(yamlText, /^\s+YJB_SYNC_CODE:/m);
+  assert.match(yamlText, /^\s+YJB_SYNC_URL:/m);
+
+  const syncCode = 'egc_yjb_test_12345';
+  const syncBaseUrl = 'https://davflare.anixuan.org';
+  const remoteRecords = new Map();
+  let uploadCount = 0;
+  let downloadCount = 0;
+  let yjbCalls = 0;
+  let failYjb = false;
+  let rejectCode = false;
+
+  const makeStore = () => {
+    const map = new Map();
+    return {
+      async getJSON(k) { return map.has(k) ? structuredClone(map.get(k)) : null; },
+      async setJSON(k, v) { map.set(k, structuredClone(v)); },
+      async get(k) { return map.has(k) ? map.get(k) : null; },
+      async set(k, v) { map.set(k, v); },
+    };
+  };
+
+  const makeHttp = () => ({
+    async get(url, options) {
+      const parsed = new URL(url);
+      if (parsed.origin === syncBaseUrl && parsed.pathname === '/api/egern/sync') {
+        downloadCount += 1;
+        assert.equal(parsed.searchParams.get('module'), 'yjb-fund');
+        const presented = options?.headers?.['X-Egern-Code'] || '';
+        assert.equal(options?.headers?.Authorization, `Bearer ${presented}`);
+        if (rejectCode || presented !== syncCode) {
+          return { status: 401, text: async () => JSON.stringify({ ok: false, error: 'invalid_code' }) };
+        }
+        const raw = remoteRecords.get('yjb-fund');
+        return raw
+          ? { status: 200, text: async () => raw }
+          : { status: 404, text: async () => JSON.stringify({ ok: false }) };
+      }
+      yjbCalls += 1;
+      if (failYjb) throw new Error('network error');
+      if (url.includes('/users/v1/user-account')) {
+        return response({ list: [{ id: 1 }] });
+      }
+      if (url.includes('/fund-accounts/')) {
+        return response({ list: [{ fund_id: 101, money: 1000 }] });
+      }
+      if (url.includes('/increase-rate')) {
+        return response({ weighted_increase_rate: 1.5, increase_amount: 15, market_status: 'open' });
+      }
+      return response({});
+    },
+    async post(url, options) {
+      const parsed = new URL(url);
+      if (parsed.origin === syncBaseUrl && parsed.pathname === '/api/egern/sync') {
+        uploadCount += 1;
+        const bodyStr = String(options?.body || '');
+        assert.doesNotMatch(bodyStr, new RegExp(syncCode));
+        const bodyObj = JSON.parse(bodyStr);
+        remoteRecords.set('yjb-fund', JSON.stringify({
+          ok: true,
+          module: 'yjb-fund',
+          updatedAt: new Date(nowMs).toISOString(),
+          meta: bodyObj.meta,
+          data: bodyObj.data,
+        }));
+        return { status: 200, text: async () => JSON.stringify({ ok: true }) };
+      }
+      if (url.includes('/market/v1/fund/batch')) {
+        return response([{ fund_id: 101, short_name: '测试基金A' }]);
+      }
+      return response({});
+    },
+  });
+
+  const nowMs = Date.parse('2026-12-20T02:00:00.000Z'); // Monday-like check; cache TTL fresh regardless
+  const syncEnv = { YJB_SYNC_CODE: syncCode, YJB_SYNC_URL: syncBaseUrl };
+  const phoneStore = makeStore();
+  const phoneHttp = makeHttp();
+
+  // Phone captures token via MITM -> uploads auth
+  await captureRequest({
+    env: syncEnv,
+    storage: phoneStore,
+    http: phoneHttp,
+    notify() {},
+    request: {
+      url: 'https://app-api.yangjibao.com/assets/list?account_id=acc-1',
+      headers: { Authorization: 'ios:yjb-phone-token-xyz' },
+    },
+  });
+  assert.equal(uploadCount, 1);
+
+  // Phone fetches fresh holdings -> uploads cache + auth
+  const phoneData = await loadFundData({
+    env: syncEnv,
+    storage: phoneStore,
+    http: phoneHttp,
+    now: new Date(nowMs),
+  }, { forceRefresh: true, allowNetwork: true });
+  assert.equal(phoneData.rows.length, 1);
+  assert.equal(uploadCount, 2);
+  const yjbCallsAfterPhone = yjbCalls;
+
+  // Isolated empty desktop reuses valid synced cache with 0 YJB calls & backfills token
+  const desktopStore = makeStore();
+  const desktopData = await loadFundData({
+    env: syncEnv,
+    storage: desktopStore,
+    http: makeHttp(),
+    now: new Date(nowMs + 5000),
+  }, { forceRefresh: false, allowNetwork: true });
+  assert.equal(yjbCalls, yjbCallsAfterPhone);
+  assert.equal(downloadCount, 1);
+  assert.equal(desktopData.fromCache, true);
+  assert.equal(desktopData.rows.length, 1);
+  assert.equal((await desktopStore.getJSON('yjb-fund-auth-v1')).token, 'yjb-phone-token-xyz');
+
+  // Failed forced refresh preserves remote snapshot (0 uploads on failure)
+  const savedRemote = remoteRecords.get('yjb-fund');
+  const uploadsBeforeFail = uploadCount;
+  failYjb = true;
+  await loadFundData({
+    env: syncEnv,
+    storage: desktopStore,
+    http: makeHttp(),
+    now: new Date(nowMs + 10_000),
+  }, { forceRefresh: true, allowNetwork: true });
+  assert.equal(uploadCount, uploadsBeforeFail);
+  assert.equal(remoteRecords.get('yjb-fund'), savedRemote);
+  failYjb = false;
+
+  // 401 unauthorized gracefully falls back without throwing
+  rejectCode = true;
+  await loadFundData({
+    env: syncEnv,
+    storage: makeStore(),
+    http: makeHttp(),
+    now: new Date(nowMs),
+  }, { forceRefresh: false, allowNetwork: false });
+  rejectCode = false;
+
+  // Empty sync code = pure local (0 Davflare requests)
+  const dlBefore = downloadCount;
+  await loadFundData({
+    env: { YJB_SYNC_URL: syncBaseUrl },
+    storage: makeStore(),
+    http: makeHttp(),
+    now: new Date(nowMs),
+  }, { forceRefresh: false, allowNetwork: false });
+  assert.equal(downloadCount, dlBefore);
+}
+
 await testTypographyAndAlignmentAcrossFamilies();
 await testUnifiedCacheValidityAndRefetchFlow();
-console.log('PASS: all 34 test suites passed (families, dot grouping, precision/rounding, 1001/401 isolation, cache isolation, per-request timeout, holiday/closure fallback, adaptive refresh, lifecycle scope, typography/alignment, unified cache/refetch, DSL validity)');
+await testDavflareAuthCodeSync();
+console.log('PASS: all 35 test suites passed (families, dot grouping, precision/rounding, 1001/401 isolation, cache isolation, per-request timeout, holiday/closure fallback, adaptive refresh, lifecycle scope, typography/alignment, unified cache/refetch, Davflare auth-code sync, DSL validity)');

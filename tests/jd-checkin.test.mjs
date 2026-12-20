@@ -85,6 +85,8 @@ test('jd-checkin manifest follows repo naming, MITM, scripting, random-window, a
     'JD_RANDOM_WINDOW',
     'JD_COOKIE',
     'JD_POLICY',
+    'JD_SYNC_CODE',
+    'JD_SYNC_URL',
   ]) {
     assert.match(yamlText, new RegExp(`^\\s+${key}:`, 'm'));
   }
@@ -617,4 +619,120 @@ test('unified daily cache validity, cache reuse, expiry display, and refetch fai
   const refreshedWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredStorage }, nowMs);
   assert.match(JSON.stringify(refreshedWidget), /今日已签/);
   assert.match(JSON.stringify(refreshedWidget), /京豆 \+6/);
+});
+
+test('jd-checkin Davflare auth-code sync: full sync, isolated desktop reuse, 401 fallback, empty local-only, and failure retention', async () => {
+  const nowMs = Date.parse('2026-12-20T09:30:00+08:00');
+  const syncCode = 'egc_jd_test_12345';
+  const syncBaseUrl = 'https://davflare.anixuan.org';
+  const syncEnv = {
+    JD_SYNC_URL: syncBaseUrl,
+    JD_SYNC_CODE: syncCode,
+    JD_RANDOM_SCHEDULE: 'false',
+  };
+  const remoteRecords = new Map();
+  let uploadCount = 0;
+  let downloadCount = 0;
+  let jdCalls = 0;
+  let failJd = false;
+  let rejectCode = false;
+
+  const mockHttp = {
+    async get(url, options) {
+      const parsed = new URL(url);
+      if (parsed.origin === syncBaseUrl && parsed.pathname === '/api/egern/sync') {
+        downloadCount += 1;
+        assert.equal(parsed.searchParams.get('module'), 'jd-checkin');
+        const presented = options?.headers?.['X-Egern-Code'] || '';
+        assert.equal(options?.headers?.Authorization, `Bearer ${presented}`);
+        if (rejectCode || presented !== syncCode) {
+          return makeEgernHttpResponse(401, { ok: false, error: 'invalid_code' });
+        }
+        const raw = remoteRecords.get('jd-checkin');
+        return raw ? makeEgernHttpResponse(200, raw) : makeEgernHttpResponse(404, { ok: false });
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    },
+    async post(url, options) {
+      const parsed = new URL(url);
+      if (parsed.origin === syncBaseUrl && parsed.pathname === '/api/egern/sync') {
+        uploadCount += 1;
+        const bodyStr = String(options?.body || '');
+        assert.doesNotMatch(bodyStr, new RegExp(syncCode));
+        const bodyObj = JSON.parse(bodyStr);
+        remoteRecords.set('jd-checkin', JSON.stringify({
+          ok: true,
+          module: 'jd-checkin',
+          updatedAt: new Date(nowMs).toISOString(),
+          meta: bodyObj.meta,
+          data: bodyObj.data,
+        }));
+        return makeEgernHttpResponse(200, { ok: true });
+      }
+      if (parsed.hostname === 'api.m.jd.com') {
+        jdCalls += 1;
+        if (failJd) return makeEgernHttpResponse(503, { code: '503', message: 'busy' });
+        if (url.includes('bff_rightsCenter_interaction')) {
+          return makeEgernHttpResponse(200, { code: '0', data: { rewardList: [{ rewardName: '京豆', quantity: 5 }] } });
+        }
+        if (url.includes('bff_rights_center_index_sign')) {
+          return makeEgernHttpResponse(200, { code: '1711000' });
+        }
+        return makeEgernHttpResponse(200, { code: '1711000', rs: { jingBeans: 300, jingBeanValue: '3.00' } });
+      }
+      throw new Error(`Unexpected POST ${url}`);
+    },
+  };
+
+  const phoneStorage = createStorage({
+    'jd.cookies': { pt_key: 'jd-secret-key', pt_pin: 'jd-secret-pin' },
+  });
+  const res = await checkin({ env: syncEnv, storage: phoneStorage, notify() {}, http: mockHttp }, { manual: true, nowMs });
+  assert.equal(res.ok, true);
+  assert.equal(jdCalls, 3);
+  assert.equal(uploadCount, 1);
+
+  const desktopStorage = createStorage();
+  const widget = await buildStatusWidget({ env: syncEnv, widgetFamily: 'systemMedium', storage: desktopStorage, http: mockHttp }, nowMs);
+  assert.equal(jdCalls, 3);
+  assert.equal(downloadCount, 1);
+  assert.match(JSON.stringify(widget), /今日已签/);
+  assert.doesNotMatch(JSON.stringify(widget), /jd-secret-key/);
+  assert.doesNotMatch(JSON.stringify(widget), new RegExp(syncCode));
+  assert.equal(desktopStorage.getJSON('jd.cookies').pt_key, 'jd-secret-key');
+
+  const savedRemote = remoteRecords.get('jd-checkin');
+  const savedLocalSuccess = desktopStorage.getJSON('jd.last_success');
+  const uploadsBeforeFail = uploadCount;
+  failJd = true;
+  const failed = await runScheduledCheckin(
+    { env: syncEnv, storage: desktopStorage, notify() {}, http: mockHttp },
+    { nowMs: nowMs + 24 * 3600 * 1000 },
+  );
+  assert.equal(failed.ok, false);
+  assert.equal(uploadCount, uploadsBeforeFail);
+  assert.equal(remoteRecords.get('jd-checkin'), savedRemote);
+  assert.deepEqual(desktopStorage.getJSON('jd.last_success'), savedLocalSuccess);
+
+  rejectCode = true;
+  const unauthResp = await jdMain({
+    env: { ...syncEnv, MODE: 'http-status' },
+    storage: createStorage(),
+    request: { url: 'https://api.m.jd.com/__egern/status?format=json', headers: {} },
+    respond: (p) => p,
+    http: mockHttp,
+  });
+  assert.equal(JSON.parse(unauthResp.body).syncStatus, 'unauthorized');
+  rejectCode = false;
+
+  const dlBefore = downloadCount;
+  const localResp = await jdMain({
+    env: { JD_SYNC_URL: syncBaseUrl, MODE: 'http-status' },
+    storage: createStorage(),
+    request: { url: 'https://api.m.jd.com/__egern/status?format=json', headers: {} },
+    respond: (p) => p,
+    http: mockHttp,
+  });
+  assert.equal(JSON.parse(localResp.body).syncStatus, 'disabled');
+  assert.equal(downloadCount, dlBefore);
 });

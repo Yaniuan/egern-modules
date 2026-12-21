@@ -44,6 +44,19 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin
 | `PDD_SYNC_CODE` | *(留空)* | Davflare 跨设备同步授权码（可选）。 |
 | `PDD_SYNC_URL` | `https://davflare.anixuan.org` | Davflare 服务地址（仅填写授权码后生效）。 |
 
+## 本地存储、总览关联与验证
+
+- **本地存储键**：`pdd.token`、`pdd.uid`、`pdd.auth_updated_at`、`pdd.last_success`、`pdd.last_result`、`pdd.last_stats`、`pdd.daily_plan`。
+- **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示积分、连续天数或消费券点亮进度（如 `点亮2/3`）。
+- **验证步骤**：抓包后访问 `https://m.pinduoduo.net/__egern/checkin` → 查看打卡与点亮结果及秒级 `数据日期` → 如已填 `PDD_SYNC_CODE`，在 Davflare `#/egern` 确认 `pdd-checkin` 后刷新 `http://checkin-hub.egern/refresh`。
+
+## 常见错误与排查
+
+- **未捕获 `encrypt_access_from`**：须在拼多多 App 进入一次「百亿补贴 → 消费券页」触发对应页面 URL 捕获；若只需打卡可关闭 `PDD_LIGHT_ENABLED`。
+- **抽奖日跳过**：属模块主动安全保护，不自动消耗/触发抽奖。
+- **风控或 `PDDAccessToken` 失效**：重新进入一次拼多多「百亿补贴 → 会员打卡页」刷新登录态。
+- **`PDD_COOKIE` 与 `PDD_SYNC_CODE` 区别**：前者是拼多多登录 Cookie（仅本机兜底），后者是 Davflare `#/egern` 同步授权码。
+
 ## 安全说明
 
 - 捕获的 Cookie、`PDDAccessToken`、`ETag`、`anti-token`、`encrypt_access_from` 仅保存在本机 `ctx.storage`（或经你主动授权的 Davflare 同步记录中）。

@@ -49,6 +49,24 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/tieba-check
 | `TIEBA_SYNC_CODE` | *(留空)* | Davflare 授权码 | 可选，填写 Davflare「Egern 同步」授权码以启用跨设备同步；留空仅本地使用。 |
 | `TIEBA_SYNC_URL` | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | Davflare 同步服务地址；仅在填写 `TIEBA_SYNC_CODE` 后生效。 |
 
+## 凭据来源与备用获取
+
+- **自动捕获（推荐）**：开启 Egern MITM（已声明 `tieba.baidu.com`）后，在 VPN 开启状态下打开百度贴吧 App 或访问 `https://tieba.baidu.com` 并登录，模块自动捕获 `BDUSS`。
+- **手动获取（备用）**：电脑浏览器登录 `https://tieba.baidu.com` → F12 → Application/存储 → Cookies → `https://tieba.baidu.com`（或 `.baidu.com`），复制 `BDUSS` 的值（或整段 Cookie）填入 `TIEBA_BDUSS`（例：`demo_bduss_value`）。
+- **区别提醒**：`TIEBA_BDUSS` 是百度账号登录态；`TIEBA_SYNC_CODE` 是 Davflare `#/egern` 授权码。
+
+## 本地存储、总览关联与验证
+
+- **本地存储键**：`tieba.bduss`、`tieba.auth_updated_at`、`tieba.last_success`、`tieba.last_result`、`tieba.last_stats`、`tieba.daily_plan`。
+- **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示已完成贴吧进度（如 `5/5吧`）。
+- **验证步骤**：访问 `https://tieba.baidu.com/__egern/checkin` → 查看签到吧数与秒级 `数据日期` → 如已填 `TIEBA_SYNC_CODE`，在 Davflare `#/egern` 确认 `tieba-checkin` 后刷新 `http://checkin-hub.egern/refresh`。
+
+## 常见错误与排查
+
+- **`BDUSS` 失效 / 提示未登录**：在 Egern MITM 开启下重新打开贴吧 App/网页刷新捕获，或更新 `TIEBA_BDUSS`。
+- **部分吧返回 `160002`**：表示该贴吧今日已签到，脚本会正常计入 `already`（已签）。
+- **总览未显示**：确认授权码允许 `tieba-checkin`（或 `*`）且已至少执行过一次签到上传。
+
 ## 跨设备同步与安全说明
 
 - 留空 `TIEBA_SYNC_CODE`（或授权码未通过）时保持纯本地 `ctx.storage` 模式。

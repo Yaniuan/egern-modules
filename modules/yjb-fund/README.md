@@ -133,3 +133,30 @@ node modules/yjb-fund/scripts/preview.mjs --check
 # 生成静态预览页面 preview/index.html
 node modules/yjb-fund/scripts/preview.mjs --build
 ```
+
+## 完整环境变量参数表（`env_schema`）
+
+| 参数名 | 必填 | 默认值 | 格式 / 可选值 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `YJB_TOKEN` | 条件必填 | *(留空)* | 字符串 | 手动覆盖令牌（优先于 MITM 自动捕获）；留空时依赖 MITM 自动捕获。 |
+| `YJB_AUTO_CAPTURE` | 否 | `true` | `true` / `false` | 开启 MITM 时自动捕获令牌与账户 ID。 |
+| `YJB_CAPTURE_NOTIFY` | 否 | `true` | `true` / `false` | 捕获结果通知开关。 |
+| `YJB_ACCOUNT_ID` | 否 | *(留空)* | 字符串 | 留空时默认读取第一个基金账户并缓存。 |
+| `YJB_POLICY` | 否 | *(留空)* | Egern 策略组名 | 可选，留空走默认策略。 |
+| `YJB_SHOW_DAILY_CHANGE_AMOUNT` | 否 | `1` | `1` / `0` | 是否显示当日涨幅金额。 |
+| `YJB_SHOW_DAILY_CHANGE_PCT` | 否 | `1` | `1` / `0` | 是否显示当日涨幅百分比。 |
+| `YJB_MAX_FIELDS` | 否 | `2` | `0` / `1` / `2` | 每只基金最多显示的涨幅字段数。 |
+| `YJB_REFRESH_SECONDS` | 否 | `60` | `15`–`3600` 整数 | 开市建议刷新间隔秒数。 |
+| `YJB_CLOSED_DATES` | 否 | *(留空)* | 日期或区间 | 例：`2026-12-25,2027-02-06..2027-02-14`。 |
+| `YJB_FORCE_CLOSED` | 否 | `0` | `0` / `1` | 无市场状态字段时是否强制按休市刷新。 |
+| `YJB_WIDGET_URL` | 否 | *(留空)* | URL / Scheme | 点击小组件跳转链接。 |
+| `YJB_SYNC_CODE` | 否 | *(留空)* | Davflare 授权码 | 可选，来自 Davflare `#/egern`；留空仅本地使用。 |
+| `YJB_SYNC_URL` | 否 | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | 仅填写 `YJB_SYNC_CODE` 后生效。 |
+
+> **区别提醒**：`YJB_TOKEN` 是养基宝 App 登录令牌；`YJB_SYNC_CODE` 是 Davflare `#/egern` 跨设备同步授权码。
+
+## 本地存储、Davflare 同步与总览关联
+
+- **本地存储键**：`yjb-fund-widget-cache-v2`、`yjb-fund-auth-v1`、`yjb-fund-capture-notice-v1`、`yjb-fund-sync-status-v1`。
+- **总览关联**：已默认纳入 `checkin-hub` **「行情与资产」** 分区（`CHECKIN_HUB_MARKET_MODULES`）与 Davflare `#/egern` 总览；展示基金只数、当日涨跌金额合计与市场状态（`正常` / `休市` / `延迟` / `凭据失效` / `未配置` / `未运行`）。**总览仅读取缓存与状态元数据，绝不读取或缓存 `YJB_TOKEN`**。
+- **验证步骤**：访问 `https://app-api.yangjibao.com/__egern/refresh`（或刷新桌面小组件）→ 确认状态页显示持仓与秒级时间 → 如填 `YJB_SYNC_CODE`，在 Davflare `#/egern` 确认 `yjb-fund` 后刷新 `http://checkin-hub.egern/refresh`。

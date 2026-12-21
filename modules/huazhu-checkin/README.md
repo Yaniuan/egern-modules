@@ -69,3 +69,10 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-chec
 
 - **提示「已捕获 userToken 登录态，请点击一次签到」**：说明只访问了 `sign_header` 尚未点击页面签到按钮，请在小程序内点击一次「签到」即可补齐 `deviceToken`。
 - **分享截图 / 反馈问题前**：请勿公开包含 `userToken`、`deviceToken` 或原始 `.har` 抓包文件；如曾通过 iCloud 等目录导出过抓包样本，验证完成后建议及时删除原 `.har` 文件。
+
+## 本地存储、总览关联与验证
+
+- **本地存储键**：`huazhu.cookies`、`huazhu.auth_updated_at`、`huazhu.last_success`、`huazhu.last_result`、`huazhu.last_stats`、`huazhu.daily_plan`。
+- **凭据与同步区别**：`HUAZHU_USER_TOKEN` / `HUAZHU_DEVICE_TOKEN` 为华住会小程序登录/设备参数；`HUAZHU_SYNC_CODE` 为 Davflare `#/egern` 授权码。
+- **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示会员积分、年签天数与凭据有效性。
+- **验证步骤**：访问 `https://appgw.huazhu.com/__egern/checkin` → 查看积分与秒级 `数据日期` → 如填了 `HUAZHU_SYNC_CODE`，在 Davflare `#/egern` 确认 `huazhu-checkin` 后刷新 `http://checkin-hub.egern/refresh`。

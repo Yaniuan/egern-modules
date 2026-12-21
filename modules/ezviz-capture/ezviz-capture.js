@@ -202,11 +202,29 @@ function sanitizeSyncStats(stats) {
   return Object.keys(clean).length > 0 ? clean : null;
 }
 
-function computeLocalSyncSignature(lastSuccess) {
-  const c = normalizeUsableSuccessRecord(lastSuccess);
-  if (!c) return '';
-  const m = typeof c.at === 'string' ? Date.parse(c.at) : NaN;
-  return Number.isFinite(m) ? new Date(m).toISOString() : (typeof c.date === 'string' ? c.date : '');
+function sanitizeSyncResultRecord(record, auth = null, secret = '') {
+  if (!record || typeof record !== 'object') return null;
+  const atMs = typeof record.at === 'string' ? Date.parse(record.at) : NaN;
+  const hasDate = typeof record.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(record.date) && Number.isFinite(Date.parse(`${record.date}T00:00:00+08:00`));
+  if (!hasDate && !Number.isFinite(atMs)) return null;
+  const date = hasDate ? record.date : formatUtc8(atMs).slice(0, 10);
+  const at = Number.isFinite(atMs) ? new Date(atMs).toISOString() : new Date(`${date}T00:00:00+08:00`).toISOString();
+  return {
+    at,
+    date,
+    ok: record.ok === true,
+    status: typeof record.status === 'string' && record.status ? record.status : (record.ok === true ? 'success' : 'error'),
+    message: redactSecrets(sanitizeMessage(record.message, ''), auth?.appKey, auth?.appSecret, '', secret),
+  };
+}
+
+function computeLocalSyncSignature(lastSuccess, lastResult = null) {
+  const s = normalizeUsableSuccessRecord(lastSuccess);
+  const r = lastResult && typeof lastResult === 'object' ? lastResult : null;
+  const sKey = s ? (Number.isFinite(Date.parse(s.at || '')) ? new Date(Date.parse(s.at)).toISOString() : String(s.date || '')) : '';
+  const rKey = r ? `${r.ok === true ? '1' : '0'}:${r.status || ''}:${Number.isFinite(Date.parse(r.at || '')) ? new Date(Date.parse(r.at)).toISOString() : String(r.date || '')}` : '';
+  if (!sKey && !rKey) return '';
+  return `${sKey}|${rKey}`;
 }
 
 export async function pullRemoteCache(ctx, nowMs = Date.now()) {
@@ -225,37 +243,72 @@ export async function pullRemoteCache(ctx, nowMs = Date.now()) {
     if (!payload || payload.version !== SYNC_SCHEMA_VERSION) return { used: false, updatedLocal: false, unauthorized: false, reason: 'invalid_snapshot' };
     const auth = parseEzvizAuth(ctx);
     const lastSuccess = sanitizeSyncSuccessRecord(payload.lastSuccess, auth, config.code);
+    const lastResult = sanitizeSyncResultRecord(payload.lastResult, auth, config.code);
     const lastStats = sanitizeSyncStats(payload.lastStats);
-    if (!lastSuccess) return { used: false, updatedLocal: false, unauthorized: false, reason: 'invalid_snapshot' };
+    if (!lastSuccess && !lastResult) return { used: false, updatedLocal: false, unauthorized: false, reason: 'invalid_snapshot' };
     const localSuccess = normalizeUsableSuccessRecord(await readJSON(ctx, KEYS.lastSuccess, null));
     let updatedLocal = false;
-    const remoteTs = Date.parse(lastSuccess.at);
-    const localTs = localSuccess?.at ? Date.parse(localSuccess.at) : -Infinity;
-    if (!localSuccess || remoteTs > localTs) {
-      await writeJSON(ctx, KEYS.lastSuccess, lastSuccess);
-      if (lastStats) await writeJSON(ctx, KEYS.lastStats, lastStats);
-      updatedLocal = true;
+    if (lastSuccess) {
+      const remoteTs = Date.parse(lastSuccess.at);
+      const localTs = localSuccess?.at ? Date.parse(localSuccess.at) : -Infinity;
+      if (!localSuccess || remoteTs > localTs) {
+        await writeJSON(ctx, KEYS.lastSuccess, lastSuccess);
+        if (lastStats) await writeJSON(ctx, KEYS.lastStats, lastStats);
+        updatedLocal = true;
+      }
+    }
+    if (lastResult) {
+      const localResult = await readJSON(ctx, KEYS.lastResult, null);
+      const remoteResTs = Date.parse(lastResult.at);
+      const localResTs = localResult?.at ? Date.parse(localResult.at) : -Infinity;
+      if (!localResult || remoteResTs > localResTs) {
+        await writeJSON(ctx, KEYS.lastResult, lastResult);
+        updatedLocal = true;
+      }
     }
     await storageSet(ctx, KEYS.syncStatus, 'synced');
     if (updatedLocal) {
-      const sig = computeLocalSyncSignature(await readJSON(ctx, KEYS.lastSuccess, null));
+      const sig = computeLocalSyncSignature(await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastResult, null));
       if (sig) await storageSet(ctx, KEYS.lastSyncedSig, sig);
     }
     return { used: true, updatedLocal, unauthorized: false };
   } catch { return { used: false, updatedLocal: false, unauthorized: false, reason: 'network_error' }; }
 }
 
+async function backfillRemoteIfNeeded(ctx, lastSuccess, lastResult = null, nowMs = Date.now()) {
+  const config = getSyncConfig(ctx);
+  if (!config || !ctx?.http || typeof ctx.http.post !== 'function') return { uploaded: false, reason: 'unconfigured' };
+  const sig = computeLocalSyncSignature(lastSuccess, lastResult);
+  if (!sig) return { uploaded: false, reason: 'empty_local' };
+  if ((await storageGet(ctx, KEYS.lastSyncedSig, '')) === sig) return { uploaded: false, reason: 'already_synced' };
+  return pushRemoteCache(ctx, lastSuccess, await readJSON(ctx, KEYS.lastStats, null), nowMs, lastResult);
+}
+
 // IMPORTANT: Never upload appKey, appSecret, or accessToken to Davflare.
-export async function pushRemoteCache(ctx, lastSuccess = null, lastStats = null, nowMs = Date.now()) {
+export async function pushRemoteCache(ctx, lastSuccess = null, lastStats = null, nowMs = Date.now(), lastResult = null) {
   const config = getSyncConfig(ctx);
   if (!config || !ctx?.http || typeof ctx.http.post !== 'function') return { uploaded: false, reason: 'unconfigured' };
   const auth = parseEzvizAuth(ctx);
   const cleanSuccess = sanitizeSyncSuccessRecord(lastSuccess, auth, config.code);
+  const cleanResult = sanitizeSyncResultRecord(lastResult, auth, config.code);
   const cleanStats = sanitizeSyncStats(lastStats);
-  if (!cleanSuccess) return { uploaded: false, reason: 'empty_payload' };
+  if (!cleanSuccess && !cleanResult) return { uploaded: false, reason: 'empty_payload' };
+  const primary = (cleanResult && cleanResult.ok === false) ? cleanResult : (cleanSuccess || cleanResult);
   const payload = {
-    meta: { date: cleanSuccess.date, summary: cleanSuccess.message, checkedIn: true, hasAuth: false },
-    data: { version: SYNC_SCHEMA_VERSION, updatedAt: new Date(nowMs).toISOString(), date: cleanSuccess.date, lastSuccess: cleanSuccess, lastStats: cleanStats },
+    meta: {
+      date: primary.date,
+      summary: primary.message,
+      checkedIn: Boolean(cleanSuccess && (!cleanResult || cleanResult.ok !== false)),
+      hasAuth: false,
+    },
+    data: {
+      version: SYNC_SCHEMA_VERSION,
+      updatedAt: new Date(nowMs).toISOString(),
+      date: primary.date,
+      lastSuccess: cleanSuccess,
+      lastResult: cleanResult,
+      lastStats: cleanStats,
+    },
   };
   try {
     const resp = await ctx.http.post(`${config.baseUrl}/api/egern/sync?module=${encodeURIComponent(config.moduleId)}`, {
@@ -267,7 +320,7 @@ export async function pushRemoteCache(ctx, lastSuccess = null, lastStats = null,
     if (status === 401 || status === 403) { await storageSet(ctx, KEYS.syncStatus, 'unauthorized'); return { uploaded: false, unauthorized: true, reason: 'unauthorized' }; }
     if (!isHttpSuccess(resp)) return { uploaded: false, reason: `http_${status || 'error'}` };
     await storageSet(ctx, KEYS.syncStatus, 'synced');
-    const sig = computeLocalSyncSignature(cleanSuccess);
+    const sig = computeLocalSyncSignature(cleanSuccess, cleanResult);
     if (sig) await storageSet(ctx, KEYS.lastSyncedSig, sig);
     return { uploaded: true, status };
   } catch { return { uploaded: false, reason: 'network_error' }; }
@@ -286,9 +339,12 @@ async function postForm(ctx, url, data) {
 
 async function recordAndNotify(ctx, record, { manual, notifyTitle, notifyBody }) {
   await writeJSON(ctx, KEYS.lastResult, record);
+  const lastStats = await readJSON(ctx, KEYS.lastStats, null);
   if (record?.ok === true) {
     await writeJSON(ctx, KEYS.lastSuccess, record);
-    await pushRemoteCache(ctx, record, await readJSON(ctx, KEYS.lastStats, null));
+    await pushRemoteCache(ctx, record, lastStats, Date.now(), record);
+  } else {
+    await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), lastStats, Date.now(), record);
   }
   if (manual || settingEnabled(ctx, SETTINGS.captureNotify)) {
     safeNotify(ctx, { title: notifyTitle || '萤石定时抓拍', body: notifyBody || record.message, sound: record.ok === false, duration: record.ok === false ? 8 : 6 });
@@ -375,8 +431,13 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     const remote = await pullRemoteCache(ctx, nowMs);
     if (remote.updatedLocal) {
       lastSuccess = normalizeUsableSuccessRecord(await readJSON(ctx, KEYS.lastSuccess, null));
+      lastResult = await readJSON(ctx, KEYS.lastResult, null);
       stats = await readJSON(ctx, KEYS.lastStats, {}) || {};
+    } else if (lastResult) {
+      await backfillRemoteIfNeeded(ctx, null, lastResult, nowMs);
     }
+  } else if (!overrideResult && (lastSuccess || lastResult)) {
+    await backfillRemoteIfNeeded(ctx, lastSuccess, lastResult, nowMs);
   }
   const successAtMs = lastSuccess?.at ? Date.parse(lastSuccess.at) : NaN;
   const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;

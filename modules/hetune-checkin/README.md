@@ -61,6 +61,13 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-chec
 
 ## 排查
 
-- **之前老版本提示错误或一直没签到**：旧版脚本使用了 Egern `ctx.http` 未保证提供的 `response.ok` 字段，导致 HTTP 200 也会误判失败。请在 Egern 中更新/重新导入本模块（脚本 URL 已带 `?v=20261220-1`），然后在 Safari 打开 `https://hetune.top/__egern/status` 或 `https://hetune.top/__egern/checkin` 验证。
+- **之前老版本提示错误或一直没签到**：旧版脚本使用了 Egern `ctx.http` 未保证提供的 `response.ok` 字段，导致 HTTP 200 也会误判失败。请在 Egern 中更新/重新导入本模块，然后在 Safari 打开 `https://hetune.top/__egern/status` 或 `https://hetune.top/__egern/checkin` 验证。
 - **提示「未捕获到河图登录态」**：确认 Egern VPN 与 MITM 开关均已打开且已信任证书，并在浏览器中访问 `hetune.top` 重新登录一次，或填入 `HETUNE_REFRESH_TOKEN`。
 - **日志/截图安全**：分享截图或排查日志前请勿包含 Cookie、`access_token` 或 `refresh_token`。
+
+## 本地存储、总览关联与验证
+
+- **本地存储键**：`hetune.access_token`、`hetune.refresh_token`、`hetune.token_expires_at`、`hetune.auth_updated_at`、`hetune.last_success`、`hetune.last_result`、`hetune.daily_plan`。
+- **凭据与同步区别**：`HETUNE_REFRESH_TOKEN` 为河图官网登录刷新令牌（`localStorage.refresh_token`）；`HETUNE_SYNC_CODE` 为 Davflare `#/egern` 授权码。
+- **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示今日签到金额/状态与凭据有效性。
+- **验证步骤**：访问 `https://hetune.top/__egern/checkin` → 查看签到结果与秒级 `数据日期` → 如填了 `HETUNE_SYNC_CODE`，在 Davflare `#/egern` 确认 `hetune-checkin` 后刷新 `http://checkin-hub.egern/refresh`。

@@ -50,6 +50,24 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/netease-che
 | `NETEASE_SYNC_CODE` | *(留空)* | Davflare 授权码 | 可选，填写 Davflare「Egern 同步」授权码以启用跨设备同步；留空仅本地使用。 |
 | `NETEASE_SYNC_URL` | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | Davflare 同步服务地址；仅在填写 `NETEASE_SYNC_CODE` 后生效。 |
 
+## 凭据来源与备用获取
+
+- **自动捕获（推荐）**：开启 Egern MITM（已声明 `music.163.com`、`interface.music.163.com`）后，打开网易云音乐 App 或登录网页版 `https://music.163.com`，自动捕获 `MUSIC_U` / `__csrf` 与完整 Cookie。
+- **手动获取（备用）**：在电脑浏览器登录 `https://music.163.com` → F12 开发者工具 → Application/存储 → Cookies → `https://music.163.com`，复制 `MUSIC_U` 值（或完整 Cookie 字符串）填入 `NETEASE_COOKIE`（例：`MUSIC_U=demo_music_u; __csrf=demo_csrf`）。
+- **区别提醒**：`NETEASE_COOKIE` 为网易云音乐登录态；`NETEASE_SYNC_CODE` 为 Davflare `#/egern` 授权码。
+
+## 本地存储、总览关联与验证
+
+- **本地存储键**：`netease.cookies`、`netease.auth_updated_at`、`netease.last_success`、`netease.last_result`、`netease.last_stats`、`netease.daily_plan`。
+- **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示云贝数量（如 `+10云贝`）或 `云贝已签`。
+- **验证步骤**：访问 `https://music.163.com/__egern/checkin` → 查看各端签到结果与秒级 `数据日期` → 如已填 `NETEASE_SYNC_CODE`，在 Davflare `#/egern` 确认 `netease-checkin` 后刷新 `http://checkin-hub.egern/refresh`。
+
+## 常见错误与排查
+
+- **`网页:风控跳过`**：网易云网页端签到偶发返回 HTTP `403`，模块会自动降级并保留手机端与云贝签到结果，属正常保护行为。
+- **登录态失效**：在 Egern MITM 开启时重新打开网易云音乐 App/网页版刷新 `MUSIC_U`，或更新 `NETEASE_COOKIE`。
+- **总览未显示**：确认授权码允许 `netease-checkin`（或 `*`）且已至少成功运行上传一次。
+
 ## 注意事项与安全说明
 
 - 若完整 Cookie 调用 `/weapi/nuser/account/get` 失败，脚本会自动回退使用最小 Cookie（`MUSIC_U` + `__csrf`）重试一次；若网页端签到返回 `403` 风控，会记录「网页:风控跳过」而不影响手机端与云贝签到结果。

@@ -3,9 +3,22 @@ const MAJORPAGE_API = 'mtop.taobao.irises.hbqd.majorpage';
 const MAJORPAGE_VERSION = '1.0';
 const TAOCOIN_SIGN_API = 'mtop.taobao.pc.growth.taocoin.pcSign4Sync';
 const TAOCOIN_INDEX_API = 'mtop.coingame.town.index.get.pc';
+const TAOCOIN_SCENE_QUERY_API = 'mtop.taobao.pentaprism.scene.query';
+const TAOCOIN_SCENE_TRIGGER_API = 'mtop.taobao.pentaprism.scene.trigger';
+const TAOCOIN_SCENE_AWARD_API = 'mtop.taobao.pentaprism.scene.award';
+const TAOCOIN_CLICK_GOODS_API = 'mtop.taobao.pc.growth.clickGoodsAd';
 const TAOCOIN_API_VERSION = '1.0';
 const TAOCOIN_ORIGIN = 'https://pages.tmall.com';
 const TAOCOIN_REFERER = 'https://pages.tmall.com/wow/z/tmtjb/town/home';
+const TAOCOIN_TASK_ORIGIN = 'https://huodong.taobao.com';
+const TAOCOIN_TASK_REFERER = 'https://huodong.taobao.com/';
+const TAOCOIN_PAGE_URL = 'https://huodong.taobao.com/wow/z/tbhome/pc-growth/tao-coin';
+const TAOCOIN_PRODUCT_TASK_URL = 'https://huodong.taobao.com/wow/z/tbhome/pc-growth/product-task';
+const TAOCOIN_SCENE_ID = '8676';
+const TAOCOIN_ASAC_COIN = '2A24A178YUFG02XVGJNZFM';
+const TAOCOIN_ASAC_CLICK = '2A24904DS0EK51UNN4AEG5';
+const MAX_COIN_TASK_STEPS = 8;
+const MAX_COIN_TASK_BUDGET_MS = 18000;
 const H5_APP_KEY = '12574478';
 const H5_JSV = '2.7.2';
 const DEFAULT_PAGE_PARAMS = {
@@ -30,6 +43,7 @@ const SETTINGS = {
   captureNotify: 'TAOBAO_CAPTURE_NOTIFY',
   checkinEnabled: 'TAOBAO_CHECKIN_ENABLED',
   coinEnabled: 'TAOBAO_COIN_ENABLED',
+  coinTasksEnabled: 'TAOBAO_COIN_TASKS_ENABLED',
   checkinNotify: 'TAOBAO_CHECKIN_NOTIFY',
   randomSchedule: 'TAOBAO_RANDOM_SCHEDULE',
   randomWindow: 'TAOBAO_RANDOM_WINDOW',
@@ -210,6 +224,9 @@ function sanitizeSyncSuccessRecord(record, secret = '') {
     coinAmount: parseFiniteNumber(valid.coinAmount),
     coinSaving: sanitizeOptionalString(valid.coinSaving),
     coinSignDesc: typeof valid.coinSignDesc === 'string' ? valid.coinSignDesc.slice(0, 40) : '',
+    coinTaskDone: parseFiniteNumber(valid.coinTaskDone),
+    coinTaskTotal: parseFiniteNumber(valid.coinTaskTotal),
+    coinTaskReward: parseFiniteNumber(valid.coinTaskReward),
     message,
   };
 }
@@ -236,6 +253,9 @@ function sanitizeSyncStatsRecord(stats) {
     coinAmount: parseFiniteNumber(stats.coinAmount),
     coinSaving: sanitizeOptionalString(stats.coinSaving),
     coinSignDesc: typeof stats.coinSignDesc === 'string' ? stats.coinSignDesc.slice(0, 40) : '',
+    coinTaskDone: parseFiniteNumber(stats.coinTaskDone),
+    coinTaskTotal: parseFiniteNumber(stats.coinTaskTotal),
+    coinTaskReward: parseFiniteNumber(stats.coinTaskReward),
   };
 }
 
@@ -874,7 +894,7 @@ async function writeJSON(ctx, key, value) {
 }
 
 function isTaobaoHbqdURL(url) {
-  return /^https:\/\/(?:acs|h5api)\.m\.taobao\.com\/(?:gw|h5)\/(?:mtop\.taobao\.irises\.hbqd\.|mtop\.taobao\.pc\.growth\.taocoin\.|mtop\.coingame\.)/i.test(String(url || ''));
+  return /^https:\/\/(?:acs|h5api)\.m\.taobao\.com\/(?:gw|h5)\/(?:mtop\.taobao\.irises\.hbqd\.|mtop\.taobao\.pc\.growth\.|mtop\.taobao\.pentaprism\.|mtop\.coingame\.)/i.test(String(url || ''));
 }
 
 function parseCookiePair(value) {
@@ -1193,7 +1213,7 @@ function isRiskControlRet(retStr) {
   return /RGV587_ERROR|FAIL_SYS_USER_VALIDATE|FAIL_SYS_BIZPARAM_MISSED_VERIFY/i.test(retStr);
 }
 
-function buildH5MtopUrl(api, version, dataStr, timestampMs, token, method = 'GET') {
+function buildH5MtopUrl(api, version, dataStr, timestampMs, token, method = 'GET', extraQuery = null) {
   const sign = buildMtopSign(token, timestampMs, H5_APP_KEY, dataStr);
   const query = [
     ['jsv', H5_JSV],
@@ -1205,6 +1225,13 @@ function buildH5MtopUrl(api, version, dataStr, timestampMs, token, method = 'GET
     ['type', 'originaljson'],
     ['dataType', 'json'],
   ];
+  if (extraQuery && typeof extraQuery === 'object') {
+    for (const [k, v] of Object.entries(extraQuery)) {
+      if (v != null && v !== '') {
+        query.push([k, String(v)]);
+      }
+    }
+  }
   if (method !== 'POST') {
     query.push(['data', dataStr]);
   }
@@ -1245,7 +1272,16 @@ function buildHttpOptions(ctx, cookieHeader, extra = {}) {
   return options;
 }
 
-async function callH5Mtop(ctx, workingJar, { api, version = TAOCOIN_API_VERSION, method = 'GET', dataObj = {}, nowMs = Date.now(), origin = TAOCOIN_ORIGIN, referer = TAOCOIN_REFERER }) {
+async function callH5Mtop(ctx, workingJar, {
+  api,
+  version = TAOCOIN_API_VERSION,
+  method = 'GET',
+  dataObj = {},
+  nowMs = Date.now(),
+  origin = TAOCOIN_ORIGIN,
+  referer = TAOCOIN_REFERER,
+  extraQuery = null,
+}) {
   const dataStr = JSON.stringify(dataObj || {});
   const isPost = method.toUpperCase() === 'POST';
   let resp = null;
@@ -1257,7 +1293,7 @@ async function callH5Mtop(ctx, workingJar, { api, version = TAOCOIN_API_VERSION,
     const prevH5Tk = typeof workingJar._m_h5_tk === 'string' ? workingJar._m_h5_tk : '';
     const token = prevH5Tk ? prevH5Tk.split('_')[0] : '';
     const requestTs = nowMs + attempt;
-    const url = buildH5MtopUrl(api, version, dataStr, requestTs, token, isPost ? 'POST' : 'GET');
+    const url = buildH5MtopUrl(api, version, dataStr, requestTs, token, isPost ? 'POST' : 'GET', extraQuery);
     const cookieHeader = serializeCookieJar(workingJar);
     const options = buildHttpOptions(ctx, cookieHeader, {
       origin,
@@ -1290,18 +1326,320 @@ async function callH5Mtop(ctx, workingJar, { api, version = TAOCOIN_API_VERSION,
 function formatCoinSummary(stats) {
   if (!stats || typeof stats !== 'object') return '暂无淘金币统计';
   const coinAmount = parseFiniteNumber(stats.coinAmount);
-  if (coinAmount === null) return '暂无淘金币统计';
-  const parts = [`${coinAmount} 淘金币`];
-  if (stats.coinSaving) parts[0] += `（约抵¥${stats.coinSaving}）`;
+  const taskDone = parseFiniteNumber(stats.coinTaskDone);
+  const taskTotal = parseFiniteNumber(stats.coinTaskTotal);
+  const parts = [];
+  if (coinAmount !== null) {
+    let head = `${coinAmount} 淘金币`;
+    if (stats.coinSaving) head += `（约抵¥${stats.coinSaving}）`;
+    parts.push(head);
+  }
   if (stats.coinSignDesc) parts.push(stats.coinSignDesc);
-  return parts.join(' · ');
+  if (taskDone !== null && taskTotal !== null && taskTotal > 0) {
+    parts.push(`任务 ${taskDone}/${taskTotal}`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : '暂无淘金币统计';
 }
 
-async function runTaocoinTask(ctx, workingJar, nowMs) {
+function extractCoinTaskList(json) {
+  return Array.isArray(json?.data?.model) ? json.data.model : [];
+}
+
+function extractCoinTaskParams(item) {
+  let p = item?.taskParams || {};
+  if (typeof p === 'string') p = parseJsonSafe(p) || {};
+  if (p && p.deliveryId && p.implId) return p;
+  const subs = Array.isArray(item?.subList) ? item.subList : [];
+  for (const sub of subs) {
+    let sp = sub?.taskParams || {};
+    if (typeof sp === 'string') sp = parseJsonSafe(sp) || {};
+    if (sp && sp.deliveryId && sp.implId) return sp;
+  }
+  return p && typeof p === 'object' ? p : {};
+}
+
+function extractCoinTaskUrl(item) {
+  const a = item?.assets || {};
+  return String(a.actionUrl || a.url || a.link?.url || '');
+}
+
+function getCoinTaskProgressStatus(item) {
+  return String(item?.progress?.status || item?.status || '');
+}
+
+function isCoinTaskDone(item) {
+  if (String(item?.complete).toLowerCase() === 'true') return true;
+  const st = getCoinTaskProgressStatus(item);
+  return st === 'COMPLETE' || st === 'COMPLETED' || st === 'DONE' || st === 'FINISH';
+}
+
+function isCoinTaskClaimable(item) {
+  if (String(item?.complete).toLowerCase() === 'true') return false;
+  const st = getCoinTaskProgressStatus(item);
+  if (st === 'AWARDING' || st === 'AWARD' || st === 'COMPLETE' || st === 'COMPLETED') return true;
+  return String(item?.assets?.acceptBtn || '').includes('领');
+}
+
+function isCoinTaskPending(item) {
+  if (isCoinTaskDone(item)) return false;
+  const st = getCoinTaskProgressStatus(item);
+  return st === 'ACCEPTED' || st === 'INIT' || st === '';
+}
+
+function extractCoinTaskTitle(item) {
+  const a = item?.assets || {};
+  if (a.title) return String(a.title);
+  const c = item?.theme?.center || {};
+  if (c.processTitle) return String(c.processTitle);
+  const subs = Array.isArray(item?.subList) ? item.subList : [];
+  for (const sub of subs) {
+    const t = extractCoinTaskTitle(sub);
+    if (t && !t.startsWith('任务')) return t;
+  }
+  return `任务${item?.id || '?'}`;
+}
+
+function isClickGoodsTask(item) {
+  let desc = item?.processDesc || item?.theme?.center?.processDesc || '';
+  if (typeof desc === 'string' && desc.startsWith('{')) {
+    desc = parseJsonSafe(desc) || {};
+  }
+  if (desc && typeof desc === 'object' && String(desc.type || '').toLowerCase() === 'click') return true;
+  if (extractCoinTaskUrl(item).includes('product-task')) return true;
+  const title = extractCoinTaskTitle(item);
+  return /商品.*(?:逛|心仪|点击)|(?:逛|心仪|点击).*商品/.test(title);
+}
+
+function extractAwardCoinAmount(json) {
+  const root = json?.data?.model;
+  let best = 0;
+  const seen = new Set();
+  const walk = (node) => {
+    if (!node || typeof node !== 'object' || seen.has(node)) return;
+    seen.add(node);
+    for (const [k, v] of Object.entries(node)) {
+      if (/coin|amount|value/i.test(k)) {
+        const n = Number(v);
+        if (Number.isFinite(n) && n > 0 && n < 10000) {
+          best = Math.max(best, n);
+        }
+      }
+      if (v && typeof v === 'object') walk(v);
+    }
+  };
+  walk(root);
+  return best;
+}
+
+async function runTaocoinDailyTasks(ctx, workingJar, nowMs, options = {}) {
+  const { sleepFn = sleepMs, clockFn = Date.now } = options;
+  const startedAt = clockFn();
+  const hasBudget = (steps) => steps < MAX_COIN_TASK_STEPS && (clockFn() - startedAt) < MAX_COIN_TASK_BUDGET_MS;
+  const taskExtraQuery = {
+    isSec: '1',
+    secType: '2',
+    pageUrl: TAOCOIN_PAGE_URL,
+    preventFallback: 'true',
+  };
+  const queryScene = (offsetMs) => callH5Mtop(ctx, workingJar, {
+    api: TAOCOIN_SCENE_QUERY_API,
+    version: TAOCOIN_API_VERSION,
+    method: 'GET',
+    dataObj: { sceneId: TAOCOIN_SCENE_ID, asac: TAOCOIN_ASAC_COIN },
+    nowMs: nowMs + offsetMs,
+    origin: TAOCOIN_TASK_ORIGIN,
+    referer: TAOCOIN_TASK_REFERER,
+    extraQuery: taskExtraQuery,
+  });
+
+  let steps = 0;
+  let taskExecuted = 0;
+  let taskClaimed = 0;
+  let taskRewardCoins = 0;
+  let taskDone = null;
+  let taskTotal = null;
+  let seq = 10;
+
+  try {
+    const q1 = await queryScene(seq++);
+    if (isSessionExpiredRet(q1.status, q1.ret)) {
+      return { taskStatus: 'auth_expired', taskDone, taskTotal, taskExecuted, taskClaimed, taskRewardCoins };
+    }
+    if (isRiskControlRet(q1.ret)) {
+      return { taskStatus: 'risk_control', taskDone, taskTotal, taskExecuted, taskClaimed, taskRewardCoins };
+    }
+    if (!isHttpSuccess(q1.resp) || !isSuccessRetPayload(q1.json)) {
+      return { taskStatus: 'error', taskDone, taskTotal, taskExecuted, taskClaimed, taskRewardCoins };
+    }
+
+    const model1 = extractCoinTaskList(q1.json);
+    taskDone = parseFiniteNumber(q1.json?.data?.finishCount);
+    taskTotal = parseFiniteNumber(q1.json?.data?.totalCount) ?? model1.length;
+
+    // 1) 逛商品类任务
+    for (const item of model1) {
+      if (!hasBudget(steps)) break;
+      if (!isCoinTaskPending(item) || !isClickGoodsTask(item)) continue;
+      const pr = item?.progress || {};
+      const need = Number(pr.needTimes || 1);
+      const done = Number(pr.times || 0);
+      const remain = Math.min(3, Math.max(1, need - done));
+      const p = extractCoinTaskParams(item);
+      for (let i = 0; i < remain && hasBudget(steps); i += 1) {
+        steps += 1;
+        const clickRes = await callH5Mtop(ctx, workingJar, {
+          api: TAOCOIN_CLICK_GOODS_API,
+          version: TAOCOIN_API_VERSION,
+          method: 'GET',
+          dataObj: {
+            sceneId: String(p.sceneId || TAOCOIN_SCENE_ID),
+            deliveryId: String(p.deliveryId || item?.id || ''),
+            implId: String(p.implId || ''),
+            asac: String(p.asac || TAOCOIN_ASAC_CLICK),
+          },
+          nowMs: nowMs + seq++,
+          origin: TAOCOIN_TASK_ORIGIN,
+          referer: TAOCOIN_TASK_REFERER,
+          extraQuery: {
+            isSec: '1',
+            secType: '2',
+            pageUrl: TAOCOIN_PRODUCT_TASK_URL,
+            preventFallback: 'true',
+          },
+        });
+        if (isRiskControlRet(clickRes.ret)) {
+          return { taskStatus: 'risk_control', taskDone, taskTotal, taskExecuted, taskClaimed, taskRewardCoins };
+        }
+        if (isSessionExpiredRet(clickRes.status, clickRes.ret)) {
+          return { taskStatus: 'auth_expired', taskDone, taskTotal, taskExecuted, taskClaimed, taskRewardCoins };
+        }
+        if (!isHttpSuccess(clickRes.resp) || !isSuccessRetPayload(clickRes.json)) break;
+        taskExecuted += 1;
+        if (hasBudget(steps)) await sleepFn(800);
+      }
+    }
+
+    // 2) 浏览 / 跳转类任务
+    for (const item of model1) {
+      if (!hasBudget(steps)) break;
+      if (!isCoinTaskPending(item) || isClickGoodsTask(item)) continue;
+      const p = extractCoinTaskParams(item);
+      const actionUrl = extractCoinTaskUrl(item);
+      if (actionUrl && /^https:\/\//i.test(actionUrl)) {
+        try {
+          await ctx.http.get(actionUrl, buildHttpOptions(ctx, serializeCookieJar(workingJar), {
+            origin: TAOCOIN_TASK_ORIGIN,
+            referer: TAOCOIN_TASK_REFERER,
+          }));
+        } catch {
+          // 页面预访问失败不影响 trigger
+        }
+        if (hasBudget(steps)) await sleepFn(1000);
+      }
+      if (!hasBudget(steps)) break;
+      steps += 1;
+      const trigRes = await callH5Mtop(ctx, workingJar, {
+        api: TAOCOIN_SCENE_TRIGGER_API,
+        version: TAOCOIN_API_VERSION,
+        method: 'GET',
+        dataObj: {
+          sceneId: String(p.sceneId || TAOCOIN_SCENE_ID),
+          deliveryId: String(p.deliveryId || item?.id || ''),
+          implId: String(p.implId || ''),
+          asac: String(p.asac || TAOCOIN_ASAC_COIN),
+        },
+        nowMs: nowMs + seq++,
+        origin: TAOCOIN_TASK_ORIGIN,
+        referer: TAOCOIN_TASK_REFERER,
+        extraQuery: taskExtraQuery,
+      });
+      if (isRiskControlRet(trigRes.ret)) {
+        return { taskStatus: 'risk_control', taskDone, taskTotal, taskExecuted, taskClaimed, taskRewardCoins };
+      }
+      if (isSessionExpiredRet(trigRes.status, trigRes.ret)) {
+        return { taskStatus: 'auth_expired', taskDone, taskTotal, taskExecuted, taskClaimed, taskRewardCoins };
+      }
+      if (isHttpSuccess(trigRes.resp) && isSuccessRetPayload(trigRes.json)) {
+        taskExecuted += 1;
+      }
+      if (hasBudget(steps)) await sleepFn(800);
+    }
+
+    // 3) 刷新任务面板并领取奖励
+    const hadClaimable = model1.some(isCoinTaskClaimable);
+    if ((taskExecuted > 0 || hadClaimable) && hasBudget(steps)) {
+      const q2 = await queryScene(seq++);
+      if (isHttpSuccess(q2.resp) && isSuccessRetPayload(q2.json)) {
+        const model2 = extractCoinTaskList(q2.json);
+        taskDone = parseFiniteNumber(q2.json?.data?.finishCount) ?? taskDone;
+        taskTotal = parseFiniteNumber(q2.json?.data?.totalCount) ?? model2.length ?? taskTotal;
+
+        for (const item of model2) {
+          if (!hasBudget(steps)) break;
+          if (!isCoinTaskClaimable(item)) continue;
+          const p = extractCoinTaskParams(item);
+          steps += 1;
+          const awardRes = await callH5Mtop(ctx, workingJar, {
+            api: TAOCOIN_SCENE_AWARD_API,
+            version: TAOCOIN_API_VERSION,
+            method: 'GET',
+            dataObj: {
+              activityId: String(p.activityId || ''),
+              asac: String(p.asac || TAOCOIN_ASAC_COIN),
+              awardIndex: String(p.awardIndex || '1'),
+              deliveryId: String(p.deliveryId || item?.id || ''),
+              fromToken: String(p.fromToken || ''),
+              implId: String(p.implId || ''),
+              samplingRate: String(p.samplingRate || '0'),
+              sceneId: String(p.sceneId || TAOCOIN_SCENE_ID),
+            },
+            nowMs: nowMs + seq++,
+            origin: TAOCOIN_TASK_ORIGIN,
+            referer: TAOCOIN_TASK_REFERER,
+            extraQuery: taskExtraQuery,
+          });
+          if (isRiskControlRet(awardRes.ret)) {
+            return { taskStatus: 'risk_control', taskDone, taskTotal, taskExecuted, taskClaimed, taskRewardCoins };
+          }
+          if (isSessionExpiredRet(awardRes.status, awardRes.ret)) {
+            return { taskStatus: 'auth_expired', taskDone, taskTotal, taskExecuted, taskClaimed, taskRewardCoins };
+          }
+          if (isHttpSuccess(awardRes.resp) && isSuccessRetPayload(awardRes.json)) {
+            taskClaimed += 1;
+            taskRewardCoins += extractAwardCoinAmount(awardRes.json);
+            if (taskDone !== null) taskDone += 1;
+          }
+          if (hasBudget(steps)) await sleepFn(800);
+        }
+      }
+    }
+
+    return {
+      taskStatus: 'success',
+      taskDone,
+      taskTotal,
+      taskExecuted,
+      taskClaimed,
+      taskRewardCoins,
+    };
+  } catch {
+    return { taskStatus: 'error', taskDone, taskTotal, taskExecuted, taskClaimed, taskRewardCoins };
+  }
+}
+
+async function runTaocoinTask(ctx, workingJar, nowMs, options = {}) {
   let coinStatus = 'skipped';
   let coinAmount = null;
   let coinSaving = null;
   let coinSignDesc = '';
+  let taskResult = {
+    taskStatus: 'skipped',
+    taskDone: null,
+    taskTotal: null,
+    taskExecuted: 0,
+    taskClaimed: 0,
+    taskRewardCoins: 0,
+  };
 
   if (typeof ctx?.http?.post === 'function') {
     try {
@@ -1330,6 +1668,15 @@ async function runTaocoinTask(ctx, workingJar, nowMs) {
     }
   }
 
+  if (
+    coinStatus !== 'auth_expired'
+    && coinStatus !== 'risk_control'
+    && settingEnabled(ctx, SETTINGS.coinTasksEnabled, true)
+    && typeof ctx?.http?.get === 'function'
+  ) {
+    taskResult = await runTaocoinDailyTasks(ctx, workingJar, nowMs + 100, options);
+  }
+
   if (coinStatus !== 'auth_expired' && typeof ctx?.http?.get === 'function') {
     try {
       const idxRes = await callH5Mtop(ctx, workingJar, {
@@ -1337,7 +1684,7 @@ async function runTaocoinTask(ctx, workingJar, nowMs) {
         version: TAOCOIN_API_VERSION,
         method: 'GET',
         dataObj: { bizCode: 'taoCoin', subBizCode: 'coinTown' },
-        nowMs: nowMs + 5,
+        nowMs: nowMs + 500,
       });
       if (isHttpSuccess(idxRes.resp) && isSuccessRetPayload(idxRes.json)) {
         const model = idxRes.json?.data?.model || {};
@@ -1350,18 +1697,43 @@ async function runTaocoinTask(ctx, workingJar, nowMs) {
     }
   }
 
-  let messagePart = '';
+  const parts = [];
   if (coinStatus === 'success') {
-    messagePart = coinAmount !== null ? `淘金币已签（${coinAmount}金币）` : '淘金币已签';
+    parts.push(coinAmount !== null ? `淘金币已签（${coinAmount}金币）` : '淘金币已签');
   } else if (coinStatus === 'risk_control') {
-    messagePart = coinAmount !== null ? `淘金币风控跳过（${coinAmount}金币）` : '淘金币风控跳过';
+    parts.push(coinAmount !== null ? `淘金币风控跳过（${coinAmount}金币）` : '淘金币风控跳过');
   } else if (coinStatus === 'auth_expired') {
-    messagePart = '淘金币登录失效';
+    parts.push('淘金币登录失效');
   } else if (coinAmount !== null) {
-    messagePart = `淘金币 ${coinAmount}`;
+    parts.push(`淘金币 ${coinAmount}`);
   }
 
-  return { coinStatus, coinAmount, coinSaving, coinSignDesc, messagePart };
+  if (taskResult.taskStatus === 'risk_control') {
+    parts.push('任务风控跳过');
+  } else if (taskResult.taskStatus === 'success') {
+    const progressSuffix = taskResult.taskDone !== null && taskResult.taskTotal !== null && taskResult.taskTotal > 0
+      ? `（${taskResult.taskDone}/${taskResult.taskTotal}）`
+      : '';
+    if (taskResult.taskRewardCoins > 0) {
+      parts.push(`任务 +${taskResult.taskRewardCoins}金币${progressSuffix}`);
+    } else if (taskResult.taskClaimed > 0) {
+      parts.push(`任务领奖 ${taskResult.taskClaimed}项${progressSuffix}`);
+    } else if (progressSuffix) {
+      parts.push(`任务${progressSuffix}`);
+    }
+  }
+
+  return {
+    coinStatus,
+    coinAmount,
+    coinSaving,
+    coinSignDesc,
+    coinTaskStatus: taskResult.taskStatus,
+    coinTaskDone: taskResult.taskDone,
+    coinTaskTotal: taskResult.taskTotal,
+    coinTaskReward: taskResult.taskRewardCoins > 0 ? taskResult.taskRewardCoins : null,
+    messagePart: parts.join(' · '),
+  };
 }
 
 function parseFiniteNumber(value) {
@@ -1476,7 +1848,7 @@ async function recordAndNotify(ctx, record, { manual, notifyTitle }) {
  * 执行淘宝红包签到（H5 MTOP 自动签到）：支持 _m_h5_tk 自动刷新与同日幂等状态标记。
  */
 export async function checkin(ctx, options = {}) {
-  const { manual = false, nowMs = Date.now() } = options;
+  const { manual = false, nowMs = Date.now(), sleepFn = sleepMs } = options;
   if (!manual && !settingEnabled(ctx, SETTINGS.checkinEnabled)) {
     return { skipped: true, reason: 'disabled' };
   }
@@ -1622,16 +1994,22 @@ export async function checkin(ctx, options = {}) {
     const prevStats = await readJSON(ctx, KEYS.lastStats, null);
     let coinResult = null;
     if (settingEnabled(ctx, SETTINGS.coinEnabled, true)) {
-      coinResult = await runTaocoinTask(ctx, workingJar, nowMs + 10);
+      coinResult = await runTaocoinTask(ctx, workingJar, nowMs + 10, { sleepFn });
       stats.coinStatus = coinResult.coinStatus;
       stats.coinAmount = coinResult.coinAmount !== null ? coinResult.coinAmount : parseFiniteNumber(prevStats?.coinAmount);
       stats.coinSaving = coinResult.coinSaving || sanitizeOptionalString(prevStats?.coinSaving);
       stats.coinSignDesc = coinResult.coinSignDesc || (typeof prevStats?.coinSignDesc === 'string' ? prevStats.coinSignDesc : '');
+      stats.coinTaskDone = coinResult.coinTaskDone !== null ? coinResult.coinTaskDone : parseFiniteNumber(prevStats?.coinTaskDone);
+      stats.coinTaskTotal = coinResult.coinTaskTotal !== null ? coinResult.coinTaskTotal : parseFiniteNumber(prevStats?.coinTaskTotal);
+      stats.coinTaskReward = coinResult.coinTaskReward !== null ? coinResult.coinTaskReward : parseFiniteNumber(prevStats?.coinTaskReward);
     } else if (prevStats && typeof prevStats === 'object') {
       stats.coinStatus = typeof prevStats.coinStatus === 'string' ? prevStats.coinStatus : '';
       stats.coinAmount = parseFiniteNumber(prevStats.coinAmount);
       stats.coinSaving = sanitizeOptionalString(prevStats.coinSaving);
       stats.coinSignDesc = typeof prevStats.coinSignDesc === 'string' ? prevStats.coinSignDesc : '';
+      stats.coinTaskDone = parseFiniteNumber(prevStats.coinTaskDone);
+      stats.coinTaskTotal = parseFiniteNumber(prevStats.coinTaskTotal);
+      stats.coinTaskReward = parseFiniteNumber(prevStats.coinTaskReward);
     }
     await writeJSON(ctx, KEYS.lastStats, stats);
 
@@ -1663,6 +2041,9 @@ export async function checkin(ctx, options = {}) {
         coinAmount: parseFiniteNumber(stats.coinAmount),
         coinSaving: stats.coinSaving || null,
         coinSignDesc: stats.coinSignDesc || '',
+        coinTaskDone: parseFiniteNumber(stats.coinTaskDone),
+        coinTaskTotal: parseFiniteNumber(stats.coinTaskTotal),
+        coinTaskReward: parseFiniteNumber(stats.coinTaskReward),
         message,
       },
       { manual, notifyTitle: '淘宝红包每日签到' },

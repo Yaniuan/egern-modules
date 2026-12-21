@@ -52,6 +52,24 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checki
 | `BILI_SYNC_CODE` | *(留空)* | Davflare 授权码 | 可选，填写 Davflare「Egern 同步」授权码以启用跨设备同步；留空仅本地使用。 |
 | `BILI_SYNC_URL` | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | Davflare 同步服务地址；仅在填写 `BILI_SYNC_CODE` 后生效。 |
 
+## 凭据来源与备用获取
+
+- **自动捕获（推荐）**：开启 Egern MITM（已声明 `api.bilibili.com`、`api.live.bilibili.com`、`manga.bilibili.com`）后，在 VPN 开启状态下打开 B站 App 或登录网页版 `https://www.bilibili.com`，模块自动捕获 `SESSDATA` 与 `bili_jct`（以及 `DedeUserID` 等字段）。
+- **手动获取（备用）**：在电脑浏览器登录 `https://www.bilibili.com` → 按 F12 打开开发者工具 → Application/存储 → Cookies → `https://www.bilibili.com`，或 Network 中任意 `api.bilibili.com` 请求的 `Cookie` 请求头，复制包含 `SESSDATA=...; bili_jct=...` 的完整 Cookie 字符串填入 `BILI_COOKIE`（例：`SESSDATA=demo_s; bili_jct=demo_j`）。
+- **区别提醒**：`BILI_COOKIE` 是 B站登录凭证；`BILI_SYNC_CODE` 是 Davflare `#/egern` 生成的跨设备同步授权码。
+
+## 本地存储、总览关联与验证
+
+- **本地存储键**：`bili.cookies`、`bili.auth_updated_at`、`bili.last_success`、`bili.last_result`、`bili.last_stats`、`bili.daily_plan`。
+- **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示等级（`LvX`）、硬币数与签到状态（跨日凭据有效性独立判断）。
+- **验证步骤**：访问 `https://api.bilibili.com/__egern/checkin` → 确认状态页显示任务结果与秒级 `数据日期` → 若填了 `BILI_SYNC_CODE`，到 Davflare `#/egern` 确认出现 `bili-checkin` 后刷新 `http://checkin-hub.egern/refresh`。
+
+## 常见错误与排查
+
+- **未登录 / 登录态失效**：重新在 Egern MITM 开启时打开 B站 App/网页刷新 `SESSDATA` 与 `bili_jct`，或更新 `BILI_COOKIE`。
+- **风控或部分子任务失败**：部分任务（如直播/漫画/分享）偶发风控或接口变动时会记录在摘要中，不影响其他任务；确认 `BILI_COIN_NUM` 默认为 `0` 避免误耗硬币。
+- **总览未显示**：确认 `BILI_SYNC_CODE` 与 `checkin-hub` 一致且授权范围包含 `bili-checkin`（或 `*`），并至少执行过一次签到。
+
 ## 跨设备同步与安全说明
 
 - 留空 `BILI_SYNC_CODE`（或授权码未通过）时保持纯本地 `ctx.storage` 模式。

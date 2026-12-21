@@ -126,6 +126,48 @@ test('dnshe-renew lists, renews expiring domains, skips never_expires/far/422, n
   assert.doesNotMatch(netFail.message, /dnshe_key_secret/);
   assert.deepEqual(storage.getJSON('dnshe.last_success'), prevSuccess);
 
+  // Failed run (e.g. missing_auth) still uploads sanitized lastResult to Davflare with checkedIn:false
+  const failUploads = [];
+  const failStorage = createStorage();
+  const failRes = await checkAndRenew(
+    {
+      env: { DNSHE_SYNC_CODE: 'egc_dnshe_fail_sync', DNSHE_SYNC_URL: 'https://davflare.anixuan.org' },
+      storage: failStorage,
+      http: {
+        async post(url, opts) {
+          failUploads.push(JSON.parse(opts.body));
+          return { status: 200, text: async () => '{"ok":true}' };
+        },
+      },
+    },
+    { manual: true, nowMs },
+  );
+  assert.equal(failRes.ok, false);
+  assert.equal(failRes.status, 'missing_auth');
+  assert.equal(failUploads.length, 1);
+  assert.equal(failUploads[0].meta.checkedIn, false);
+  assert.equal(failUploads[0].meta.hasAuth, false);
+  assert.equal(failUploads[0].data.lastResult.status, 'missing_auth');
+  assert.doesNotMatch(JSON.stringify(failUploads[0]), /egc_dnshe_fail_sync/);
+
+  // Cross-day local lastSuccess backfills once when status page runs
+  const backfillUploads = [];
+  const oldStorage = createStorage({
+    'dnshe.last_success': { at: '2026-12-18T08:00:00.000Z', date: '2026-12-18', ok: true, status: 'success', message: '旧成功' },
+    'dnshe.last_stats': { total: 2, renewed: 0, skipped: 2, failed: 0, minDaysLeft: 40 },
+  });
+  await buildStatusWidget({
+    env,
+    storage: oldStorage,
+    http: {
+      async get() { return { status: 404, text: async () => '{}' }; },
+      async post(url, opts) { backfillUploads.push(JSON.parse(opts.body)); return { status: 200, text: async () => '{"ok":true}' }; },
+    },
+  }, nowMs);
+  assert.equal(backfillUploads.length, 1);
+  assert.equal(backfillUploads[0].data.lastSuccess.date, '2026-12-18');
+  assert.equal(backfillUploads[0].meta.checkedIn, true);
+
   // Virtual HTML status & JSON pages
   const savedNow = Date.now;
   Date.now = () => nowMs;

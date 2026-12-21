@@ -151,4 +151,21 @@ test('ezviz-capture fetches token -> device list -> capture, skips list with exp
   assert.equal(netFail.status, 'network_error');
   assert.doesNotMatch(netFail.message, /ez_key_secret|ez_sec_secret/);
   assert.deepEqual(storage.getJSON('ezviz.last_success'), prevSuccess);
+
+  // Cross-day local lastSuccess backfills once on status check
+  const backfillUploads = [];
+  await buildStatusWidget({
+    env,
+    storage: createStorage({
+      'ezviz.last_success': { at: '2026-12-18T09:00:00.000Z', date: '2026-12-18', ok: true, status: 'success', message: '旧抓拍' },
+      'ezviz.last_stats': { serial: 'CAM9', channelNo: '1', picUrl: 'https://img.ys7.com/a.jpg' },
+    }),
+    http: {
+      async get() { return { status: 404, text: async () => '{}' }; },
+      async post(_url, opts) { backfillUploads.push(JSON.parse(opts.body)); return { status: 200, text: async () => '{"ok":true}' }; },
+    },
+  }, nowMs);
+  assert.equal(backfillUploads.length, 1);
+  assert.equal(backfillUploads[0].data.lastSuccess.date, '2026-12-18');
+  assert.equal(backfillUploads[0].meta.hasAuth, false);
 });

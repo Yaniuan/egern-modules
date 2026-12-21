@@ -49,6 +49,24 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-check
 | `WEIBO_SYNC_CODE` | *(留空)* | Davflare 授权码 | 可选，填写 Davflare「Egern 同步」授权码以启用跨设备同步；留空仅本地使用。 |
 | `WEIBO_SYNC_URL` | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | Davflare 同步服务地址；仅在填写 `WEIBO_SYNC_CODE` 后生效。 |
 
+## 凭据来源与备用获取
+
+- **自动捕获（推荐）**：开启 Egern MITM（已声明 `api.weibo.cn`）后，在 VPN 开启状态下打开微博 App 并进入 **「超话」** 页面，模块自动从请求参数中捕获 `gsid` 等必要字段。
+- **手动获取（备用）**：若无法自动捕获，可从抓包工具过滤 `api.weibo.cn` 请求 URL 中的 `gsid` 参数（或完整含 `gsid=...` 的查询串），填入 `WEIBO_GSID`（例：`gsid_demo_value`）。
+- **区别提醒**：`WEIBO_GSID` 是微博客户端登录凭证；`WEIBO_SYNC_CODE` 是 Davflare `#/egern` 授权码。
+
+## 本地存储、总览关联与验证
+
+- **本地存储键**：`weibo.params`、`weibo.auth_updated_at`、`weibo.last_success`、`weibo.last_result`、`weibo.last_stats`、`weibo.daily_plan`。
+- **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示已签超话比例与状态。
+- **验证步骤**：访问 `https://api.weibo.cn/__egern/checkin` → 查看超话签到统计与秒级 `数据日期` → 如已填 `WEIBO_SYNC_CODE`，在 Davflare `#/egern` 确认 `weibo-checkin` 后刷新 `http://checkin-hub.egern/refresh`。
+
+## 常见错误与排查
+
+- **提示未捕获或登录失效**：确认已进入微博 App「超话」页（触发 `api.weibo.cn` 请求）且 Egern MITM 已生效；若 `gsid` 过期重新打开一次超话页即可。
+- **部分超话未签成功**：微博客户端接口对频繁请求可能触发风控，属正常平台限制；次日或稍后可手动 `/checkin?force=1` 补签。
+- **总览未显示**：确认授权码允许 `weibo-checkin`（或 `*`）且已至少执行过一次签到上传。
+
 ## 跨设备同步与安全说明
 
 - 留空 `WEIBO_SYNC_CODE`（或授权码未通过）时保持纯本地 `ctx.storage` 模式。

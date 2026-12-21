@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import hubMain, {
   parseEnabledModules,
   parseUtilityModules,
+  parseMarketModules,
   loadHubSnapshot,
   computeHubRefreshAfter,
   buildHubWidget,
@@ -70,6 +71,7 @@ test('checkin-hub manifest follows repo conventions and is zero-MITM pure JS', (
   for (const key of [
     'CHECKIN_HUB_MODULES',
     'CHECKIN_HUB_UTILITY_MODULES',
+    'CHECKIN_HUB_MARKET_MODULES',
     'CHECKIN_HUB_TITLE',
     'CHECKIN_HUB_SYNC_CODE',
     'CHECKIN_HUB_SYNC_URL',
@@ -246,6 +248,8 @@ test('Davflare auth-code cross-device mode aggregates 11 checkin + 3 utility mod
     'dnshe-renew': { ok: true, meta: { hasAuth: false }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T08:00:00.000Z', message: '续期检查完成' }, lastStats: { total: 2, renewed: 0, skipped: 2, failed: 0, minDaysLeft: 45 }, apiKey: 'never-leak-dnshe' } },
     'leigod-pause': { ok: true, meta: { hasAuth: false }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T22:00:00.000Z', message: '已暂停' }, lastStats: { paused: true, pauseStatusId: 4 }, accountToken: 'never-leak-leigod' } },
     'ezviz-capture': { ok: true, meta: { hasAuth: false }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T18:00:00.000Z', message: '抓拍完成' }, lastStats: { serial: 'CAM01', channelNo: 1 }, accessToken: 'never-leak-ezviz' } },
+    'yjb-fund': { ok: true, meta: { hasAuth: true, summary: '2 只基金' }, data: { version: 1, auth: { token: 'never-leak-yjb-tok' }, cache: { rows: [{ dailyChangeAmount: 12.3 }, { dailyChangeAmount: -2.1 }], savedAt: nowMs, marketStatus: 'open', dataStatus: 'live' } } },
+    'exchange-rate': { ok: true, meta: { hasAuth: false, summary: 'CNY · 5 币种 · ER' }, data: { version: 1, caches: { CNY: { base: 'CNY', rates: { USD: 0.14, EUR: 0.13, JPY: 21, HKD: 1.09, GBP: 0.11 }, sourceShortName: 'ER', rateDate: '2026-12-20', fetchedAt: nowMs } } } },
   };
 
   let fetchedModules = [];
@@ -274,14 +278,18 @@ test('Davflare auth-code cross-device mode aggregates 11 checkin + 3 utility mod
     http: mockHttp,
   }, nowMs);
 
-  assert.equal(fetchedModules.length, 14);
+  assert.equal(fetchedModules.length, 16);
   const json = JSON.stringify(widget);
   assert.match(json, /11\/11 已签/);
   assert.match(json, /3\/3 正常/);
+  assert.match(json, /2\/2 正常/);
   assert.match(json, /工具与自动化/);
   assert.match(json, /DNSHE 续期/);
   assert.match(json, /雷神暂停/);
   assert.match(json, /萤石抓拍/);
+  assert.match(json, /行情与资产/);
+  assert.match(json, /养基宝持仓/);
+  assert.match(json, /实时汇率/);
   assert.match(json, /Davflare 已同步/);
   assert.doesNotMatch(json, /never-leak-|egc_hub_test_code_999/);
   assert.equal(widget.refreshAfter, new Date('2026-12-21T00:05:00+08:00').toISOString());
@@ -462,6 +470,8 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       'dnshe-renew': { lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T08:00:00.000Z', message: 'ok' }, lastStats: { total: 2, minDaysLeft: 30 }, hasAuth: false },
       'leigod-pause': { lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T22:00:00.000Z', message: 'ok' }, lastStats: { paused: true }, hasAuth: false },
       'ezviz-capture': { lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T18:00:00.000Z', message: 'ok' }, lastStats: { serial: 'CAM01' }, hasAuth: false },
+      'yjb-fund': { synced: true, marketData: { fundCount: 2, dailyProfit: 10, marketStatus: 'open', dataStatus: 'live', updatedAt: todayIso }, hasAuth: true },
+      'exchange-rate': { synced: true, marketData: { base: 'CNY', currencyCount: 5, sourceShortName: 'ER', updatedAt: todayIso }, hasAuth: false },
     },
   });
   let getCount = 0;
@@ -475,6 +485,8 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
   assert.equal(fullCachedSnap.checkedInCount, 11);
   assert.equal(fullCachedSnap.utilityOkCount, 3);
   assert.equal(fullCachedSnap.utilityTotalCount, 3);
+  assert.equal(fullCachedSnap.marketOkCount, 2);
+  assert.equal(fullCachedSnap.marketTotalCount, 2);
 
   // 2) 部分模块命中今日有效 remote_cache、其余返回 404 时，仅拉取缺失模块且整体保持 synced
   const partialStorage = createStorage({
@@ -493,7 +505,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       },
     },
   }, nowMs);
-  assert.deepEqual(requested.sort(), ['bili-checkin', 'cloud189-checkin', 'dnshe-renew', 'ezviz-capture', 'huazhu-checkin', 'jd-checkin', 'leigod-pause', 'netease-checkin', 'pdd-checkin', 'taobao-hbqd-checkin', 'tieba-checkin', 'v2ex-checkin', 'weibo-checkin']);
+  assert.deepEqual(requested.sort(), ['bili-checkin', 'cloud189-checkin', 'dnshe-renew', 'exchange-rate', 'ezviz-capture', 'huazhu-checkin', 'jd-checkin', 'leigod-pause', 'netease-checkin', 'pdd-checkin', 'taobao-hbqd-checkin', 'tieba-checkin', 'v2ex-checkin', 'weibo-checkin', 'yjb-fund']);
   assert.equal(partialSnap.syncStatus, 'synced');
   assert.deepEqual(partialSnap.items.map((i) => i.id), ['hetune-checkin']);
   assert.equal(partialSnap.totalCount, 1);
@@ -604,6 +616,9 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   assert.match(htmlRes.body, /DNSHE 续期/);
   assert.match(htmlRes.body, /雷神暂停/);
   assert.match(htmlRes.body, /萤石抓拍/);
+  assert.match(htmlRes.body, /行情与资产/);
+  assert.match(htmlRes.body, /养基宝持仓/);
+  assert.match(htmlRes.body, /实时汇率/);
   assert.match(htmlRes.body, /Davflare 已同步/);
   assert.match(htmlRes.body, /2026-12-21 10:19:25/);
   assert.match(htmlRes.body, /https:\/\/m\.pinduoduo\.net\/__egern\/checkin/);
@@ -611,9 +626,9 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   assert.match(htmlRes.body, /https:\/\/cloud\.189\.cn\/__egern\/checkin/);
   assert.match(htmlRes.body, /https:\/\/music\.163\.com\/__egern\/checkin/);
   assert.doesNotMatch(htmlRes.body, /secret-ht-tok|never-leak-cookie|egc_hub_web_secret_888/);
-  assert.equal(getCount, 14);
+  assert.equal(getCount, 16);
 
-  // /refresh forces re-fetch of all 14 modules including locally valid hetune
+  // /refresh forces re-fetch of all 16 modules including locally valid hetune
   const savedDateNow = Date.now;
   let jsonRefresh;
   Date.now = () => nowMs;
@@ -633,8 +648,111 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   assert.equal(parsed.checkedInCount, 11);
   assert.equal(parsed.utilityTotalCount, 3);
   assert.equal(parsed.utilityOkCount, 3);
+  assert.equal(parsed.marketTotalCount, 2);
   assert.match(parsed.updatedDateTimeSeconds, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
-  assert.equal(getCount, 28);
+  assert.equal(getCount, 32);
+});
+
+test('market section aggregates yjb-fund and exchange-rate without token leaks, and utility propagates remote lastResult failures', async () => {
+  const nowMs = Date.parse('2026-12-22T10:30:00+08:00');
+  const todayIso = new Date(nowMs - 30_000).toISOString();
+  const prevDayIso = '2026-12-20T08:00:00.000Z';
+  assert.deepEqual(parseMarketModules('none'), []);
+  assert.deepEqual(parseMarketModules(''), ['yjb-fund', 'exchange-rate']);
+  assert.deepEqual(parseMarketModules('yjb-fund, unknown'), ['yjb-fund']);
+
+  const syncCode = 'egc_market_util_test';
+  const syncEnv = { CHECKIN_HUB_SYNC_CODE: syncCode, CHECKIN_HUB_SYNC_URL: 'https://davflare.anixuan.org' };
+  const storage = createStorage();
+  const mockHttp = {
+    async get(url) {
+      const mod = new URL(url).searchParams.get('module');
+      if (mod === 'dnshe-renew') {
+        return {
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            meta: { hasAuth: false, checkedIn: false, summary: '拉取域名列表失败（HTTP 401）' },
+            data: {
+              version: 1,
+              lastSuccess: { ok: true, date: '2026-12-20', at: prevDayIso, message: '共2域名' },
+              lastResult: { ok: false, date: '2026-12-22', at: todayIso, status: 'auth_expired', message: '拉取域名列表失败（HTTP 401）' },
+              lastStats: { total: 2, minDaysLeft: 25 },
+            },
+          }),
+        };
+      }
+      if (mod === 'yjb-fund') {
+        return {
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            meta: { hasAuth: true, summary: '3 只基金' },
+            data: {
+              version: 1,
+              auth: { token: 'never-leak-yjb-secret-token' },
+              cache: { rows: [{ dailyChangeAmount: 20.5 }, { dailyChangeAmount: -5.2 }, { dailyChangeAmount: 0 }], savedAt: nowMs - 10_000, marketStatus: 'closed', dataStatus: 'live' },
+            },
+          }),
+        };
+      }
+      if (mod === 'exchange-rate') {
+        return {
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            meta: { hasAuth: false, summary: 'CNY · 5 币种 · ER' },
+            data: {
+              version: 1,
+              caches: { CNY: { base: 'CNY', rates: { USD: 0.14, EUR: 0.13, JPY: 21, HKD: 1.09, GBP: 0.11 }, sourceShortName: 'ER', rateDate: '2026-12-22', fetchedAt: nowMs - 10_000 } },
+            },
+          }),
+        };
+      }
+      return { status: 404, text: async () => '{"ok":false}' };
+    },
+  };
+
+  const snap = await loadHubSnapshot({ env: syncEnv, storage, http: mockHttp }, nowMs);
+  assert.equal(snap.syncStatus, 'synced');
+  assert.equal(snap.totalCount, 0);
+  assert.equal(snap.utilityTotalCount, 1);
+  assert.equal(snap.utilityErrorCount, 1);
+  assert.equal(snap.utilityItems[0].shortStatus, '凭据失效');
+  assert.equal(snap.utilityItems[0].tone, 'error');
+  assert.equal(snap.marketTotalCount, 2);
+  assert.equal(snap.marketOkCount, 2);
+  assert.equal(snap.marketBadgeLabel, '2/2 正常');
+  const yjb = snap.marketItems.find((i) => i.id === 'yjb-fund');
+  assert.equal(yjb.shortStatus, '休市');
+  assert.equal(yjb.summary, '3只·+15.30');
+  assert.doesNotMatch(JSON.stringify(storage.getJSON('checkin_hub.remote_cache')), /never-leak-yjb-secret-token/);
+
+  // Market-only rendering across all 7 families + HTML
+  const marketOnlyEnv = { ...syncEnv, CHECKIN_HUB_UTILITY_MODULES: 'none' };
+  for (const fam of ['accessoryInline', 'accessoryCircular', 'accessoryRectangular', 'systemSmall', 'systemMedium', 'systemLarge', 'systemExtraLarge']) {
+    const w = await buildHubWidget({ env: marketOnlyEnv, storage, http: mockHttp, widgetFamily: fam }, nowMs);
+    assertNoFlex(w);
+    const json = JSON.stringify(w);
+    assert.doesNotMatch(json, /never-leak-yjb-secret-token/);
+    if (fam === 'accessoryInline') assert.match(json, /行情 2\/2 正常/);
+    if (fam === 'accessoryCircular') assert.match(json, /"2\/2"/);
+    if (fam === 'accessoryRectangular' || fam === 'systemMedium' || fam === 'systemLarge') {
+      assert.match(json, /养基宝持仓/);
+      assert.match(json, /实时汇率/);
+    }
+  }
+  const html = await handleHttpStatus({
+    env: marketOnlyEnv,
+    storage,
+    http: mockHttp,
+    request: { url: 'http://checkin-hub.egern/status', headers: { Accept: 'text/html' } },
+    respond: (p) => p,
+  }, nowMs);
+  assert.doesNotMatch(html.body, /每日签到|工具与自动化|never-leak-yjb-secret-token/);
+  assert.match(html.body, /行情与资产/);
+  assert.match(html.body, /养基宝持仓/);
+  assert.match(html.body, /实时汇率/);
 });
 
 test('utility section uses business-specific semantics, keeps checkin stats independent, and supports disabling utilities', async () => {

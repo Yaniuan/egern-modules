@@ -1,5 +1,5 @@
 name: "综合任务总览"
-description: "仅展示已接入 Davflare 的模块（纯本地模式仅展示本机已有数据的模块），分区汇总每日签到与工具自动化状态，统计相互独立"
+description: "仅展示已接入 Davflare 的模块（纯本地模式仅展示本机已有数据的模块），分「每日签到」「工具与自动化」「行情与资产」三区汇总全部 16 个数据模块，统计相互独立"
 author: "Yaniuan"
 homepage: "https://github.com/Yaniuan/egern-modules"
 manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/checkin-hub/README.md"
@@ -13,6 +13,10 @@ env_schema:
     name: "工具与自动化模块候选列表"
     description: "英文逗号分隔的工具自动化模块 ID 候选范围（默认包含仓库全部 3 个）；实际仅展示已接入 Davflare 的模块（纯本地模式仅展示本机已有数据的模块），填 none 可隐藏该分区。"
     default_value: "dnshe-renew,leigod-pause,ezviz-capture"
+  CHECKIN_HUB_MARKET_MODULES:
+    name: "行情与资产模块候选列表"
+    description: "英文逗号分隔的行情与资产模块 ID 候选范围（默认包含 yjb-fund、exchange-rate）；实际仅展示已接入 Davflare 的模块（纯本地模式仅展示本机已有数据的模块），填 none 可隐藏该分区。"
+    default_value: "yjb-fund,exchange-rate"
   CHECKIN_HUB_TITLE:
     name: "小组件标题"
     description: "自定义桌面小组件顶部标题，默认「综合任务总览」。"
@@ -32,14 +36,14 @@ scriptings:
   - http_request:
       name: "综合任务总览 · 状态页"
       match: "^http://checkin-hub\\.egern/(?:status|refresh)(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261222-5"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261222-6"
       update_interval: 300
       env:
         MODE: "http-status"
       timeout: 15
   - generic:
       name: "综合任务总览"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261222-5"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261222-6"
       update_interval: 300
       env:
         MODE: "status"

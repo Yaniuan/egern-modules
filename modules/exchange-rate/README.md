@@ -113,3 +113,13 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-ra
 4. **通知去重与运行前提**：
    - 通过 `egern_fx_alert_state_v1` 按 `基准|方向|N|币种|数据日期|极值类型` 去重，周末/节假日同一数据日期不会重复推送；通知正文包含币种与换算方向、前高/前低及日期、数据源和实际覆盖范围。
    - `schedule` 定时检查（`exchange-rate-alert`）依赖 Egern 在设定时间点处于运行状态；也可随时手动运行 `exchange-rate-alert-manual` 查看检查摘要。
+
+---
+
+## 本地存储、Davflare 同步与总览关联
+
+- **是否需要 API / Cookie / MITM**：**全部不需要**（内置 4 个免费免密钥公开汇率接口）。若填写 `SYNC_CODE`（来自 Davflare `#/egern`「生成授权码」），则仅用于同步汇率缓存与历史日快照。
+- **本地存储键**：`egern_fx_cache_v1_{BASE}`、`egern_fx_history_v1_{BASE}`、`egern_fx_extreme_cache_v2_{BASE}`、`egern_fx_alert_state_v1`、`egern_fx_sync_status_v1`。
+- **总览关联**：已默认纳入 `checkin-hub` **「行情与资产」** 分区（`CHECKIN_HUB_MARKET_MODULES`）与 Davflare `#/egern` 总览；展示基准货币、币种数量与数据源，状态语义为 `正常` / `未运行`。
+- **验证步骤**：添加桌面小组件「实时汇率」完成一次拉取 → 若填写 `SYNC_CODE`，在 Davflare `#/egern` 确认出现 `exchange-rate` → 刷新 `http://checkin-hub.egern/refresh` 查看「行情与资产」卡片。
+- **常见排查**：全部数据源失败时检查 `POLICY` 是否指向可用网络策略；总览未显示时确认已填写 `SYNC_CODE` 且小组件至少成功刷新过一次。

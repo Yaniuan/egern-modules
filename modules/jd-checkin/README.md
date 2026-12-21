@@ -61,3 +61,10 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/
 - **排查与安全提示**：
   - 提示「登录态已过期」时，重新打开京东 App 进入一次「领京豆 / 权益中心」页即可自动更新 `pt_key` / `pt_pin`。
   - 分享截图 / 反馈问题前，请勿公开包含 `pt_key`、`pt_pin` 或原始 `.har` 抓包文件；验证完成后建议及时删除本地导出的 `.har` 样本。
+
+## 本地存储、总览关联与验证
+
+- **本地存储键**：`jd.cookies`、`jd.auth_updated_at`、`jd.last_success`、`jd.last_result`、`jd.last_stats`、`jd.daily_plan`。
+- **凭据与同步区别**：`JD_COOKIE`（`pt_key=...; pt_pin=...`）为京东登录态；`JD_SYNC_CODE` 为 Davflare `#/egern` 授权码。
+- **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示京豆余额与凭据有效性。
+- **验证步骤**：访问 `https://api.m.jd.com/__egern/checkin` → 查看京豆余额与秒级 `数据日期` → 如填了 `JD_SYNC_CODE`，在 Davflare `#/egern` 确认 `jd-checkin` 后刷新 `http://checkin-hub.egern/refresh`。

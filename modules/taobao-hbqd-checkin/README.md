@@ -81,3 +81,11 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd
 
 - **提示「抓取进行中（尚未凑齐完整会话字段）」**：请确保完整加载淘宝「红包签到」页面（触发 `majorpage` 请求）并确认 Egern 已开启 `acs.m.taobao.com` MITM 解密。
 - **分享截图 / 反馈问题前**：请勿公开包含完整 Cookie、`_m_h5_tk` 或原始 `.har` 抓包文件；验证完成后建议及时删除本地导出的 `.har` 样本。
+
+## 本地存储、总览关联与验证
+
+- **本地存储键**：`taobao.hbqd.cookies`、`taobao.hbqd.cookies_updated_at`、`taobao.hbqd.last_success`、`taobao.hbqd.last_result`、`taobao.hbqd.last_stats`、`taobao.hbqd.daily_plan`。
+- **凭据与同步区别**：`TAOBAO_COOKIE` 为淘宝登录 Cookie；`TAOBAO_SYNC_CODE` 为 Davflare `#/egern` 授权码。
+- **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示元宝余额/折算金额与凭据有效性。
+- **验证步骤**：访问 `https://h5api.m.taobao.com/__egern/checkin` → 查看红包签到与元宝余额及秒级 `数据日期` → 如填了 `TAOBAO_SYNC_CODE`，在 Davflare `#/egern` 确认 `taobao-hbqd-checkin` 后刷新 `http://checkin-hub.egern/refresh`。
+- **关于淘金币浏览任务**：目前仅保留可选的淘金币每日签到与余额查询（`TAOBAO_COIN_ENABLED`）；自动浏览任务无官方公开 API 且易触发风控，暂不自动执行。

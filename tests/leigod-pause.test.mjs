@@ -158,4 +158,19 @@ test('leigod-pause captures token, handles noop/active->pause->verify/auth_expir
   assert.equal(netFail.status, 'network_error');
   assert.doesNotMatch(netFail.message, /tok_resp_secret/);
   assert.deepEqual(storage.getJSON('leigod.last_success'), prevSuccess);
+
+  // Failed run uploads sanitized lastResult (checkedIn:false, hasAuth:false, no token)
+  const failUploads = [];
+  await pauseAccount(
+    {
+      env: { LEIGOD_SYNC_CODE: 'egc_lg_fail', LEIGOD_SYNC_URL: 'https://davflare.anixuan.org' },
+      storage: createStorage(),
+      http: { async post(_url, opts) { failUploads.push(JSON.parse(opts.body)); return { status: 200, text: async () => '{"ok":true}' }; } },
+    },
+    { manual: true, nowMs },
+  );
+  assert.equal(failUploads.length, 1);
+  assert.equal(failUploads[0].meta.checkedIn, false);
+  assert.equal(failUploads[0].meta.hasAuth, false);
+  assert.equal(failUploads[0].data.lastResult.status, 'missing_auth');
 });

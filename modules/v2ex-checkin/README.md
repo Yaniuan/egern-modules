@@ -49,6 +49,24 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checki
 | `V2EX_SYNC_CODE` | *(留空)* | Davflare 授权码 | 可选，填写 Davflare「Egern 同步」授权码以启用跨设备同步；留空仅本地使用。 |
 | `V2EX_SYNC_URL` | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | Davflare 同步服务地址；仅在填写 `V2EX_SYNC_CODE` 后生效。 |
 
+## 凭据来源与备用获取
+
+- **自动捕获（推荐）**：开启 Egern MITM（已声明 `www.v2ex.com`）后，在 VPN 开启状态下登录并访问 `https://www.v2ex.com`，模块自动捕获 `A2` Cookie。
+- **手动获取（备用）**：电脑浏览器登录 `https://www.v2ex.com` → F12 → Application/存储 → Cookies → `https://www.v2ex.com`，复制完整 Cookie（必须包含 `A2=...`）填入 `V2EX_COOKIE`（例：`A2=demo_a2_value`）。
+- **区别提醒**：`V2EX_COOKIE` 是 V2EX 登录态；`V2EX_SYNC_CODE` 是 Davflare `#/egern` 授权码。
+
+## 本地存储、总览关联与验证
+
+- **本地存储键**：`v2ex.cookies`、`v2ex.auth_updated_at`、`v2ex.last_success`、`v2ex.last_result`、`v2ex.last_stats`、`v2ex.daily_plan`。
+- **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示连续登录天数与签到状态。
+- **验证步骤**：访问 `https://www.v2ex.com/__egern/checkin` → 查看领取结果与秒级 `数据日期` → 如已填 `V2EX_SYNC_CODE`，在 Davflare `#/egern` 确认 `v2ex-checkin` 后刷新 `http://checkin-hub.egern/refresh`。
+
+## 常见错误与排查
+
+- **连接超时 / 无法访问 `www.v2ex.com`**：在 `V2EX_POLICY` 指定可访问 V2EX 的代理策略组。
+- **未找到 `once` 参数 / 跳转登录页**：说明 `A2` 已过期，重新在浏览器或 App 登录一次（开启 MITM）或更新 `V2EX_COOKIE`。
+- **总览未显示**：确认授权码允许 `v2ex-checkin`（或 `*`）且已至少执行过一次签到上传。
+
 ## 跨设备同步与安全说明
 
 - 留空 `V2EX_SYNC_CODE`（或授权码未通过）时保持纯本地 `ctx.storage` 模式。

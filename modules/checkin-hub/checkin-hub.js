@@ -10,6 +10,7 @@ const VIRTUAL_REFRESH_URL = 'http://checkin-hub.egern/refresh';
 const SETTINGS = {
   modules: 'CHECKIN_HUB_MODULES',
   utilityModules: 'CHECKIN_HUB_UTILITY_MODULES',
+  marketModules: 'CHECKIN_HUB_MARKET_MODULES',
   title: 'CHECKIN_HUB_TITLE',
   syncCode: 'CHECKIN_HUB_SYNC_CODE',
   syncUrl: 'CHECKIN_HUB_SYNC_URL',
@@ -34,6 +35,11 @@ const DEFAULT_UTILITY_MODULES = [
   'dnshe-renew',
   'leigod-pause',
   'ezviz-capture',
+];
+
+const DEFAULT_MARKET_MODULES = [
+  'yjb-fund',
+  'exchange-rate',
 ];
 
 function formatUtc8(ms) {
@@ -625,6 +631,93 @@ const UTILITY_REGISTRY = {
   },
 };
 
+const MARKET_REGISTRY = {
+  'yjb-fund': {
+    id: 'yjb-fund',
+    category: 'market',
+    name: '养基宝持仓',
+    statusUrl: 'https://app-api.yangjibao.com/__egern/status',
+    actionUrl: 'https://app-api.yangjibao.com/__egern/refresh',
+    actionLabel: '刷新持仓',
+    async readLocal(ctx) {
+      const [cache, auth] = await Promise.all([
+        readJSON(ctx, 'yjb-fund-widget-cache-v2', null),
+        readJSON(ctx, 'yjb-fund-auth-v1', null),
+      ]);
+      const hasAuth = Boolean(auth && auth.token);
+      const authStatus = auth && typeof auth.status === 'string' ? auth.status : '';
+      const marketData = extractYjbMarketData(cache, null);
+      return {
+        hasData: Boolean(marketData || hasAuth || authStatus === 'invalid'),
+        hasAuth,
+        authStatus,
+        marketData,
+      };
+    },
+    evaluate(marketData, localMeta) {
+      const fundCount = toFiniteNumber(marketData?.fundCount);
+      const dailyProfit = toFiniteNumber(marketData?.dailyProfit);
+      const marketStatus = String(marketData?.marketStatus || '');
+      const dataStatus = String(marketData?.dataStatus || '');
+      let summary = '--';
+      if (fundCount !== null) {
+        if (dailyProfit !== null) {
+          const sign = dailyProfit > 0 ? '+' : '';
+          summary = `${fundCount}只·${sign}${dailyProfit.toFixed(2)}`;
+        } else {
+          summary = `${fundCount}只基金`;
+        }
+      } else if (marketData?.summary) {
+        summary = shortenMessage(marketData.summary);
+      }
+
+      if (localMeta?.authStatus === 'invalid') {
+        return { tone: 'error', shortStatus: '凭据失效', statusLabel: '凭据失效', summary };
+      }
+      if (!marketData) {
+        if (localMeta?.hasAuth) return { tone: 'warn', shortStatus: '未运行', statusLabel: '未运行', summary: '--' };
+        return { tone: 'error', shortStatus: '未配置', statusLabel: '未配置', summary: '--' };
+      }
+      if (/closed|休市/i.test(marketStatus)) {
+        return { tone: 'ok', shortStatus: '休市', statusLabel: '休市', summary };
+      }
+      if (/error|quote-error/i.test(dataStatus)) {
+        return { tone: 'warn', shortStatus: '延迟', statusLabel: '数据延迟', summary };
+      }
+      return { tone: 'ok', shortStatus: '正常', statusLabel: '正常', summary };
+    },
+  },
+  'exchange-rate': {
+    id: 'exchange-rate',
+    category: 'market',
+    name: '实时汇率',
+    statusUrl: '',
+    actionUrl: '',
+    actionLabel: '',
+    async readLocal(ctx) {
+      for (const base of ['CNY', 'USD', 'HKD']) {
+        const cache = await readJSON(ctx, `egern_fx_cache_v1_${base}`, null);
+        const marketData = extractFxMarketData({ [base]: cache }, null);
+        if (marketData) {
+          return { hasData: true, hasAuth: false, authStatus: '', marketData };
+        }
+      }
+      return { hasData: false, hasAuth: false, authStatus: '', marketData: null };
+    },
+    evaluate(marketData) {
+      if (!marketData) {
+        return { tone: 'warn', shortStatus: '未运行', statusLabel: '未运行', summary: '--' };
+      }
+      const base = String(marketData.base || 'CNY').toUpperCase();
+      const count = toFiniteNumber(marketData.currencyCount);
+      const summary = (base && count !== null)
+        ? `${base}·${count}币种${marketData.sourceShortName ? `·${marketData.sourceShortName}` : ''}`
+        : (shortenMessage(marketData.summary) || '--');
+      return { tone: 'ok', shortStatus: '正常', statusLabel: '正常', summary };
+    },
+  },
+};
+
 export function parseEnabledModules(raw) {
   const input = String(raw || '').trim();
   const list = input ? input.split(/[,，\s]+/) : DEFAULT_MODULES;
@@ -654,11 +747,26 @@ export function parseUtilityModules(raw) {
   return out;
 }
 
+export function parseMarketModules(raw) {
+  const input = String(raw ?? '').trim();
+  if (!input) return [...DEFAULT_MARKET_MODULES];
+  if (/^(?:none|off|false|0|-)$/i.test(input)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of input.split(/[,，\s]+/)) {
+    const id = item.trim().toLowerCase();
+    if (!id || seen.has(id) || !MARKET_REGISTRY[id]) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
 function isRemoteCacheEntryPresent(entry) {
   return Boolean(
     entry
     && typeof entry === 'object'
-    && (entry.synced === true || entry.lastSuccess || entry.hasAuth || entry.updatedAt),
+    && (entry.synced === true || entry.lastSuccess || entry.lastResult || entry.marketData || entry.hasAuth || entry.updatedAt),
   );
 }
 
@@ -668,6 +776,84 @@ function hasLocalCheckinData(local) {
 
 function hasLocalUtilityData(local) {
   return Boolean(local && (local.hasAuth || local.lastSuccess || local.lastResult));
+}
+
+function sanitizeResultSummary(record, secret = '') {
+  if (!record || typeof record !== 'object') return null;
+  const atMs = typeof record.at === 'string' ? Date.parse(record.at) : NaN;
+  const hasValidDate = typeof record.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(record.date)
+    && Number.isFinite(Date.parse(`${record.date}T00:00:00+08:00`));
+  if (!hasValidDate && !Number.isFinite(atMs)) return null;
+  const date = hasValidDate ? record.date : formatUtc8(atMs).slice(0, 10);
+  const at = Number.isFinite(atMs) ? new Date(atMs).toISOString() : new Date(`${date}T00:00:00+08:00`).toISOString();
+  return {
+    at,
+    date,
+    ok: record.ok === true,
+    status: typeof record.status === 'string' ? record.status : (record.ok === true ? 'success' : 'error'),
+    message: redactSecret(sanitizeText(record.message, ''), secret),
+  };
+}
+
+function extractYjbMarketData(cache, meta, secret = '') {
+  const validCache = cache && typeof cache === 'object' && Array.isArray(cache.rows) ? cache : null;
+  const summary = meta && typeof meta.summary === 'string' ? redactSecret(sanitizeText(meta.summary, ''), secret) : '';
+  if (!validCache && !summary) return null;
+  let dailyProfit = null;
+  if (validCache) {
+    let sum = 0;
+    let hasProfit = false;
+    for (const row of validCache.rows) {
+      const val = toFiniteNumber(row?.dailyChangeAmount);
+      if (val !== null) {
+        sum += val;
+        hasProfit = true;
+      }
+    }
+    if (hasProfit) dailyProfit = Math.round(sum * 100) / 100;
+  }
+  const savedAt = validCache && Number.isFinite(validCache.savedAt) ? Number(validCache.savedAt) : null;
+  return {
+    fundCount: validCache ? validCache.rows.length : null,
+    dailyProfit,
+    marketStatus: validCache && typeof validCache.marketStatus === 'string' ? validCache.marketStatus : '',
+    dataStatus: validCache && typeof validCache.dataStatus === 'string' ? validCache.dataStatus : '',
+    savedAt,
+    updatedAt: savedAt !== null ? new Date(savedAt).toISOString() : null,
+    summary,
+  };
+}
+
+function extractFxMarketData(caches, meta, secret = '') {
+  const summary = meta && typeof meta.summary === 'string' ? redactSecret(sanitizeText(meta.summary, ''), secret) : '';
+  if (caches && typeof caches === 'object' && !Array.isArray(caches)) {
+    const baseKey = caches.CNY ? 'CNY' : Object.keys(caches).find((k) => caches[k] && typeof caches[k] === 'object' && caches[k].rates);
+    const rec = baseKey ? caches[baseKey] : null;
+    if (rec && rec.rates && typeof rec.rates === 'object') {
+      const fetchedAt = Number.isFinite(rec.fetchedAt) ? Number(rec.fetchedAt) : null;
+      return {
+        base: String(rec.base || baseKey || 'CNY').toUpperCase(),
+        currencyCount: Object.keys(rec.rates).length,
+        rateDate: typeof rec.rateDate === 'string' ? rec.rateDate : '',
+        sourceShortName: typeof rec.sourceShortName === 'string' ? rec.sourceShortName : '',
+        fetchedAt,
+        updatedAt: fetchedAt !== null ? new Date(fetchedAt).toISOString() : null,
+        summary,
+      };
+    }
+  }
+  return summary ? { base: 'CNY', currencyCount: null, rateDate: '', sourceShortName: '', fetchedAt: null, updatedAt: null, summary } : null;
+}
+
+function extractMarketData(moduleId, payload, meta, secret = '') {
+  if (moduleId === 'yjb-fund') {
+    return extractYjbMarketData(payload?.cache, meta, secret);
+  }
+  if (moduleId === 'exchange-rate') {
+    return extractFxMarketData(payload?.caches, meta, secret);
+  }
+  return null;
 }
 
 function sanitizeCachedStats(stats) {
@@ -733,13 +919,17 @@ async function fetchRemoteModuleSummary(ctx, syncConfig, moduleId) {
       return { ok: false, unauthorized: false, reason: 'invalid_snapshot' };
     }
     const lastSuccess = sanitizeSuccessSummary(payload.lastSuccess, syncConfig.code);
+    const lastResult = sanitizeResultSummary(payload.lastResult, syncConfig.code);
     const lastStats = sanitizeCachedStats(payload.lastStats);
+    const marketData = extractMarketData(moduleId, payload, parsed?.meta, syncConfig.code);
     const hasAuth = Boolean(parsed?.meta?.hasAuth);
     return {
       ok: true,
       unauthorized: false,
       lastSuccess,
+      lastResult,
       lastStats,
+      marketData,
       hasAuth,
       updatedAt: typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : (payload.updatedAt || null),
     };
@@ -874,11 +1064,20 @@ function mergeUtilityItemState(spec, local, remoteCached, nowMs) {
     ? (successDate === todayDate ? formatUtc8(successAtMs).slice(11) : formatUtc8(successAtMs).slice(5))
     : '--';
 
-  const effectiveLastResult = local.lastResult && local.lastResult.ok === false
-    ? (!effectiveSuccess || (Date.parse(local.lastResult.at || '') || 0) >= successAtMs ? local.lastResult : null)
-    : local.lastResult;
+  const localRes = local.lastResult && typeof local.lastResult === 'object' ? local.lastResult : null;
+  const remoteRes = remoteCached?.lastResult && typeof remoteCached.lastResult === 'object' ? remoteCached.lastResult : null;
+  const localResTs = localRes?.at ? (Date.parse(localRes.at) || 0) : 0;
+  const remoteResTs = remoteRes?.at ? (Date.parse(remoteRes.at) || 0) : 0;
+  const chosenResult = remoteRes && (!localRes || remoteResTs >= localResTs) ? remoteRes : localRes;
+  const effectiveLastResult = chosenResult && chosenResult.ok === false
+    ? (!effectiveSuccess || (Date.parse(chosenResult.at || '') || 0) >= successAtMs ? chosenResult : null)
+    : chosenResult;
 
-  const evalRes = spec.evaluate(effectiveStats, effectiveSuccess, effectiveLastResult, Boolean(local.hasAuth), timeShort);
+  const evalRes = spec.evaluate(effectiveStats, effectiveSuccess, effectiveLastResult, Boolean(local.hasAuth || remoteCached?.hasAuth), timeShort);
+  const resAtMs = effectiveLastResult?.at ? Date.parse(effectiveLastResult.at) : NaN;
+  const displayTsMs = Number.isFinite(successAtMs) && successAtMs > 0
+    ? successAtMs
+    : (Number.isFinite(resAtMs) ? resAtMs : NaN);
   return {
     id: spec.id,
     category: 'utility',
@@ -887,12 +1086,48 @@ function mergeUtilityItemState(spec, local, remoteCached, nowMs) {
     shortStatus: evalRes.shortStatus,
     statusLabel: evalRes.statusLabel,
     summary: evalRes.summary,
-    timeShort,
-    dataTimeSeconds: formatUtc8Seconds(successAtMs) || successDate || '--',
+    timeShort: Number.isFinite(displayTsMs)
+      ? (formatUtc8(displayTsMs).slice(0, 10) === todayDate ? formatUtc8(displayTsMs).slice(11) : formatUtc8(displayTsMs).slice(5))
+      : timeShort,
+    dataTimeSeconds: formatUtc8Seconds(displayTsMs) || successDate || (effectiveLastResult?.date || '--'),
     statusUrl: spec.statusUrl || '',
     actionUrl: spec.actionUrl || '',
     actionLabel: spec.actionLabel || '立即执行',
-    source: useRemote ? 'remote' : (localSuccess ? 'local' : 'none'),
+    source: useRemote || (remoteRes && chosenResult === remoteRes) ? 'remote' : (localSuccess || localRes ? 'local' : 'none'),
+  };
+}
+
+function mergeMarketItemState(spec, local, remoteCached, nowMs) {
+  const todayDate = formatUtc8(nowMs).slice(0, 10);
+  const localData = local.marketData || null;
+  const remoteData = remoteCached?.marketData || null;
+  const localTs = localData?.updatedAt ? Date.parse(localData.updatedAt) : -Infinity;
+  const remoteTs = remoteData?.updatedAt ? Date.parse(remoteData.updatedAt) : (remoteCached?.updatedAt ? Date.parse(remoteCached.updatedAt) : -Infinity);
+  const useRemote = Boolean(remoteData && (!localData || remoteTs > localTs));
+  const effectiveData = useRemote ? remoteData : localData;
+  const displayTsMs = Number.isFinite(useRemote ? remoteTs : localTs) && (useRemote ? remoteTs : localTs) > 0
+    ? (useRemote ? remoteTs : localTs)
+    : NaN;
+  const evalRes = spec.evaluate(effectiveData, {
+    hasAuth: Boolean(local.hasAuth || remoteCached?.hasAuth),
+    authStatus: local.authStatus || '',
+  });
+  return {
+    id: spec.id,
+    category: 'market',
+    name: spec.name,
+    tone: evalRes.tone,
+    shortStatus: evalRes.shortStatus,
+    statusLabel: evalRes.statusLabel,
+    summary: evalRes.summary,
+    timeShort: Number.isFinite(displayTsMs)
+      ? (formatUtc8(displayTsMs).slice(0, 10) === todayDate ? formatUtc8(displayTsMs).slice(11) : formatUtc8(displayTsMs).slice(5))
+      : '--',
+    dataTimeSeconds: formatUtc8Seconds(displayTsMs) || (effectiveData?.rateDate || '--'),
+    statusUrl: spec.statusUrl || '',
+    actionUrl: spec.actionUrl || '',
+    actionLabel: spec.actionLabel || '',
+    source: useRemote ? 'remote' : (localData ? 'local' : 'none'),
   };
 }
 
@@ -902,6 +1137,7 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
   const randomWindow = parseRandomWindow(getEnvString(ctx, SETTINGS.randomWindow)).key;
   const enabledIds = parseEnabledModules(getEnvString(ctx, SETTINGS.modules));
   const utilityIds = parseUtilityModules(ctx?.env?.[SETTINGS.utilityModules]);
+  const marketIds = parseMarketModules(ctx?.env?.[SETTINGS.marketModules]);
   const syncConfig = getSyncConfig(ctx);
   const remoteCache = await readJSON(ctx, REMOTE_CACHE_KEY, {}) || {};
   const nextRemoteCache = { ...remoteCache };
@@ -951,6 +1187,20 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
     };
   }));
 
+  const marketStates = await Promise.all(marketIds.map(async (id) => {
+    const spec = MARKET_REGISTRY[id];
+    const local = await spec.readLocal(ctx);
+    const hasRemoteRecord = isRemoteCacheEntryPresent(remoteCache[id]);
+    const hasRemoteMarket = Boolean(remoteCache[id]?.marketData);
+    return {
+      id,
+      spec,
+      hasRemoteRecord,
+      hasRemoteMarket,
+      local,
+    };
+  }));
+
   let syncStatus = syncConfig ? 'empty' : 'disabled';
   let remoteCacheDirty = false;
   if (syncConfig && ctx?.http && typeof ctx.http.get === 'function') {
@@ -960,7 +1210,10 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
     const utilityTargets = forceRefresh
       ? utilityStates
       : utilityStates.filter((entry) => !entry.hasRemoteRecord || (!entry.hasLocalSuccess && !entry.hasRemoteSuccess));
-    const targets = [...checkinTargets, ...utilityTargets];
+    const marketTargets = forceRefresh
+      ? marketStates
+      : marketStates.filter((entry) => !entry.hasRemoteRecord || (!entry.local.marketData && !entry.hasRemoteMarket));
+    const targets = [...checkinTargets, ...utilityTargets, ...marketTargets];
     if (targets.length === 0) {
       syncStatus = 'synced';
     } else {
@@ -980,7 +1233,9 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
           nextRemoteCache[id] = {
             synced: true,
             lastSuccess: res.lastSuccess,
+            lastResult: res.lastResult,
             lastStats: res.lastStats,
+            marketData: res.marketData,
             hasAuth: res.hasAuth,
             updatedAt: res.updatedAt,
           };
@@ -999,7 +1254,8 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
         await writeJSON(ctx, REMOTE_CACHE_KEY, nextRemoteCache);
       }
       const anyRemoteCached = localStates.some((entry) => isRemoteCacheEntryPresent(nextRemoteCache[entry.id]))
-        || utilityStates.some((entry) => isRemoteCacheEntryPresent(nextRemoteCache[entry.id]));
+        || utilityStates.some((entry) => isRemoteCacheEntryPresent(nextRemoteCache[entry.id]))
+        || marketStates.some((entry) => isRemoteCacheEntryPresent(nextRemoteCache[entry.id]));
       if (anyUnauthorized) {
         syncStatus = 'unauthorized';
       } else if (anySuccess) {
@@ -1020,6 +1276,9 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
   const visibleUtilityStates = syncConfig
     ? utilityStates.filter((entry) => isRemoteCacheEntryPresent(nextRemoteCache[entry.id]))
     : utilityStates.filter((entry) => hasLocalUtilityData(entry.local));
+  const visibleMarketStates = syncConfig
+    ? marketStates.filter((entry) => isRemoteCacheEntryPresent(nextRemoteCache[entry.id]))
+    : marketStates.filter((entry) => entry.local.hasData);
 
   const items = visibleLocalStates.map((entry) => mergeItemState(entry.spec, entry.local, nextRemoteCache[entry.id], nowMs));
   const totalCount = items.length;
@@ -1073,6 +1332,20 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
     utilityBadgeLabel = `${utilityOkCount}/${utilityTotalCount} · ${utilityErrorCount}异常`;
   }
 
+  const marketItems = visibleMarketStates.map((entry) => mergeMarketItemState(entry.spec, entry.local, nextRemoteCache[entry.id], nowMs));
+  const marketTotalCount = marketItems.length;
+  const marketOkCount = marketItems.filter((item) => item.tone === 'ok').length;
+  const marketErrorCount = marketItems.filter((item) => item.tone === 'error').length;
+  const marketWarnCount = marketItems.filter((item) => item.tone === 'warn').length;
+  let marketBadgeLabel = `${marketOkCount}/${marketTotalCount} 正常`;
+  let marketBadgeTone = 'warn';
+  if (marketTotalCount > 0 && marketOkCount === marketTotalCount) {
+    marketBadgeTone = 'ok';
+  } else if (marketErrorCount > 0) {
+    marketBadgeTone = 'error';
+    marketBadgeLabel = `${marketOkCount}/${marketTotalCount} · ${marketErrorCount}异常`;
+  }
+
   return {
     title,
     date: formatUtc8(nowMs).slice(0, 10),
@@ -1101,6 +1374,13 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
     utilityWarnCount,
     utilityBadgeLabel,
     utilityBadgeTone,
+    marketItems,
+    marketTotalCount,
+    marketOkCount,
+    marketErrorCount,
+    marketWarnCount,
+    marketBadgeLabel,
+    marketBadgeTone,
   };
 }
 
@@ -1196,7 +1476,9 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
 
   const hasItems = Array.isArray(snap.items) && snap.items.length > 0;
   const hasUtils = Array.isArray(snap.utilityItems) && snap.utilityItems.length > 0;
+  const hasMarkets = Array.isArray(snap.marketItems) && snap.marketItems.length > 0;
   const utilBadgeTone = TONES[snap.utilityBadgeTone] || TONES.warn;
+  const marketBadgeTone = TONES[snap.marketBadgeTone] || TONES.warn;
   const emptyHintMap = {
     unauthorized: 'Davflare 授权未通过',
     error: 'Davflare 同步请求失败',
@@ -1212,6 +1494,13 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
         children: [makeText(`工具 ${snap.utilityBadgeLabel}`, { size: 'caption1', weight: 'medium' }, primaryFg)],
       };
     }
+    if (!hasItems && hasMarkets) {
+      return {
+        type: 'widget',
+        refreshAfter,
+        children: [makeText(`行情 ${snap.marketBadgeLabel}`, { size: 'caption1', weight: 'medium' }, primaryFg)],
+      };
+    }
     if (!hasItems) {
       return {
         type: 'widget',
@@ -1219,11 +1508,14 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
         children: [makeText('暂无模块', { size: 'caption1', weight: 'medium' }, primaryFg)],
       };
     }
-    const utilSuffix = snap.utilityTotalCount > 0 ? ` · 工具${snap.utilityOkCount}/${snap.utilityTotalCount}` : '';
+    const extraParts = [];
+    if (snap.utilityTotalCount > 0) extraParts.push(`工具${snap.utilityOkCount}/${snap.utilityTotalCount}`);
+    if (snap.marketTotalCount > 0) extraParts.push(`行情${snap.marketOkCount}/${snap.marketTotalCount}`);
+    const suffix = extraParts.length > 0 ? ` · ${extraParts.join('·')}` : '';
     return {
       type: 'widget',
       refreshAfter,
-      children: [makeText(`签到 ${snap.badgeLabel}${utilSuffix}`, { size: 'caption1', weight: 'medium' }, primaryFg)],
+      children: [makeText(`签到 ${snap.badgeLabel}${suffix}`, { size: 'caption1', weight: 'medium' }, primaryFg)],
     };
   }
 
@@ -1242,6 +1534,25 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
             children: [
               makeText('工具', { size: 10, weight: 'bold' }, accentFg),
               makeText(`${snap.utilityOkCount}/${snap.utilityTotalCount}`, { size: 13, weight: 'bold', family: 'Menlo' }, utilBadgeTone.fg),
+            ],
+          },
+        ],
+      };
+    }
+    if (!hasItems && hasMarkets) {
+      return {
+        type: 'widget',
+        refreshAfter,
+        padding: 4,
+        children: [
+          {
+            type: 'stack',
+            direction: 'column',
+            alignItems: 'center',
+            gap: 1,
+            children: [
+              makeText('行情', { size: 10, weight: 'bold' }, accentFg),
+              makeText(`${snap.marketOkCount}/${snap.marketTotalCount}`, { size: 13, weight: 'bold', family: 'Menlo' }, marketBadgeTone.fg),
             ],
           },
         ],
@@ -1320,6 +1631,43 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
             ],
           },
           ...utilRows,
+        ],
+      };
+    }
+    if (!hasItems && !hasUtils && hasMarkets) {
+      const mRows = snap.marketItems.slice(0, 4).map((item) => {
+        const tone = TONES[item.tone] || TONES.warn;
+        return {
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          gap: 3,
+          children: [
+            makeDot(tone.fg, 5),
+            makeFixedTextCell(item.name, 54, { size: 9.5, weight: 'medium' }, primaryFg, 'left'),
+            { type: 'spacer' },
+            makeFixedTextCell(item.shortStatus, 38, { size: 9.5, weight: 'semibold', family: 'Menlo' }, tone.fg, 'right'),
+          ],
+        };
+      });
+      return {
+        type: 'widget',
+        refreshAfter,
+        padding: 5,
+        gap: 2,
+        children: [
+          {
+            type: 'stack',
+            direction: 'row',
+            alignItems: 'center',
+            gap: 4,
+            children: [
+              makeText(snap.title, { size: 10.5, weight: 'bold' }, primaryFg),
+              { type: 'spacer' },
+              makeText(snap.marketBadgeLabel, { size: 9.5, weight: 'semibold' }, marketBadgeTone.fg),
+            ],
+          },
+          ...mRows,
         ],
       };
     }
@@ -1408,8 +1756,12 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
   const isLarge = family === 'systemLarge' || family === 'systemExtraLarge';
   const widgetBg = { light: '#F6F7FB', dark: '#14161A' };
   const cardBg = { light: '#FFFFFF', dark: '#1E2229' };
-  const headerBadgeLabel = (!hasItems && hasUtils) ? snap.utilityBadgeLabel : snap.badgeLabel;
-  const headerBadgeTone = (!hasItems && hasUtils) ? utilBadgeTone : badgeTone;
+  const headerBadgeLabel = (!hasItems && hasUtils)
+    ? snap.utilityBadgeLabel
+    : ((!hasItems && hasMarkets) ? snap.marketBadgeLabel : snap.badgeLabel);
+  const headerBadgeTone = (!hasItems && hasUtils)
+    ? utilBadgeTone
+    : ((!hasItems && hasMarkets) ? marketBadgeTone : badgeTone);
 
   const header = {
     type: 'stack',
@@ -1501,7 +1853,7 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
       backgroundColor: cardBg,
       children: rows,
     });
-  } else if (!hasUtils) {
+  } else if (!hasUtils && !hasMarkets) {
     bodyChildren.push({
       type: 'stack',
       direction: 'row',
@@ -1577,6 +1929,69 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
     }
   }
 
+  const marketSectionChildren = [];
+  if (hasMarkets) {
+    if (isSmall) {
+      marketSectionChildren.push({
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        padding: [5, 8, 5, 8],
+        borderRadius: 10,
+        backgroundColor: cardBg,
+        children: [
+          makeDot(marketBadgeTone.fg, 6),
+          makeFixedTextCell('行情', 30, { size: 9.5, weight: 'semibold' }, secondaryFg, 'left'),
+          { type: 'spacer' },
+          makeText(snap.marketBadgeLabel, { size: 9.5, weight: 'semibold', family: 'Menlo' }, marketBadgeTone.fg, { textAlign: 'right' }),
+        ],
+      });
+    } else {
+      const marketRows = snap.marketItems.map((item) => {
+        const tone = TONES[item.tone] || TONES.warn;
+        return {
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          gap: isLarge ? 8 : 6,
+          children: [
+            makeDot(tone.fg, isLarge ? 8 : 7),
+            makeFixedTextCell(item.name, isLarge ? 62 : 54, { size: isLarge ? 12.5 : 11.5, weight: 'semibold' }, primaryFg, 'left'),
+            { type: 'spacer' },
+            makeText(item.summary, { size: isLarge ? 11.5 : 10, family: 'Menlo' }, secondaryFg, { textAlign: 'right' }),
+            makeFixedPill(
+              item.shortStatus,
+              isLarge ? 58 : 48,
+              { size: isLarge ? 10.5 : 9.5, weight: 'semibold', family: 'Menlo' },
+              tone,
+              isLarge ? [2, 4, 2, 4] : [1.5, 3, 1.5, 3],
+            ),
+          ],
+        };
+      });
+      marketSectionChildren.push({
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        padding: [0, 4, 0, 4],
+        children: [
+          makeText('行情与资产', { size: isLarge ? 11.5 : 10, weight: 'semibold' }, secondaryFg),
+          { type: 'spacer' },
+          makeText(snap.marketBadgeLabel, { size: isLarge ? 10.5 : 9.5, weight: 'semibold', family: 'Menlo' }, marketBadgeTone.fg, { textAlign: 'right' }),
+        ],
+      });
+      marketSectionChildren.push({
+        type: 'stack',
+        direction: 'column',
+        gap: isLarge ? 8 : 5,
+        padding: isLarge ? [10, 14, 10, 14] : [7, 11, 7, 11],
+        borderRadius: 12,
+        backgroundColor: cardBg,
+        children: marketRows,
+      });
+    }
+  }
+
   const syncHintMap = {
     synced: { full: 'Davflare 已同步', compact: '已同步' },
     unauthorized: { full: '授权未通过·仅本地', compact: '未授权' },
@@ -1607,7 +2022,7 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
     padding: isSmall ? [9, 10, 9, 10] : (isLarge ? 14 : [10, 14, 10, 14]),
     gap: isSmall ? 5 : (isLarge ? 8 : 5),
     backgroundColor: widgetBg,
-    children: [header, ...bodyChildren, ...utilitySectionChildren, { type: 'spacer' }, footer],
+    children: [header, ...bodyChildren, ...utilitySectionChildren, ...marketSectionChildren, { type: 'spacer' }, footer],
   };
 }
 
@@ -1696,10 +2111,35 @@ function renderHubHtmlPage(snap) {
     </div>`;
   }).join('');
 
+  const marketCardsHtml = (snap.marketItems || []).map((item) => {
+    const sourceLabel = item.source === 'remote' ? 'Davflare' : (item.source === 'local' ? '本机' : '无数据');
+    const links = [
+      item.statusUrl ? `<a class="mini" href="${escapeHtml(item.statusUrl)}">状态页</a>` : '',
+      item.actionUrl ? `<a class="mini pri" href="${escapeHtml(item.actionUrl)}">${escapeHtml(item.actionLabel || '刷新')}</a>` : '',
+    ].filter(Boolean).join('');
+    return `<div class="item">
+      <div class="item-top">
+        <span class="name">${escapeHtml(item.name)}</span>
+        <span class="pills">
+          <span class="pill ${escapeHtml(item.tone)}">${escapeHtml(item.statusLabel)}</span>
+        </span>
+      </div>
+      <div class="meta"><span>摘要</span><span class="mono">${escapeHtml(item.summary)}</span></div>
+      <div class="meta"><span>数据日期</span><span class="mono">${escapeHtml(item.dataTimeSeconds || '--')}</span></div>
+      <div class="meta"><span>数据来源</span><span>${escapeHtml(sourceLabel)}</span></div>
+      ${links ? `<div class="item-actions">${links}</div>` : ''}
+    </div>`;
+  }).join('');
+
   const hasItems = snap.totalCount > 0;
   const hasUtils = snap.utilityTotalCount > 0;
-  const headerBadgeTone = (!hasItems && hasUtils) ? snap.utilityBadgeTone : snap.badgeTone;
-  const headerBadgeLabel = (!hasItems && hasUtils) ? snap.utilityBadgeLabel : snap.badgeLabel;
+  const hasMarkets = snap.marketTotalCount > 0;
+  const headerBadgeTone = (!hasItems && hasUtils)
+    ? snap.utilityBadgeTone
+    : ((!hasItems && hasMarkets) ? snap.marketBadgeTone : snap.badgeTone);
+  const headerBadgeLabel = (!hasItems && hasUtils)
+    ? snap.utilityBadgeLabel
+    : ((!hasItems && hasMarkets) ? snap.marketBadgeLabel : snap.badgeLabel);
   const emptyHintMap = {
     unauthorized: 'Davflare 授权未通过',
     error: 'Davflare 同步请求失败',
@@ -1722,7 +2162,14 @@ function renderHubHtmlPage(snap) {
     ? `<div class="sec-head"><span>工具与自动化</span><span class="pill ${escapeHtml(snap.utilityBadgeTone)}">${escapeHtml(snap.utilityBadgeLabel)}</span></div>
     <div class="items">${utilityCardsHtml}</div>`
     : '';
-  const emptySection = (!hasItems && !hasUtils)
+  const marketSummaryRow = hasMarkets
+    ? `<div class="summary-row"><span>行情与资产</span><span class="pill ${escapeHtml(snap.marketBadgeTone)}">${escapeHtml(snap.marketBadgeLabel)}</span></div>`
+    : '';
+  const marketSection = hasMarkets
+    ? `<div class="sec-head"><span>行情与资产</span><span class="pill ${escapeHtml(snap.marketBadgeTone)}">${escapeHtml(snap.marketBadgeLabel)}</span></div>
+    <div class="items">${marketCardsHtml}</div>`
+    : '';
+  const emptySection = (!hasItems && !hasUtils && !hasMarkets)
     ? `<div class="item" style="margin-top:14px;text-align:center;color:var(--muted);font-size:13.5px;">${escapeHtml(emptyHint)}</div>`
     : '';
 
@@ -1772,10 +2219,12 @@ function renderHubHtmlPage(snap) {
     </div>
     ${checkinSummaryRow}
     ${utilitySummaryRow}
+    ${marketSummaryRow}
     <div class="summary-row"><span>同步状态</span><span>${escapeHtml(syncText)}</span></div>
     <div class="summary-row"><span>页面刷新</span><span class="mono">${escapeHtml(snap.updatedDateTimeSeconds || '--')}</span></div>
     ${checkinSection}
     ${utilitySection}
+    ${marketSection}
     ${emptySection}
     <div class="actions">
       <a class="btn" href="${VIRTUAL_REFRESH_URL}">刷新云端缓存</a>

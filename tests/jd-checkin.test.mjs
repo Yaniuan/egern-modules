@@ -818,3 +818,23 @@ test('widget footer displays Davflare sync badge only when JD_SYNC_CODE is confi
   }, nowMs);
   assert.match(JSON.stringify(unauthWidget), /Davflare 未授权/);
 });
+
+test('status separates credential validity (authExpired) from midnight rollover and recovers on auth_updated_at', async () => {
+  const nowMs = Date.parse('2026-12-22T01:00:00+08:00');
+  const expiredAuthStorage = createStorage({
+    'jd.cookies': { pt_key: 'old-k', pt_pin: 'old-p' },
+    'jd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-22', ok: false, status: 'auth_expired', message: '京东登录态已过期' },
+  });
+  const expiredWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredAuthStorage }, nowMs);
+  assert.match(JSON.stringify(expiredWidget), /已失效/);
+  assert.match(JSON.stringify(expiredWidget), /登录失效/);
+
+  const recoveredStorage = createStorage({
+    'jd.cookies': { pt_key: 'new-k', pt_pin: 'new-p' },
+    'jd.auth_updated_at': new Date(nowMs).toISOString(),
+    'jd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-22', ok: false, status: 'auth_expired', message: '京东登录态已过期' },
+  });
+  const recoveredWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: recoveredStorage }, nowMs);
+  assert.match(JSON.stringify(recoveredWidget), /完整/);
+  assert.doesNotMatch(JSON.stringify(recoveredWidget), /已失效/);
+});

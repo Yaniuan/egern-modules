@@ -856,3 +856,33 @@ test('widget footer displays Davflare sync badge only when HETUNE_SYNC_CODE is c
   }, nowMs);
   assert.match(JSON.stringify(unauthWidget), /Davflare 未授权/);
 });
+
+test('status separates credential validity (authExpired) from midnight rollover and recovers on auth_updated_at', async () => {
+  const nowMs = Date.parse('2026-12-22T01:00:00+08:00');
+  const expiredAuthStorage = createStorage({
+    'hetune.access_token': 'acc-old',
+    'hetune.refresh_token': 'ref-old',
+    'hetune.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-22', ok: false, status: 'error', message: '登录态已过期，请重新登录' },
+  });
+  const expiredWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredAuthStorage }, nowMs);
+  assert.match(JSON.stringify(expiredWidget), /已失效/);
+  assert.match(JSON.stringify(expiredWidget), /登录失效/);
+
+  const recoveredStorage = createStorage({
+    'hetune.access_token': 'acc-new',
+    'hetune.refresh_token': 'ref-new',
+    'hetune.auth_updated_at': new Date(nowMs).toISOString(),
+    'hetune.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-22', ok: false, status: 'error', message: '登录态已过期，请重新登录' },
+  });
+  const recoveredWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: recoveredStorage }, nowMs);
+  assert.match(JSON.stringify(recoveredWidget), /完整 \(可自动续签\)/);
+  assert.doesNotMatch(JSON.stringify(recoveredWidget), /已失效/);
+
+  // 仅 access_token 且本地过期时间戳已到
+  const localExpStorage = createStorage({
+    'hetune.access_token': 'acc-only',
+    'hetune.token_expires_at': String(nowMs - 1000),
+  });
+  const localExpWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: localExpStorage }, nowMs);
+  assert.match(JSON.stringify(localExpWidget), /已失效/);
+});

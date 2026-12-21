@@ -86,7 +86,7 @@ test('pdd-checkin manifest follows repo conventions and pure JS rules', () => {
   for (const url of scriptUrls) {
     assert.equal(
       url,
-      'https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin/pdd-checkin.js?v=20261222-1',
+      'https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin/pdd-checkin.js?v=20261222-2',
     );
   }
 
@@ -589,4 +589,28 @@ test('Davflare cross-device sync shares results across isolated devices, backfil
   }, nowMs);
   assert.equal(unauth.unauthorized, true);
   assert.equal(unauth.used, false);
+});
+
+test('status separates credential validity (authExpired) from midnight rollover and recovers on auth_updated_at', async () => {
+  const nowMs = Date.parse('2026-12-22T01:00:00+08:00');
+  const expiredAuthStorage = createStorage({
+    'pdd.token': 'old-tok',
+    'pdd.uid': '12345',
+    'pdd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-22', ok: false, status: 'auth_expired', message: '拼多多登录态已失效' },
+  });
+  const expiredWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredAuthStorage }, nowMs);
+  assert.match(JSON.stringify(expiredWidget), /已失效/);
+  assert.match(JSON.stringify(expiredWidget), /登录失效/);
+
+  const recoveredStorage = createStorage({
+    'pdd.token': 'new-tok',
+    'pdd.uid': '12345',
+    'pdd.auth_updated_at': new Date(nowMs).toISOString(),
+    'pdd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-22', ok: false, status: 'auth_expired', message: '拼多多登录态已失效' },
+  });
+  const recoveredWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: recoveredStorage }, nowMs);
+  const authRow = recoveredWidget.children[1].children[1];
+  assert.equal(authRow.children[0].text, '登录凭证');
+  assert.equal(authRow.children[2].text, '完整');
+  assert.equal(authRow.children[2].textColor.light, '#15803D');
 });

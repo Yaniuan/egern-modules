@@ -980,3 +980,23 @@ test('widget footer displays Davflare sync badge only when HUAZHU_SYNC_CODE is c
   }, nowMs);
   assert.match(JSON.stringify(unauthWidget), /Davflare 未授权/);
 });
+
+test('status separates credential validity (authExpired) from midnight rollover and recovers on auth_updated_at', async () => {
+  const nowMs = Date.parse('2026-12-22T01:00:00+08:00');
+  const expiredAuthStorage = createStorage({
+    'huazhu.cookies': { userToken: 'hz-old' },
+    'huazhu.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-22', ok: false, status: 'expired', message: '华住会登录态已过期' },
+  });
+  const expiredWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredAuthStorage }, nowMs);
+  assert.match(JSON.stringify(expiredWidget), /已失效/);
+  assert.match(JSON.stringify(expiredWidget), /登录失效/);
+
+  const recoveredStorage = createStorage({
+    'huazhu.cookies': { userToken: 'hz-new' },
+    'huazhu.auth_updated_at': new Date(nowMs).toISOString(),
+    'huazhu.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-22', ok: false, status: 'expired', message: '华住会登录态已过期' },
+  });
+  const recoveredWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: recoveredStorage }, nowMs);
+  assert.match(JSON.stringify(recoveredWidget), /已捕获登录态/);
+  assert.doesNotMatch(JSON.stringify(recoveredWidget), /已失效/);
+});

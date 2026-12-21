@@ -1487,3 +1487,23 @@ test('taocoin risk control or error degrades gracefully without failing 红包�
   assert.equal(disabledRes.ok, true);
   assert.equal(coinCalled, false);
 });
+
+test('status separates credential validity (authExpired) from midnight rollover and recovers on cookies_updated_at', async () => {
+  const nowMs = Date.parse('2026-12-22T01:00:00+08:00');
+  const expiredAuthStorage = createStorage({
+    'taobao.hbqd.cookies': { cookie2: 'c2-old', sgcookie: 'sg-old' },
+    'taobao.hbqd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-22', ok: false, status: 'auth_expired', message: '淘宝登录态已过期' },
+  });
+  const expiredWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: expiredAuthStorage }, nowMs);
+  assert.match(JSON.stringify(expiredWidget), /已失效/);
+  assert.match(JSON.stringify(expiredWidget), /登录失效/);
+
+  const recoveredStorage = createStorage({
+    'taobao.hbqd.cookies': { cookie2: 'c2-new', sgcookie: 'sg-new' },
+    'taobao.hbqd.cookies_updated_at': new Date(nowMs).toISOString(),
+    'taobao.hbqd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-22', ok: false, status: 'auth_expired', message: '淘宝登录态已过期' },
+  });
+  const recoveredWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: recoveredStorage }, nowMs);
+  assert.match(JSON.stringify(recoveredWidget), /完整（2 项）/);
+  assert.doesNotMatch(JSON.stringify(recoveredWidget), /已失效/);
+});

@@ -1309,23 +1309,54 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     badgeTone = 'warn';
   }
 
-  const authStatus = auth.hasUserToken && auth.hasDeviceToken
-    ? '完整（含设备指纹）'
-    : auth.hasUserToken
-      ? '已捕获登录态（缺少 deviceToken）'
-      : '未捕获';
+  const authUpdatedAtRaw = await storageGet(ctx, KEYS.authUpdatedAt, '');
+  const authUpdatedAtMs = authUpdatedAtRaw ? Date.parse(authUpdatedAtRaw) : NaN;
+  const authFailLooksExpired = Boolean(
+    lastResult &&
+    lastResult.ok === false &&
+    (
+      lastResult.status === 'auth_expired' ||
+      lastResult.status === 'expired' ||
+      /登录.*过期|登录.*失效|Cookie.*失效|请重新.*登录|令牌.*过期/i.test(String(lastResult.message || ''))
+    )
+  );
+  const latestGoodAuthMs = Math.max(
+    Number.isFinite(successAtMs) ? successAtMs : 0,
+    Number.isFinite(authUpdatedAtMs) ? authUpdatedAtMs : 0,
+  );
+  const authExpired = Boolean(
+    auth.hasUserToken &&
+    authFailLooksExpired &&
+    (!Number.isFinite(lastAtMs) || latestGoodAuthMs === 0 || lastAtMs >= latestGoodAuthMs)
+  );
+  if (authExpired && !checkedInToday) {
+    badgeLabel = '登录失效';
+    badgeTone = 'error';
+  }
 
-  const authShortStatus = auth.hasUserToken && auth.hasDeviceToken
-    ? '完整（含设备指纹）'
-    : auth.hasUserToken
-      ? '已捕获登录态'
-      : '未捕获';
+  const authStatus = authExpired
+    ? '已失效（请重新捕获登录态）'
+    : auth.hasUserToken && auth.hasDeviceToken
+      ? '完整（含设备指纹）'
+      : auth.hasUserToken
+        ? '已捕获登录态（缺少 deviceToken）'
+        : '未捕获';
 
-  const authTone = auth.hasUserToken && auth.hasDeviceToken
-    ? 'ok'
-    : auth.hasUserToken
-      ? 'warn'
-      : 'error';
+  const authShortStatus = authExpired
+    ? '已失效'
+    : auth.hasUserToken && auth.hasDeviceToken
+      ? '完整（含设备指纹）'
+      : auth.hasUserToken
+        ? '已捕获登录态'
+        : '未捕获';
+
+  const authTone = authExpired
+    ? 'error'
+    : auth.hasUserToken && auth.hasDeviceToken
+      ? 'ok'
+      : auth.hasUserToken
+        ? 'warn'
+        : 'error';
 
   const lastTimeShort = Number.isFinite(lastAtMs)
     ? (lastDate === todayDate ? formatUtc8(lastAtMs).slice(11) : formatUtc8(lastAtMs).slice(5))
@@ -1383,6 +1414,7 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     authStatus,
     authShortStatus,
     authTone,
+    authExpired,
     statsSummary,
     memberPoint: Number.isFinite(stats?.memberPoint) ? stats.memberPoint : null,
     yearSignInCount: Number.isFinite(stats?.yearSignInCount) ? stats.yearSignInCount : null,
@@ -1479,7 +1511,7 @@ function renderHtmlPage(title, statusData, actionResult = null) {
   <div class="card">
     <h1>${escapeHtml(title)}</h1>
     ${banner}
-    <div class="row"><span class="k">数据状态</span><span class="v ${statusData.badgeTone}">${escapeHtml(statusData.validityLabel)}</span></div>
+    <div class="row"><span class="k">签到状态</span><span class="v ${statusData.badgeTone}">${escapeHtml(statusData.validityLabel)}</span></div>
     <div class="row"><span class="k">数据日期</span><span class="v">${escapeHtml(formatUtc8Seconds(statusData.lastSuccess?.at ? Date.parse(statusData.lastSuccess.at) : NaN) || statusData.lastSuccess?.date || '暂无')}</span></div>
     <div class="row"><span class="k">登录态</span><span class="v ${toneClass}">${escapeHtml(statusData.authStatus)}</span></div>
     <div class="row"><span class="k">积分统计</span><span class="v">${escapeHtml(statusData.statsSummary)}</span></div>

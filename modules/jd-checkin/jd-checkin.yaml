@@ -57,7 +57,7 @@ scriptings:
   - http_request:
       name: "京东 · 网页触发立即签到"
       match: "^https://api\\.m\\.jd\\.com/__egern/checkin(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "http-checkin"
@@ -65,7 +65,7 @@ scriptings:
   - http_request:
       name: "京东 · 网页查看状态"
       match: "^https://api\\.m\\.jd\\.com/__egern/status(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "http-status"
@@ -73,7 +73,7 @@ scriptings:
   - http_request:
       name: "京东 · 捕获登录请求"
       match: "^https://api\\.m\\.jd\\.com/(?!__egern/)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "capture-request"
@@ -81,7 +81,7 @@ scriptings:
   - http_response:
       name: "京东 · 保存响应 Cookie"
       match: "^https://api\\.m\\.jd\\.com/(?!__egern/)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "capture-response-cookie"
@@ -89,28 +89,28 @@ scriptings:
   - schedule:
       name: "京东 · 每日签到"
       cron: "{{{CHECKIN_CRON}}}"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "checkin"
       timeout: 30
   - generic:
       name: "京东 · 登录态与签到状态"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "status"
       timeout: 10
   - generic:
       name: "京东 · 立即签到"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "checkin-manual"
       timeout: 30
   - generic:
       name: "京东 · 通知测试"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "notification-test"

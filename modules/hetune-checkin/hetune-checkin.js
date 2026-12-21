@@ -1164,27 +1164,67 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     badgeTone = 'warn';
   }
 
-  const authStatus = accessToken && refreshToken
-    ? '完整（含刷新令牌）'
-    : refreshToken
-      ? '待刷新（已有刷新令牌）'
-      : accessToken
-        ? '仅访问令牌（过期需重登）'
-        : '未捕获';
+  const hasAnyAuth = Boolean(accessToken || refreshToken);
+  const authUpdatedAtRaw = await storageGet(ctx, KEYS.authUpdatedAt, '');
+  const authUpdatedAtMs = authUpdatedAtRaw ? Date.parse(authUpdatedAtRaw) : NaN;
+  const authFailLooksExpired = Boolean(
+    lastResult &&
+    lastResult.ok === false &&
+    (
+      lastResult.status === 'auth_expired' ||
+      lastResult.status === 'expired' ||
+      /登录.*过期|登录.*失效|Cookie.*失效|请重新.*登录|令牌.*过期/i.test(String(lastResult.message || ''))
+    )
+  );
+  const latestGoodAuthMs = Math.max(
+    Number.isFinite(successAtMs) ? successAtMs : 0,
+    Number.isFinite(authUpdatedAtMs) ? authUpdatedAtMs : 0,
+  );
+  const localTokenExpired = Boolean(
+    !refreshToken &&
+    accessToken &&
+    Number.isFinite(expiresAt) &&
+    expiresAt > 0 &&
+    nowMs >= expiresAt
+  );
+  const authExpired = Boolean(
+    hasAnyAuth && (
+      localTokenExpired ||
+      (authFailLooksExpired && (!Number.isFinite(lastAtMs) || latestGoodAuthMs === 0 || lastAtMs >= latestGoodAuthMs))
+    )
+  );
+  if (authExpired && !checkedInToday) {
+    badgeLabel = '登录失效';
+    badgeTone = 'error';
+  }
 
-  const authShortStatus = accessToken && refreshToken
-    ? '完整 (可自动续签)'
-    : refreshToken
-      ? '待刷新 (有刷新令牌)'
-      : accessToken
-        ? '仅访问令牌'
-        : '未捕获';
+  const authStatus = authExpired
+    ? '已失效（请重新捕获登录态）'
+    : accessToken && refreshToken
+      ? '完整（含刷新令牌）'
+      : refreshToken
+        ? '待刷新（已有刷新令牌）'
+        : accessToken
+          ? '仅访问令牌（过期需重登）'
+          : '未捕获';
 
-  const authTone = accessToken && refreshToken
-    ? 'ok'
-    : refreshToken || accessToken
-      ? 'warn'
-      : 'error';
+  const authShortStatus = authExpired
+    ? '已失效'
+    : accessToken && refreshToken
+      ? '完整 (可自动续签)'
+      : refreshToken
+        ? '待刷新 (有刷新令牌)'
+        : accessToken
+          ? '仅访问令牌'
+          : '未捕获';
+
+  const authTone = authExpired
+    ? 'error'
+    : accessToken && refreshToken
+      ? 'ok'
+      : refreshToken || accessToken
+        ? 'warn'
+        : 'error';
 
   const expiresText = Number.isFinite(expiresAt) && expiresAt > 0
     ? formatUtc8(expiresAt)
@@ -1240,6 +1280,7 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     authStatus,
     authShortStatus,
     authTone,
+    authExpired,
     expiresText,
     cookieCount,
     lastResult: lastResult || null,
@@ -1335,7 +1376,7 @@ function renderHtmlPage(title, statusData, actionResult = null) {
   <div class="card">
     <h1>${escapeHtml(title)}</h1>
     ${banner}
-    <div class="row"><span class="k">数据状态</span><span class="v ${statusData.badgeTone}">${escapeHtml(statusData.validityLabel)}</span></div>
+    <div class="row"><span class="k">签到状态</span><span class="v ${statusData.badgeTone}">${escapeHtml(statusData.validityLabel)}</span></div>
     <div class="row"><span class="k">数据日期</span><span class="v">${escapeHtml(formatUtc8Seconds(statusData.lastSuccess?.at ? Date.parse(statusData.lastSuccess.at) : NaN) || statusData.lastSuccess?.date || '暂无')}</span></div>
     <div class="row"><span class="k">登录态</span><span class="v ${toneClass}">${escapeHtml(statusData.authStatus)}</span></div>
     <div class="row"><span class="k">令牌有效期</span><span class="v">${escapeHtml(statusData.expiresText)}</span></div>

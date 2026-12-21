@@ -178,6 +178,12 @@ function shortenMessage(msg) {
   return clean.length > 20 ? `${clean.slice(0, 20)}…` : clean;
 }
 
+function toFiniteNumber(value) {
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+    ? Number(value)
+    : null;
+}
+
 const MODULE_REGISTRY = {
   'hetune-checkin': {
     id: 'hetune-checkin',
@@ -211,9 +217,11 @@ const MODULE_REGISTRY = {
       return Boolean(jar && jar.userToken);
     },
     formatSummary(stats, lastSuccess) {
-      if (stats && Number.isFinite(Number(stats.memberPoint))) {
-        const yearPart = Number.isFinite(Number(stats.yearSignInCount)) ? ` · 年签${stats.yearSignInCount}天` : '';
-        return `${stats.memberPoint}积分${yearPart}`;
+      const memberPoint = toFiniteNumber(stats?.memberPoint);
+      if (memberPoint !== null) {
+        const yearSignInCount = toFiniteNumber(stats?.yearSignInCount);
+        const yearPart = yearSignInCount !== null ? ` · 年签${yearSignInCount}天` : '';
+        return `${memberPoint}积分${yearPart}`;
       }
       return shortenMessage(lastSuccess?.message);
     },
@@ -232,8 +240,9 @@ const MODULE_REGISTRY = {
       return Boolean(jar && jar.pt_key && jar.pt_pin);
     },
     formatSummary(stats, lastSuccess) {
-      if (stats && stats.jingBeans !== undefined && stats.jingBeans !== null && Number.isFinite(Number(stats.jingBeans))) {
-        return `${stats.jingBeans}京豆`;
+      const jingBeans = toFiniteNumber(stats?.jingBeans);
+      if (jingBeans !== null) {
+        return `${jingBeans}京豆`;
       }
       return shortenMessage(lastSuccess?.message);
     },
@@ -252,9 +261,10 @@ const MODULE_REGISTRY = {
       return Boolean(jar && jar.cookie2);
     },
     formatSummary(stats, lastSuccess) {
-      if (stats && Number.isFinite(Number(stats.amount))) {
+      const amount = toFiniteNumber(stats?.amount);
+      if (amount !== null) {
         const cashPart = stats.cashValue ? ` / ¥${stats.cashValue}` : '';
-        return `${stats.amount}元宝${cashPart}`;
+        return `${amount}元宝${cashPart}`;
       }
       return shortenMessage(lastSuccess?.message);
     },
@@ -286,7 +296,13 @@ function sanitizeCachedStats(stats) {
   return Object.keys(out).length > 0 ? out : null;
 }
 
-function sanitizeSuccessSummary(record) {
+function redactSecret(text, secret) {
+  const out = String(text ?? '');
+  if (!secret || !out.includes(secret)) return out;
+  return out.split(secret).join('***');
+}
+
+function sanitizeSuccessSummary(record, secret = '') {
   const valid = normalizeUsableSuccessRecord(record);
   if (!valid) return null;
   const atMs = typeof valid.at === 'string' ? Date.parse(valid.at) : NaN;
@@ -300,7 +316,7 @@ function sanitizeSuccessSummary(record) {
     date,
     ok: true,
     status: typeof valid.status === 'string' ? valid.status : 'success',
-    message: sanitizeText(valid.message, ''),
+    message: redactSecret(sanitizeText(valid.message, ''), secret),
   };
 }
 
@@ -328,7 +344,7 @@ async function fetchRemoteModuleSummary(ctx, syncConfig, moduleId) {
     if (!payload || typeof payload !== 'object' || payload.version !== SYNC_SCHEMA_VERSION) {
       return { ok: false, unauthorized: false, reason: 'invalid_snapshot' };
     }
-    const lastSuccess = sanitizeSuccessSummary(payload.lastSuccess);
+    const lastSuccess = sanitizeSuccessSummary(payload.lastSuccess, syncConfig.code);
     const lastStats = sanitizeCachedStats(payload.lastStats);
     const hasAuth = Boolean(parsed?.meta?.hasAuth);
     return {
@@ -449,13 +465,15 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now()) {
       spec.hasLocalAuth(ctx),
     ]);
     const localValidity = inspectDailyCacheValidity(lastSuccess, lastResult, nowMs);
-    return { id, spec, local: { lastSuccess, lastResult, lastStats, dailyPlan, hasAuth, localValidity } };
+    const remoteValidToday = inspectDailyCacheValidity(remoteCache[id]?.lastSuccess, null, nowMs).isValid;
+    return { id, spec, remoteValidToday, local: { lastSuccess, lastResult, lastStats, dailyPlan, hasAuth, localValidity } };
   }));
 
+  const anyRemoteValidToday = localStates.some((entry) => entry.remoteValidToday);
   let syncStatus = syncConfig ? 'empty' : 'disabled';
   let remoteCacheDirty = false;
   if (syncConfig && ctx?.http && typeof ctx.http.get === 'function') {
-    const targets = localStates.filter((entry) => !entry.local.localValidity.isValid);
+    const targets = localStates.filter((entry) => !entry.local.localValidity.isValid && !entry.remoteValidToday);
     if (targets.length === 0) {
       syncStatus = 'synced';
     } else {
@@ -495,9 +513,9 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now()) {
       } else if (anyError) {
         syncStatus = 'error';
       } else if (anyNotFound) {
-        syncStatus = 'empty';
+        syncStatus = anyRemoteValidToday ? 'synced' : 'empty';
       } else {
-        syncStatus = 'disabled';
+        syncStatus = anyRemoteValidToday ? 'synced' : 'disabled';
       }
     }
   }

@@ -10,6 +10,7 @@ import widget, {
   loadFundData,
   handleHttpStatus,
   handleHttpRefresh,
+  pushRemoteCache,
 } from '../modules/yjb-fund/yjb-fund.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1907,6 +1908,18 @@ async function testDavflareAuthCodeSync() {
     now: new Date(nowMs),
   }, { forceRefresh: false, allowNetwork: false });
   assert.equal(downloadCount, dlBefore);
+
+  // Invalid auth record must not be uploaded to Davflare
+  const uploadsBeforeInvalid = uploadCount;
+  const invalidAuthRes = await pushRemoteCache(
+    { env: syncEnv, storage: makeStore(), http: makeHttp() },
+    null,
+    { token: 'revoked-token-123', status: 'invalid', capturedAt: nowMs },
+    nowMs,
+  );
+  assert.equal(invalidAuthRes.uploaded, false);
+  assert.equal(invalidAuthRes.reason, 'empty_payload');
+  assert.equal(uploadCount, uploadsBeforeInvalid);
 }
 
 await testTypographyAndAlignmentAcrossFamilies();

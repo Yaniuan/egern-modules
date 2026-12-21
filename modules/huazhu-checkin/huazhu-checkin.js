@@ -114,9 +114,14 @@ async function getOrCreateDailyPlan(ctx, nowMs, randomFn = Math.random) {
 export function inspectDailyCacheValidity(lastSuccess, lastResult, nowMs = Date.now()) {
   const todayDate = formatUtc8(nowMs).slice(0, 10);
   const dayStartMs = getUtc8DayStartMs(nowMs);
-  const effectiveSuccess = lastSuccess?.ok ? lastSuccess : (lastResult?.ok ? lastResult : null);
+  const effectiveSuccess = normalizeUsableSuccessRecord(lastSuccess) || normalizeUsableSuccessRecord(lastResult);
   const successAtMs = effectiveSuccess?.at ? Date.parse(effectiveSuccess.at) : NaN;
-  const successDate = effectiveSuccess?.date || (Number.isFinite(successAtMs) ? formatUtc8(successAtMs).slice(0, 10) : '');
+  const hasValidSuccessDate = typeof effectiveSuccess?.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(effectiveSuccess.date)
+    && Number.isFinite(Date.parse(`${effectiveSuccess.date}T00:00:00+08:00`));
+  const successDate = hasValidSuccessDate
+    ? effectiveSuccess.date
+    : (Number.isFinite(successAtMs) ? formatUtc8(successAtMs).slice(0, 10) : '');
   const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
   const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
 
@@ -389,12 +394,21 @@ function sanitizeSyncSuccessRecord(record, secret = '') {
   };
 }
 
+function toFiniteNumber(value) {
+  return value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+    ? Number(value)
+    : null;
+}
+
 function sanitizeSyncStats(stats) {
   if (!stats || typeof stats !== 'object') return null;
   const clean = {};
-  if (Number.isFinite(Number(stats.memberPoint))) clean.memberPoint = Number(stats.memberPoint);
-  if (Number.isFinite(Number(stats.yearSignInCount))) clean.yearSignInCount = Number(stats.yearSignInCount);
-  if (Number.isFinite(Number(stats.lastPoint))) clean.lastPoint = Number(stats.lastPoint);
+  const memberPoint = toFiniteNumber(stats.memberPoint);
+  const yearSignInCount = toFiniteNumber(stats.yearSignInCount);
+  const lastPoint = toFiniteNumber(stats.lastPoint);
+  if (memberPoint !== null) clean.memberPoint = memberPoint;
+  if (yearSignInCount !== null) clean.yearSignInCount = yearSignInCount;
+  if (lastPoint !== null) clean.lastPoint = lastPoint;
   return Object.keys(clean).length > 0 ? clean : null;
 }
 
@@ -895,14 +909,20 @@ function buildHttpOptions(ctx, headers) {
 function extractStats(content, prevStats = {}) {
   if (!content || typeof content !== 'object') return prevStats || {};
   const next = { ...(prevStats || {}) };
-  if (content.point != null) next.point = Number(content.point);
-  if (content.activityPoints != null) next.activityPoints = Number(content.activityPoints);
-  if (content.againSignInDays != null) next.againSignInDays = Number(content.againSignInDays);
-  if (content.yearSignInCount != null) next.yearSignInCount = Number(content.yearSignInCount);
-  if (content.memberPoint != null) {
-    next.memberPoint = Number(content.memberPoint);
-  } else if (content.signResult === true && Number.isFinite(prevStats?.memberPoint) && Number.isFinite(Number(content.point))) {
-    next.memberPoint = Number(prevStats.memberPoint) + Number(content.point);
+  const point = toFiniteNumber(content.point);
+  const activityPoints = toFiniteNumber(content.activityPoints);
+  const againSignInDays = toFiniteNumber(content.againSignInDays);
+  const yearSignInCount = toFiniteNumber(content.yearSignInCount);
+  const memberPoint = toFiniteNumber(content.memberPoint);
+  const prevMemberPoint = toFiniteNumber(prevStats?.memberPoint);
+  if (point !== null) next.point = point;
+  if (activityPoints !== null) next.activityPoints = activityPoints;
+  if (againSignInDays !== null) next.againSignInDays = againSignInDays;
+  if (yearSignInCount !== null) next.yearSignInCount = yearSignInCount;
+  if (memberPoint !== null) {
+    next.memberPoint = memberPoint;
+  } else if (content.signResult === true && prevMemberPoint !== null && point !== null) {
+    next.memberPoint = prevMemberPoint + point;
   }
   return next;
 }

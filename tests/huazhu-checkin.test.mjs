@@ -914,3 +914,35 @@ test('automatic one-time backfill uploads existing valid today snapshot once whe
   await runScheduledCheckin({ env: syncEnv, storage, http: mockHttp }, { nowMs: nowMs + 120_000 });
   assert.equal(uploadCount, 1);
 });
+
+test('inspectDailyCacheValidity rejects corrupted lastSuccess and null/empty stats are not coerced to 0', async () => {
+  const nowMs = Date.parse('2026-12-20T10:15:00+08:00');
+  const todayIso = new Date(nowMs - 60_000).toISOString();
+  assert.equal(inspectDailyCacheValidity({ ok: true }, null, nowMs).validityStatus, 'missing');
+  assert.equal(inspectDailyCacheValidity({ ok: true, date: 'invalid' }, null, nowMs).validityStatus, 'missing');
+  const fallback = inspectDailyCacheValidity(
+    { ok: true, date: 'invalid' },
+    { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' },
+    nowMs,
+  );
+  assert.equal(fallback.isValid, true);
+
+  // 通过 Davflare 补传验证 sanitizeSyncStats 不会将 null/'' 转成 0
+  let uploadedStats;
+  const storage = createStorage({
+    'huazhu.cookies': { userToken: 'hz-local-token' },
+    'huazhu.last_success': { at: todayIso, date: '2026-12-20', ok: true, status: 'success', message: '今日已签' },
+    'huazhu.last_stats': { memberPoint: null, yearSignInCount: '', lastPoint: 5 },
+  });
+  await buildStatusWidget({
+    env: { HUAZHU_SYNC_CODE: 'egc_hz_null', HUAZHU_SYNC_URL: 'https://davflare.anixuan.org' },
+    storage,
+    http: {
+      async post(_url, opts) {
+        uploadedStats = JSON.parse(opts.body).data.lastStats;
+        return makeEgernHttpResponse(200, { ok: true });
+      },
+    },
+  }, nowMs);
+  assert.deepEqual(uploadedStats, { lastPoint: 5 });
+});

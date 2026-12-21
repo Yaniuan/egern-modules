@@ -807,3 +807,17 @@ test('automatic one-time backfill uploads existing valid today snapshot once whe
   await runScheduledCheckin({ env: syncEnv, storage, http: mockHttp }, { nowMs: nowMs + 120_000 });
   assert.equal(uploadCount, 1);
 });
+
+test('inspectDailyCacheValidity rejects corrupted lastSuccess records without valid date/at', () => {
+  const nowMs = Date.parse('2026-12-20T10:15:00+08:00');
+  const todayIso = new Date(nowMs - 60_000).toISOString();
+  assert.equal(inspectDailyCacheValidity({ ok: true }, null, nowMs).validityStatus, 'missing');
+  assert.equal(inspectDailyCacheValidity({ ok: true, date: 'invalid' }, null, nowMs).validityStatus, 'missing');
+  const fallback = inspectDailyCacheValidity(
+    { ok: true, date: 'invalid' },
+    { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' },
+    nowMs,
+  );
+  assert.equal(fallback.isValid, true);
+  assert.equal(fallback.validityStatus, 'valid');
+});

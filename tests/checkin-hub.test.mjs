@@ -327,3 +327,96 @@ test('mixed states, subset filtering via CHECKIN_HUB_MODULES, and adaptive refre
   assert.equal(computeHubRefreshAfter(nowMs, snap), new Date('2026-12-20T09:10:00+08:00').toISOString());
   assert.equal(computeHubRefreshAfter(Date.parse('2026-12-20T12:00:00+08:00'), snap), new Date('2026-12-20T12:30:00+08:00').toISOString());
 });
+
+test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null stats fall back, and sync code is redacted', async () => {
+  const nowMs = Date.parse('2026-12-20T10:00:00+08:00');
+  const todayIso = new Date(nowMs - 60_000).toISOString();
+  const syncCode = 'egc_hub_redact_me_777';
+  const syncEnv = {
+    CHECKIN_HUB_SYNC_CODE: syncCode,
+    CHECKIN_HUB_SYNC_URL: 'https://davflare.anixuan.org',
+  };
+
+  // 1) remote_cache 已有全部今日有效数据时，刷新不重复发 GET 请求且保持 synced
+  const fullCacheStorage = createStorage({
+    'checkin_hub.remote_cache': {
+      'hetune-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '到账 $0.20' }, hasAuth: true },
+      'huazhu-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '已签' }, lastStats: { memberPoint: 100 }, hasAuth: true },
+      'jd-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '京豆 +1' }, lastStats: { jingBeans: 50 }, hasAuth: true },
+      'taobao-hbqd-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '已签' }, lastStats: { amount: 1000 }, hasAuth: true },
+    },
+  });
+  let getCount = 0;
+  const fullCachedSnap = await loadHubSnapshot({
+    env: syncEnv,
+    storage: fullCacheStorage,
+    http: { async get() { getCount += 1; throw new Error('should not GET when remote_cache is valid today'); } },
+  }, nowMs);
+  assert.equal(getCount, 0);
+  assert.equal(fullCachedSnap.syncStatus, 'synced');
+  assert.equal(fullCachedSnap.checkedInCount, 4);
+
+  // 2) 部分模块命中今日有效 remote_cache、其余返回 404 时，仅拉取缺失模块且整体保持 synced
+  const partialStorage = createStorage({
+    'checkin_hub.remote_cache': {
+      'hetune-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '到账 $0.20' }, hasAuth: true },
+    },
+  });
+  const requested = [];
+  const partialSnap = await loadHubSnapshot({
+    env: syncEnv,
+    storage: partialStorage,
+    http: {
+      async get(url) {
+        requested.push(new URL(url).searchParams.get('module'));
+        return { status: 404, text: async () => '{"ok":false}' };
+      },
+    },
+  }, nowMs);
+  assert.deepEqual(requested.sort(), ['huazhu-checkin', 'jd-checkin', 'taobao-hbqd-checkin']);
+  assert.equal(partialSnap.syncStatus, 'synced');
+
+  // 3) null/空字符串统计不误显示为 0 或 null；远端回显的授权码会被脱敏
+  const storageNullAndSecret = createStorage();
+  const nullSnap = await loadHubSnapshot({
+    env: { ...syncEnv, CHECKIN_HUB_MODULES: 'huazhu-checkin,jd-checkin,taobao-hbqd-checkin' },
+    storage: storageNullAndSecret,
+    http: {
+      async get(url) {
+        const mod = new URL(url).searchParams.get('module');
+        if (mod === 'huazhu-checkin') {
+          return {
+            status: 200,
+            text: async () => JSON.stringify({
+              ok: true,
+              meta: { hasAuth: true },
+              data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: `今日成功 ${syncCode}` }, lastStats: { memberPoint: null, yearSignInCount: '' } },
+            }),
+          };
+        }
+        if (mod === 'jd-checkin') {
+          return {
+            status: 200,
+            text: async () => JSON.stringify({
+              ok: true,
+              meta: { hasAuth: true },
+              data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '京东已签' }, lastStats: { jingBeans: '' } },
+            }),
+          };
+        }
+        return {
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            meta: { hasAuth: true },
+            data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '淘宝已签' }, lastStats: { amount: null, cashValue: '0' } },
+          }),
+        };
+      },
+    },
+  }, nowMs);
+  assert.equal(nullSnap.items[0].summary, '今日成功 ***');
+  assert.equal(nullSnap.items[1].summary, '京东已签');
+  assert.equal(nullSnap.items[2].summary, '淘宝已签');
+  assert.doesNotMatch(JSON.stringify(storageNullAndSecret.getJSON('checkin_hub.remote_cache')), new RegExp(syncCode));
+});

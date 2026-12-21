@@ -27,7 +27,7 @@ env_schema:
 scriptings:
   - generic:
       name: "每日签到总览"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261220-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261221-1"
       update_interval: 300
       env:
         MODE: "status"

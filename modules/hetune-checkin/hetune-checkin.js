@@ -102,9 +102,14 @@ async function getOrCreateDailyPlan(ctx, nowMs, randomFn = Math.random) {
 export function inspectDailyCacheValidity(lastSuccess, lastResult, nowMs = Date.now()) {
   const todayDate = formatUtc8(nowMs).slice(0, 10);
   const dayStartMs = getUtc8DayStartMs(nowMs);
-  const effectiveSuccess = lastSuccess?.ok ? lastSuccess : (lastResult?.ok ? lastResult : null);
+  const effectiveSuccess = normalizeUsableSuccessRecord(lastSuccess) || normalizeUsableSuccessRecord(lastResult);
   const successAtMs = effectiveSuccess?.at ? Date.parse(effectiveSuccess.at) : NaN;
-  const successDate = effectiveSuccess?.date || (Number.isFinite(successAtMs) ? formatUtc8(successAtMs).slice(0, 10) : '');
+  const hasValidSuccessDate = typeof effectiveSuccess?.date === 'string'
+    && /^\d{4}-\d{2}-\d{2}$/.test(effectiveSuccess.date)
+    && Number.isFinite(Date.parse(`${effectiveSuccess.date}T00:00:00+08:00`));
+  const successDate = hasValidSuccessDate
+    ? effectiveSuccess.date
+    : (Number.isFinite(successAtMs) ? formatUtc8(successAtMs).slice(0, 10) : '');
   const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
   const lastDate = lastResult?.date || (Number.isFinite(lastAtMs) ? formatUtc8(lastAtMs).slice(0, 10) : '');
 

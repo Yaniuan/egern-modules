@@ -1118,13 +1118,20 @@ test('cross-device Davflare auth-code sync: phone uploads full module data, isol
 
   // 2b) 电脑端空 storage 调用 http-status（不泄露 Cookie 或授权码）
   const desktopStatusStorage = createStorage();
-  const desktopStatusResp = await taobaoMain({
-    env: { ...syncEnv, MODE: 'http-status' },
-    storage: desktopStatusStorage,
-    request: { url: 'https://h5api.m.taobao.com/__egern/status?format=json', headers: {} },
-    respond: (p) => p,
-    http: mockHttp,
-  });
+  const savedDateNowForStatus = Date.now;
+  let desktopStatusResp;
+  try {
+    Date.now = () => nowMs;
+    desktopStatusResp = await taobaoMain({
+      env: { ...syncEnv, MODE: 'http-status' },
+      storage: desktopStatusStorage,
+      request: { url: 'https://h5api.m.taobao.com/__egern/status?format=json', headers: {} },
+      respond: (p) => p,
+      http: mockHttp,
+    });
+  } finally {
+    Date.now = savedDateNowForStatus;
+  }
   assert.doesNotMatch(desktopStatusResp.body, new RegExp(secretCookie2));
   assert.doesNotMatch(desktopStatusResp.body, new RegExp(syncCode));
   const desktopStatus = JSON.parse(desktopStatusResp.body);

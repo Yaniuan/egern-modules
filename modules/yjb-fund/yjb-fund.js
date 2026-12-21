@@ -2529,7 +2529,7 @@ async function writeSyncStatus(ctx, status) {
 
 function buildSyncPayload({ cache = null, auth = null, nowMs = Date.now(), secret = '' }) {
   const validCache = cache && Array.isArray(cache.rows) && Number.isFinite(cache.savedAt) ? cache : null;
-  const validAuth = auth && typeof auth === 'object' && pickText(auth.token).trim() ? auth : null;
+  const validAuth = auth && typeof auth === 'object' && auth.status !== 'invalid' && pickText(auth.token).trim() ? auth : null;
   if (!validCache && !validAuth) return null;
 
   const updatedAt = new Date(nowMs).toISOString();

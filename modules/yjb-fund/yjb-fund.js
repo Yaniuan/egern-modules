@@ -3098,8 +3098,9 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
       Math.ceil((cacheState.expiresAt - nowMs) / 1000),
     );
     if (token) {
-      tokenState.status = 'valid';
-      tokenState.at = cachedUpdatedAt;
+      tokenState.status = 'success';
+      tokenState.verifiedAt = sameAccountCache.lastSuccessAt || sameAccountCache.savedAt || nowMs;
+      tokenState.reason = '';
     }
     return {
       rows: cachedRows,

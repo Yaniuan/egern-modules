@@ -1873,6 +1873,18 @@ async function testDavflareAuthCodeSync() {
   assert.equal(downloadCount, 1);
   assert.equal(desktopData.fromCache, true);
   assert.equal(desktopData.rows.length, 1);
+  assert.equal(desktopData.tokenState.status, 'success');
+  assert.equal(Number.isFinite(desktopData.tokenState.verifiedAt), true);
+  const desktopWidget = await widget({
+    env: syncEnv,
+    storage: desktopStore,
+    http: makeHttp(),
+    widgetFamily: 'systemLarge',
+    now: new Date(nowMs + 5000),
+  });
+  const desktopWidgetText = JSON.stringify(desktopWidget);
+  assert.match(desktopWidgetText, /Token 验证成功/);
+  assert.doesNotMatch(desktopWidgetText, /Token 未验证/);
   assert.equal((await desktopStore.getJSON('yjb-fund-auth-v1')).token, 'yjb-phone-token-xyz');
 
   // Failed forced refresh preserves remote snapshot (0 uploads on failure)

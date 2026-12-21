@@ -26,6 +26,7 @@ const DEFAULT_MODULES = [
   'v2ex-checkin',
   'weibo-checkin',
   'cloud189-checkin',
+  'netease-checkin',
 ];
 
 function formatUtc8(ms) {
@@ -475,6 +476,33 @@ const MODULE_REGISTRY = {
       return shortenMessage(lastSuccess?.message);
     },
   },
+  'netease-checkin': {
+    id: 'netease-checkin',
+    name: '网易云音乐',
+    statusUrl: 'https://music.163.com/__egern/status',
+    checkinUrl: 'https://music.163.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'netease.last_success',
+      lastResult: 'netease.last_result',
+      lastStats: 'netease.last_stats',
+      dailyPlan: 'netease.daily_plan',
+      authUpdatedAt: 'netease.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      const jar = await readJSON(ctx, 'netease.cookies', {});
+      return Boolean(jar && jar.musicU);
+    },
+    formatSummary(stats, lastSuccess) {
+      const yunbeiNum = toFiniteNumber(stats?.yunbeiNum);
+      if (yunbeiNum !== null && yunbeiNum > 0) {
+        return `+${yunbeiNum}云贝`;
+      }
+      if (stats?.yunbeiDone) {
+        return '云贝已签';
+      }
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
 };
 
 export function parseEnabledModules(raw) {
@@ -494,7 +522,7 @@ export function parseEnabledModules(raw) {
 function sanitizeCachedStats(stats) {
   if (!stats || typeof stats !== 'object' || Array.isArray(stats)) return null;
   const out = {};
-  for (const key of ['memberPoint', 'yearSignInCount', 'jingBeans', 'jingBeanValue', 'point', 'days', 'lightCur', 'lightTarget', 'amount', 'cashValue', 'hongbaoValue', 'coinAmount', 'level', 'money', 'total', 'signed', 'already', 'bonusMb', 'usedBytes', 'totalBytes']) {
+  for (const key of ['memberPoint', 'yearSignInCount', 'jingBeans', 'jingBeanValue', 'point', 'days', 'lightCur', 'lightTarget', 'amount', 'cashValue', 'hongbaoValue', 'coinAmount', 'level', 'money', 'total', 'signed', 'already', 'bonusMb', 'usedBytes', 'totalBytes', 'yunbeiNum', 'yunbeiDone']) {
     if (stats[key] !== undefined && stats[key] !== null && stats[key] !== '') {
       out[key] = stats[key];
     }

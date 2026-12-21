@@ -82,7 +82,7 @@ test('checkin-hub manifest follows repo conventions and is zero-MITM pure JS', (
   assert.doesNotMatch(jsText, /require\s*\(/);
 });
 
-test('local-only mode aggregates all 10 checkin modules with 0 HTTP calls, zero flex, and zero secret leaks', async () => {
+test('local-only mode aggregates all 11 checkin modules with 0 HTTP calls, zero flex, and zero secret leaks', async () => {
   const nowMs = Date.parse('2026-12-20T09:30:00+08:00');
   const todayIso = new Date(nowMs - 60_000).toISOString();
   const storage = createStorage({
@@ -116,6 +116,9 @@ test('local-only mode aggregates all 10 checkin modules with 0 HTTP calls, zero 
     'cloud189.access_token': 'secret-c189-at',
     'cloud189.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: '个人 +120M' },
     'cloud189.last_stats': { bonusMb: 120, usedBytes: 1024, totalBytes: 100 * 1024 * 1024 * 1024 },
+    'netease.cookies': { musicU: 'secret-ne-u', csrf: 'secret-ne-c' },
+    'netease.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: '云贝 +10' },
+    'netease.last_stats': { yunbeiDone: true, yunbeiNum: 10 },
   });
 
   let httpCalls = 0;
@@ -129,16 +132,16 @@ test('local-only mode aggregates all 10 checkin modules with 0 HTTP calls, zero 
   assert.equal(httpCalls, 0);
   assert.equal(snap.syncStatus, 'disabled');
   assert.equal(snap.allDone, true);
-  assert.equal(snap.checkedInCount, 10);
-  assert.equal(snap.totalCount, 10);
-  assert.equal(snap.validDataCount, 10);
+  assert.equal(snap.checkedInCount, 11);
+  assert.equal(snap.totalCount, 11);
+  assert.equal(snap.validDataCount, 11);
   assert.equal(snap.dataStatusLabel, '凭据有效');
   assert.equal(snap.dataStatusTone, 'ok');
   for (const item of snap.items) {
     assert.equal(item.dataStatus, 'valid');
     assert.equal(item.dataStatusLabel, '有效');
   }
-  assert.equal(snap.badgeLabel, '10/10 已签');
+  assert.equal(snap.badgeLabel, '11/11 已签');
   assert.equal(snap.badgeTone, 'ok');
   assert.equal(computeHubRefreshAfter(nowMs, snap), new Date('2026-12-21T00:05:00+08:00').toISOString());
 
@@ -155,7 +158,7 @@ test('local-only mode aggregates all 10 checkin modules with 0 HTTP calls, zero 
     assert.equal(widget.type, 'widget');
     assertNoFlex(widget);
     const json = JSON.stringify(widget);
-    assert.doesNotMatch(json, /secret-hetune-tok|secret-hz-tok|secret-jd-key|secret-pdd-tok|secret-tb-c2|secret-c189-at/);
+    assert.doesNotMatch(json, /secret-hetune-tok|secret-hz-tok|secret-jd-key|secret-pdd-tok|secret-tb-c2|secret-c189-at|secret-ne-u/);
     if (family === 'systemMedium' || family === 'systemLarge') {
       assert.match(json, /河图/);
       assert.match(json, /华住会/);
@@ -164,6 +167,8 @@ test('local-only mode aggregates all 10 checkin modules with 0 HTTP calls, zero 
       assert.match(json, /淘宝红包/);
       assert.match(json, /天翼云盘/);
       assert.match(json, /\+120M/);
+      assert.match(json, /网易云音乐/);
+      assert.match(json, /\+10云贝/);
       assert.match(json, /39200元宝/);
       assert.match(json, /350京豆/);
       assert.match(json, /180积分/);
@@ -234,6 +239,7 @@ test('Davflare auth-code cross-device mode aggregates 5 modules onto isolated em
     'v2ex-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, lastStats: { days: 10 } } },
     'weibo-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, lastStats: { total: 3, signed: 3 } } },
     'cloud189-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '个人 +100M' }, lastStats: { bonusMb: 100, usedBytes: 0, totalBytes: 2 * 1024 ** 4 }, tokens: { accessToken: 'never-leak-c189' } } },
+    'netease-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '云贝 +5' }, lastStats: { yunbeiDone: true, yunbeiNum: 5 }, cookies: { musicU: 'never-leak-ne' } } },
   };
 
   let fetchedModules = [];
@@ -262,9 +268,9 @@ test('Davflare auth-code cross-device mode aggregates 5 modules onto isolated em
     http: mockHttp,
   }, nowMs);
 
-  assert.equal(fetchedModules.length, 10);
+  assert.equal(fetchedModules.length, 11);
   const json = JSON.stringify(widget);
-  assert.match(json, /10\/10 已签/);
+  assert.match(json, /11\/11 已签/);
   assert.match(json, /Davflare 已同步/);
   assert.doesNotMatch(json, /never-leak-|egc_hub_test_code_999/);
   assert.equal(widget.refreshAfter, new Date('2026-12-21T00:05:00+08:00').toISOString());
@@ -323,7 +329,7 @@ test('syncStatus distinguishes disabled, empty (404), error (500/network), unaut
 
 test('mixed states, subset filtering via CHECKIN_HUB_MODULES, and adaptive refreshAfter before/in/after window', async () => {
   assert.deepEqual(parseEnabledModules('jd-checkin, unknown-mod, taobao-hbqd-checkin'), ['jd-checkin', 'taobao-hbqd-checkin']);
-  assert.equal(parseEnabledModules('').length, 10);
+  assert.equal(parseEnabledModules('').length, 11);
 
   const nowMs = Date.parse('2026-12-20T09:00:00+08:00');
   const storage = createStorage({
@@ -430,6 +436,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       'v2ex-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
       'weibo-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
       'cloud189-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
+      'netease-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
     },
   });
   let getCount = 0;
@@ -440,7 +447,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
   }, nowMs);
   assert.equal(getCount, 0);
   assert.equal(fullCachedSnap.syncStatus, 'synced');
-  assert.equal(fullCachedSnap.checkedInCount, 10);
+  assert.equal(fullCachedSnap.checkedInCount, 11);
 
   // 2) 部分模块命中今日有效 remote_cache、其余返回 404 时，仅拉取缺失模块且整体保持 synced
   const partialStorage = createStorage({
@@ -459,7 +466,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       },
     },
   }, nowMs);
-  assert.deepEqual(requested.sort(), ['bili-checkin', 'cloud189-checkin', 'huazhu-checkin', 'jd-checkin', 'pdd-checkin', 'taobao-hbqd-checkin', 'tieba-checkin', 'v2ex-checkin', 'weibo-checkin']);
+  assert.deepEqual(requested.sort(), ['bili-checkin', 'cloud189-checkin', 'huazhu-checkin', 'jd-checkin', 'netease-checkin', 'pdd-checkin', 'taobao-hbqd-checkin', 'tieba-checkin', 'v2ex-checkin', 'weibo-checkin']);
   assert.equal(partialSnap.syncStatus, 'synced');
 
   // 3) null/空字符串统计不误显示为 0 或 null；远端回显的授权码会被脱敏
@@ -546,16 +553,17 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   }, nowMs);
   assert.equal(htmlRes.status, 200);
   assert.equal(htmlRes.headers['Content-Type'], 'text/html; charset=utf-8');
-  assert.match(htmlRes.body, /10\/10 已签/);
+  assert.match(htmlRes.body, /11\/11 已签/);
   assert.match(htmlRes.body, /Davflare 已同步/);
   assert.match(htmlRes.body, /2026-12-21 10:19:25/);
   assert.match(htmlRes.body, /https:\/\/m\.pinduoduo\.net\/__egern\/checkin/);
   assert.match(htmlRes.body, /https:\/\/h5api\.m\.taobao\.com\/__egern\/checkin/);
   assert.match(htmlRes.body, /https:\/\/cloud\.189\.cn\/__egern\/checkin/);
+  assert.match(htmlRes.body, /https:\/\/music\.163\.com\/__egern\/checkin/);
   assert.doesNotMatch(htmlRes.body, /secret-ht-tok|never-leak-cookie|egc_hub_web_secret_888/);
-  assert.equal(getCount, 9);
+  assert.equal(getCount, 10);
 
-  // /refresh forces re-fetch of all 10 modules including locally valid hetune
+  // /refresh forces re-fetch of all 11 modules including locally valid hetune
   const savedDateNow = Date.now;
   let jsonRefresh;
   Date.now = () => nowMs;
@@ -572,7 +580,7 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   }
   assert.equal(jsonRefresh.headers['Content-Type'], 'application/json; charset=utf-8');
   const parsed = JSON.parse(jsonRefresh.body);
-  assert.equal(parsed.checkedInCount, 10);
+  assert.equal(parsed.checkedInCount, 11);
   assert.match(parsed.updatedDateTimeSeconds, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
-  assert.equal(getCount, 19);
+  assert.equal(getCount, 21);
 });

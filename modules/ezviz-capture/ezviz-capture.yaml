@@ -1,0 +1,79 @@
+name: "萤石定时抓拍"
+description: "免 MITM 调用萤石开放平台 API 定时抓拍摄像头画面并推送链接，支持脱敏 Davflare 同步"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/ezviz-capture/README.md"
+icon: "camera"
+compat_arguments:
+  CHECKIN_CRON: "0 8-20/2 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–20:00 每 2 小时抓拍一次。"
+env_schema:
+  EZVIZ_CAPTURE_ENABLED:
+    name: "定时自动抓拍"
+    default_value: "true"
+    options: ["true", "false"]
+  EZVIZ_CAPTURE_NOTIFY:
+    name: "抓拍结果通知"
+    default_value: "true"
+    options: ["true", "false"]
+  EZVIZ_AUTH:
+    name: "萤石 API 凭据"
+    description: "格式：AppKey&Secret（或分号分隔）。仅在本机 Env 填写。"
+  EZVIZ_APP_KEY:
+    name: "备用 AppKey（可选）"
+  EZVIZ_APP_SECRET:
+    name: "备用 AppSecret（可选）"
+  EZVIZ_DEVICE_SERIAL:
+    name: "摄像头序列号（可选）"
+    description: "留空自动选择账号下第一台在线摄像头。"
+  EZVIZ_CHANNEL_NO:
+    name: "通道号"
+    default_value: "1"
+  EZVIZ_POLICY:
+    name: "请求策略组（可选）"
+  EZVIZ_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+  EZVIZ_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    default_value: "https://davflare.anixuan.org"
+scriptings:
+  - http_request:
+      name: "萤石 · 状态页与手动抓拍"
+      match: "^http://ezviz-capture\\.egern/(?:status|capture)(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 30
+  - schedule:
+      name: "萤石 · 定时抓拍"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "capture"
+      timeout: 30
+  - generic:
+      name: "萤石 · 抓拍状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "萤石 · 立即抓拍"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "capture-manual"
+      timeout: 30
+  - generic:
+      name: "萤石 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "萤石抓拍状态"
+    script_name: "萤石 · 抓拍状态"

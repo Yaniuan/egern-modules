@@ -1,0 +1,117 @@
+name: "雷神加速器定时暂停"
+description: "自动捕获雷神加速器 account_token，每日定时检查并暂停计时防止浪费时长，支持脱敏 Davflare 同步"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/leigod-pause/README.md"
+icon: "pause.circle"
+compat_arguments:
+  CHECKIN_CRON: "0 3 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天凌晨 03:00 检查一次是否仍在计时。"
+env_schema:
+  LEIGOD_CAPTURE:
+    name: "自动抓取凭证"
+    default_value: "true"
+    options: ["true", "false"]
+  LEIGOD_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    default_value: "true"
+    options: ["true", "false"]
+  LEIGOD_PAUSE_ENABLED:
+    name: "定时自动暂停"
+    default_value: "true"
+    options: ["true", "false"]
+  LEIGOD_PAUSE_NOTIFY:
+    name: "暂停结果通知"
+    default_value: "true"
+    options: ["true", "false"]
+  LEIGOD_NOTIFY_ON_NOOP:
+    name: "已暂停时也推送通知"
+    default_value: "false"
+    options: ["true", "false"]
+  LEIGOD_RANDOM_SCHEDULE:
+    name: "随机窗口执行"
+    default_value: "false"
+    options: ["true", "false"]
+  LEIGOD_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    default_value: "03-04"
+  LEIGOD_TOKEN:
+    name: "备用 account_token（可选）"
+  LEIGOD_COOKIE:
+    name: "备用 Cookie（可选）"
+  LEIGOD_POLICY:
+    name: "请求策略组（可选）"
+  LEIGOD_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+  LEIGOD_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    default_value: "https://davflare.anixuan.org"
+mitm:
+  hostnames:
+    - "webapi.leigod.com"
+    - "www.leigod.com"
+scriptings:
+  - http_request:
+      name: "雷神加速器 · 网页触发暂停"
+      match: "^https://webapi\\.leigod\\.com/__egern/pause(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "http-pause"
+      timeout: 30
+  - http_request:
+      name: "雷神加速器 · 网页查看状态"
+      match: "^https://webapi\\.leigod\\.com/__egern/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "雷神加速器 · 捕获请求凭证"
+      match: "^https://(?:webapi\\.leigod\\.com/(?!__egern/)|www\\.leigod\\.com/)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      timeout: 10
+  - http_response:
+      name: "雷神加速器 · 捕获响应凭证"
+      match: "^https://(?:webapi\\.leigod\\.com/(?!__egern/)|www\\.leigod\\.com/)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "capture-response"
+      timeout: 10
+  - schedule:
+      name: "雷神加速器 · 定时暂停"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "pause"
+      timeout: 30
+  - generic:
+      name: "雷神加速器 · 状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "雷神加速器 · 立即暂停"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "pause-manual"
+      timeout: 30
+  - generic:
+      name: "雷神加速器 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "雷神加速器暂停状态"
+    script_name: "雷神加速器 · 状态"

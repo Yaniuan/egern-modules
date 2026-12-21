@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import leigodMain, {
+  extractTokenFromCookie,
+  captureRequest,
+  captureResponse,
+  pauseAccount,
+  pushRemoteCache,
+  buildStatusWidget,
+} from '../modules/leigod-pause/leigod-pause.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const createStorage = (init = {}) => {
+  const m = new Map(Object.entries(init));
+  return {
+    get: (k) => (m.has(k) ? m.get(k) : null),
+    set: (k, v) => m.set(k, v),
+    getJSON: (k) => (m.has(k) ? (typeof m.get(k) === 'string' ? JSON.parse(m.get(k)) : structuredClone(m.get(k))) : null),
+    setJSON: (k, v) => m.set(k, structuredClone(v)),
+  };
+};
+const assertNoFlex = (n) => {
+  assert.equal(n.flex, undefined);
+  if (Array.isArray(n.children)) n.children.forEach(assertNoFlex);
+};
+
+test('leigod-pause manifest follows repo conventions and is pure ESM JS', () => {
+  const yaml = fs.readFileSync(path.join(REPO_ROOT, 'modules/leigod-pause/leigod-pause.yaml'), 'utf8');
+  const js = fs.readFileSync(path.join(REPO_ROOT, 'modules/leigod-pause/leigod-pause.js'), 'utf8');
+  assert.match(yaml, /^name:\s*"?雷神加速器定时暂停"?$/m);
+  assert.match(yaml, /^author:\s*"?Yaniuan"?$/m);
+  assert.match(yaml, /CHECKIN_CRON:\s*"0 3 \* \* \*"/);
+  assert.match(yaml, /webapi\.leigod\.com/);
+  assert.equal([...yaml.matchAll(/script_url:/g)].length, 8);
+  assert.doesNotMatch(js, /from\s+['"]node:|require\s*\(/);
+  assert.equal(extractTokenFromCookie('foo=1; account_token=tok_abc; bar=2'), 'tok_abc');
+});
+
+test('leigod-pause captures token, handles noop/active->pause->verify/auth_expired, strips secrets in Davflare upload, and renders widgets & HTML', async () => {
+  const storage = createStorage();
+  await captureRequest({
+    env: {},
+    storage,
+    request: { url: 'https://webapi.leigod.com/api/user/info', body: JSON.stringify({ account_token: 'tok_req_secret' }) },
+  });
+  assert.equal(storage.get('leigod.account_token'), 'tok_req_secret');
+
+  await captureResponse({
+    env: {},
+    storage,
+    request: { url: 'https://webapi.leigod.com/wap/login/bind' },
+    response: { text: async () => JSON.stringify({ code: 0, data: { login_info: { account_token: 'tok_resp_secret' } } }) },
+  });
+  assert.equal(storage.get('leigod.account_token'), 'tok_resp_secret');
+
+  const nowMs = Date.parse('2026-12-22T03:00:15+08:00');
+  const uploadedBodies = [];
+  const env = { LEIGOD_SYNC_CODE: 'egc_lg_secret', LEIGOD_SYNC_URL: 'https://davflare.anixuan.org' };
+
+  // 1) Active -> pause -> verify paused
+  let infoCalls = 0;
+  const activeHttp = {
+    async get() { return { status: 404, text: async () => '{}' }; },
+    async post(url, opts) {
+      if (url.includes('davflare.anixuan.org')) {
+        uploadedBodies.push(opts.body);
+        return { status: 200, text: async () => '{"ok":true}' };
+      }
+      if (url.includes('/api/user/info')) {
+        infoCalls += 1;
+        return { status: 200, text: async () => JSON.stringify({ code: 0, data: { pause_status_id: infoCalls === 1 ? 0 : 1, last_pause_time: 123 } }) };
+      }
+      if (url.includes('/api/user/pause')) {
+        return { status: 200, text: async () => JSON.stringify({ code: 0, msg: 'OK' }) };
+      }
+      return { status: 404, text: async () => '{}' };
+    },
+  };
+  const pausedRes = await pauseAccount({ env, storage, http: activeHttp }, { manual: true, nowMs });
+  assert.equal(pausedRes.ok, true);
+  assert.equal(pausedRes.status, 'paused');
+  assert.equal(uploadedBodies.length, 1);
+  assert.doesNotMatch(uploadedBodies[0], /tok_resp_secret|egc_lg_secret/);
+
+  // Direct pushRemoteCache redacts account_token if present in message
+  await pushRemoteCache({ env, storage, http: activeHttp }, { ...pausedRes, message: 'ok tok_resp_secret' }, { paused: true }, nowMs);
+  assert.doesNotMatch(uploadedBodies[1], /tok_resp_secret|egc_lg_secret/);
+
+  // 2) Already paused noop
+  const noopHttp = {
+    async post(url) {
+      if (url.includes('davflare.anixuan.org')) return { status: 200, text: async () => '{"ok":true}' };
+      return { status: 200, text: async () => JSON.stringify({ code: 0, data: { pause_status_id: 1 } }) };
+    },
+  };
+  const noopRes = await pauseAccount({ env, storage, http: noopHttp }, { manual: false, nowMs });
+  assert.equal(noopRes.ok, true);
+  assert.equal(noopRes.status, 'already_paused');
+
+  // 3) Auth expired handling
+  const expHttp = {
+    async post() { return { status: 200, text: async () => JSON.stringify({ code: 400006, msg: '登录已过期' }) }; },
+  };
+  const expRes = await pauseAccount({ env, storage, http: expHttp }, { manual: true, nowMs });
+  assert.equal(expRes.ok, false);
+  assert.equal(expRes.status, 'auth_expired');
+
+  // Virtual HTML & JSON status pages
+  const savedNow = Date.now;
+  Date.now = () => nowMs;
+  try {
+    const html = await leigodMain({
+      env: { ...env, MODE: 'http-status' },
+      storage,
+      http: activeHttp,
+      request: { url: 'https://webapi.leigod.com/__egern/status', headers: { Accept: 'text/html' } },
+      respond: (p) => p,
+    });
+    assert.equal(html.status, 200);
+    assert.match(html.body, /数据日期/);
+    assert.match(html.body, /2026-12-22 03:00:15/);
+    assert.doesNotMatch(html.body, /tok_resp_secret|egc_lg_secret/);
+  } finally {
+    Date.now = savedNow;
+  }
+
+  // 7-family widgets: zero flex, Davflare badge, zero secret leaks
+  for (const fam of [
+    'accessoryInline',
+    'accessoryCircular',
+    'accessoryRectangular',
+    'systemSmall',
+    'systemMedium',
+    'systemLarge',
+    'systemExtraLarge',
+  ]) {
+    const w = await buildStatusWidget({ env, storage, http: activeHttp, widgetFamily: fam }, nowMs);
+    assert.equal(w.type, 'widget');
+    assertNoFlex(w);
+    const json = JSON.stringify(w);
+    assert.doesNotMatch(json, /tok_resp_secret|egc_lg_secret/);
+    if (fam.startsWith('system')) {
+      assert.match(json, /Davflare/);
+    }
+  }
+});

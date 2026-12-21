@@ -77,6 +77,9 @@ egern-modules/
 | **微博超话签到** | `weibo-checkin` | MITM + 定时签到 (`http_request` / `schedule` / `generic`) | 自动捕获 `gsid` 参数，分页拉取关注超话并批量完成签到 | [`weibo-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.yaml) | [查看文档](./modules/weibo-checkin/README.md) |
 | **天翼云盘自动签到** | `cloud189-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获天翼云盘 OAuth 令牌（支持 `refreshToken` 自动续期），按随机时间窗口自动完成个人与家庭签到及容量查询 | [`cloud189-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.yaml) | [查看文档](./modules/cloud189-checkin/README.md) |
 | **DNSHE 域名自动续期** | `dnshe-renew` | 定时任务 + 小组件 (`schedule` / `http_request` / `generic`) | 免 MITM 自动检查 DNSHE 免费域名到期时间，临期域名自动续期，支持随机时间窗口与脱敏 Davflare 同步 | [`dnshe-renew.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/dnshe-renew/dnshe-renew.yaml) | [查看文档](./modules/dnshe-renew/README.md) |
+| **网易云音乐自动签到** | `netease-checkin` | MITM + 定时签到 (`http_request` / `schedule` / `generic`) | 纯 JS `weapi`（AES-128-CBC + RSA）自动完成手机端、网页端（`403` 降级）与云贝签到，支持随机时间窗口与 Davflare 同步 | [`netease-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/netease-checkin/netease-checkin.yaml) | [查看文档](./modules/netease-checkin/README.md) |
+| **雷神加速器定时暂停** | `leigod-pause` | MITM + 定时任务 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获 `account_token`，每日定时检查并暂停计时防止浪费时长，Davflare 仅上传脱敏状态 | [`leigod-pause.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.yaml) | [查看文档](./modules/leigod-pause/README.md) |
+| **萤石定时抓拍** | `ezviz-capture` | 定时任务 + 小组件 (`schedule` / `http_request` / `generic`) | 免 MITM 调用萤石开放平台 API 定时抓拍摄像头画面并推送链接，Davflare 仅上传脱敏状态 | [`ezviz-capture.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.yaml) | [查看文档](./modules/ezviz-capture/README.md) |
 | **拼多多每日签到** | `pdd-checkin` | MITM + 定时签到 (`http_request` / `schedule` / `generic`) | 自动捕获拼多多 `PDDAccessToken`/`pdd_user_id`/`ETag` 与消费券入口参数，自动完成百亿补贴会员打卡与消费券点亮，支持随机时间窗口、网页控制页与状态小组件 | [`pdd-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin/pdd-checkin.yaml) | [查看文档](./modules/pdd-checkin/README.md) |
 | **淘宝红包每日签到** | `taobao-hbqd-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获淘宝红包签到完整 Cookie，通过纯 JS H5 MTOP MD5 签名与 `_m_h5_tk` 自动续签每日签到，提供网页控制页与状态小组件 | [`taobao-hbqd-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.yaml) | [查看文档](./modules/taobao-hbqd-checkin/README.md) |
 | **养基宝持仓** | `yjb-fund` | 小组件 (`generic` + `widgets`) | 在桌面/锁屏小组件展示养基宝全部可用基金持仓、当日涨幅金额与涨跌幅、开休市状态及 Token 鉴权状态 | [`yjb-fund.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.yaml) | [查看文档](./modules/yjb-fund/README.md) |
@@ -178,7 +181,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yj
 需要 Node.js 20+（本仓库在 Node.js `v24.23.0` 验证）：
 
 ```bash
-npm run check                                 # 检查全部 14 个模块脚本语法
+npm run check                                 # 检查全部 17 个模块脚本语法
 npm test                                      # 运行全部模块单元测试、清单校验与在线冒烟测试
 node modules/yjb-fund/scripts/preview.mjs --check   # 校验养基宝 77 组 DSL 预览渲染
 ```

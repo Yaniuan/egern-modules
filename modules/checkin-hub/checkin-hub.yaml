@@ -1,5 +1,5 @@
 name: "每日签到总览"
-description: "汇总河图、华住会、京东、拼多多、淘宝红包、B站、贴吧、V2EX、微博超话、天翼云盘等全部 10 个每日签到模块的今日状态、余额与计划时间"
+description: "汇总河图、华住会、京东、拼多多、淘宝红包、B站、贴吧、V2EX、微博超话、天翼云盘、网易云音乐等全部 11 个每日签到模块的今日状态、余额与计划时间"
 author: "Yaniuan"
 homepage: "https://github.com/Yaniuan/egern-modules"
 manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/checkin-hub/README.md"
@@ -7,8 +7,8 @@ icon: "checklist.checked"
 env_schema:
   CHECKIN_HUB_MODULES:
     name: "汇总模块列表"
-    description: "英文逗号分隔的签到模块 ID，默认汇总全部 10 个签到模块。"
-    default_value: "hetune-checkin,huazhu-checkin,jd-checkin,pdd-checkin,taobao-hbqd-checkin,bili-checkin,tieba-checkin,v2ex-checkin,weibo-checkin,cloud189-checkin"
+    description: "英文逗号分隔的签到模块 ID，默认汇总全部 11 个签到模块。"
+    default_value: "hetune-checkin,huazhu-checkin,jd-checkin,pdd-checkin,taobao-hbqd-checkin,bili-checkin,tieba-checkin,v2ex-checkin,weibo-checkin,cloud189-checkin,netease-checkin"
   CHECKIN_HUB_TITLE:
     name: "小组件标题"
     description: "自定义桌面小组件顶部标题，默认「每日签到总览」。"
@@ -28,14 +28,14 @@ scriptings:
   - http_request:
       name: "每日签到总览 · 状态页"
       match: "^http://checkin-hub\\.egern/(?:status|refresh)(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261222-2"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261222-3"
       update_interval: 300
       env:
         MODE: "http-status"
       timeout: 15
   - generic:
       name: "每日签到总览"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261222-2"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261222-3"
       update_interval: 300
       env:
         MODE: "status"

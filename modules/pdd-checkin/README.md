@@ -21,6 +21,11 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin
 1. 在 Egern 中开启并信任 `m.pinduoduo.net`、`api.pinduoduo.com`、`mobile.yangkeduo.com` 的 MITM 证书。
 2. 打开拼多多 App，进入一次「**百亿补贴 → 会员打卡页**」，自动捕获 `PDDAccessToken`、`pdd_user_id`、`ETag` 与可选 `anti-token`。
 3. 若需同时执行消费券点亮，再进入一次「**百亿补贴 → 消费券页**」，自动捕获 `encrypt_access_from` 或 `brand_activity_subsidy.html` 页面 URL 供自动刷新。
+4. **查看状态与手动签到**：
+   - 状态页：`https://m.pinduoduo.net/__egern/status`（追加 `?format=json` 返回脱敏 JSON，含秒级 `数据日期`）
+   - 立即签到：`https://m.pinduoduo.net/__egern/checkin`（追加 `?force=1` 可强刷跳过当日缓存）
+   - 桌面 / 锁屏小组件：添加 Egern 小组件并选择 **「拼多多签到状态」**（支持全部 7 种尺寸，零 `flex`）。
+5. **定时规则（`CHECKIN_CRON`）**：模块参数 `CHECKIN_CRON` 默认为 `*/5 8-10 * * *`（`08:00–10:55` 每 5 分钟轻检一次），配合 `PDD_RANDOM_SCHEDULE` 与 `PDD_RANDOM_WINDOW`（`08-11`）每天随机选点执行一次。
 
 ## 环境变量说明（`env_schema`）
 

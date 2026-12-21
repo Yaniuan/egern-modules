@@ -1,21 +1,57 @@
 # 网易云音乐自动签到
 
-内置纯 JS `weapi`（AES-128-CBC + RSA 1024-bit）加密，无需外部依赖或 MITM 抓包后的手动算签，自动完成手机端签到、网页端签到（`403` 自动降级）与云贝签到。
+面向 **网易云音乐** 的每日自动签到 Egern 模块。内置纯 JS `weapi`（AES-128-CBC + 1024-bit RSA）加密，无需外部依赖即可自动完成**手机端签到、网页端签到（遇到 `403` 风控自动降级）与云贝签到**。
 
-## 导入链接
+## 安装
+
+在 Egern **工具 → 模块 → + → 从链接导入（远程）** 添加模块 URL：
 
 ```text
 https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/netease-checkin/netease-checkin.yaml
 ```
 
+## 文件
+
+- `netease-checkin.yaml`：Egern 模块配置（声明 MITM 域名、`CHECKIN_CRON`、`env_schema`、虚拟触发页与桌面小组件）。
+- `netease-checkin.js`：纯 JS `weapi` 加密、Cookie 捕获与最小 Cookie 回退、每日签到、随机时间窗口调度、网页状态页与 7 尺寸状态小组件脚本。
+
 ## 使用步骤
 
-1. 在 Egern 中开启并信任 `music.163.com`、`interface.music.163.com` 的 MITM 证书。
-2. 打开网易云音乐 App 或网页版登录，模块自动捕获 `MUSIC_U` / `__csrf`（也可在模块环境变量填写 `NETEASE_COOKIE`）。
-3. 每日按「方案 A」随机时间窗口（默认 `08-11` + `0–14` 秒抖动）自动签到。
+1. **开启 MITM 并信任证书**：在 Egern 中开启 HTTPS 解密并信任根证书。模块自动声明以下 MITM 域名：
+   - `music.163.com`
+   - `interface.music.163.com`
+2. **启用模块并捕获登录态**：在 Egern VPN 运行期间打开网易云音乐 App 或网页版登录，模块会自动捕获 `MUSIC_U` / `__csrf` 与完整 Cookie（也可在模块 Env 手动填写 `NETEASE_COOKIE`）。
+3. **查看状态与手动签到**：
+   - 状态页：`https://music.163.com/__egern/status`（追加 `?format=json` 返回脱敏 JSON，含秒级 `数据日期`）
+   - 立即签到：`https://music.163.com/__egern/checkin`（追加 `?force=1` 可强刷跳过当日缓存）
+   - 桌面 / 锁屏小组件：添加 Egern 小组件并选择 **「网易云音乐签到状态」**（支持全部 7 种尺寸，零 `flex`）。
+4. **每日随机时间自动执行**：默认 `CHECKIN_CRON` 为 `*/5 8-10 * * *`，配合默认开启的 `NETEASE_RANDOM_SCHEDULE` 与 `NETEASE_RANDOM_WINDOW`（`08-11`），每天在窗口内随机挑选时间点并附带 `0–14` 秒抖动执行一次；未到点或今日已签时毫秒级跳过。
 
-## 网页状态页与小组件
+## 配置参数说明
 
-- 状态页：`https://music.163.com/__egern/status`（支持 `?format=json`）
-- 手动签到：`https://music.163.com/__egern/checkin`（支持 `?force=1` 强刷）
-- 小组件支持全部 7 种桌面/锁屏尺寸，零 `flex`，接入 `NETEASE_SYNC_CODE` 后底栏显示 Davflare 同步状态。
+### 模块参数（`compat_arguments`）
+
+| 参数名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `CHECKIN_CRON` | `*/5 8-10 * * *` | 标准 5 字段 Cron，默认每天 `08:00–10:55` 每 5 分钟轻检一次；关闭随机调度时改为固定时间执行。 |
+
+### 环境变量（`env_schema`）
+
+| 参数名 | 默认值 | 可选值 / 格式 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `NETEASE_CAPTURE` | `true` | `true` / `false` | 是否自动抓取网易云音乐登录 Cookie。 |
+| `NETEASE_CAPTURE_NOTIFY` | `true` | `true` / `false` | 抓取状态通知开关。 |
+| `NETEASE_CHECKIN_ENABLED` | `true` | `true` / `false` | 每日自动签到开关（不影响手动触发）。 |
+| `NETEASE_CHECKIN_NOTIFY` | `true` | `true` / `false` | 签到结果通知开关。 |
+| `NETEASE_RANDOM_SCHEDULE` | `true` | `true` / `false` | 是否启用随机时间窗口调度。 |
+| `NETEASE_RANDOM_WINDOW` | `08-11` | `开始-结束`（UTC+8 小时） | 随机执行时间窗口，需与 `CHECKIN_CRON` 覆盖时段一致。 |
+| `NETEASE_COOKIE` | *(留空)* | 完整 Cookie 或 `MUSIC_U` 值 | 备用 Cookie（仅本机 Env）。 |
+| `NETEASE_POLICY` | *(留空)* | Egern 策略组名 | 可选，指定请求策略组；留空使用默认策略。 |
+| `NETEASE_SYNC_CODE` | *(留空)* | Davflare 授权码 | 可选，填写 Davflare「Egern 同步」授权码以启用跨设备同步；留空仅本地使用。 |
+| `NETEASE_SYNC_URL` | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | Davflare 同步服务地址；仅在填写 `NETEASE_SYNC_CODE` 后生效。 |
+
+## 注意事项与安全说明
+
+- 若完整 Cookie 调用 `/weapi/nuser/account/get` 失败，脚本会自动回退使用最小 Cookie（`MUSIC_U` + `__csrf`）重试一次；若网页端签到返回 `403` 风控，会记录「网页:风控跳过」而不影响手机端与云贝签到结果。
+- 填写 `NETEASE_SYNC_CODE` 后会同步签到结果、云贝统计与捕获的 Cookie 至你自建的 Davflare `/api/egern/sync?module=netease-checkin`；留空则纯本地使用。
+- 小组件、HTML/JSON 状态页与通知中**绝不**展示 `MUSIC_U`、`__csrf` 或授权码。

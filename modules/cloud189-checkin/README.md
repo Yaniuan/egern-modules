@@ -1,14 +1,62 @@
 # 天翼云盘自动签到
 
-基于 `fadetube/cloud189-checkin` 适配的纯 JS Egern 独立签到模块：
-
-- 开启 `cloud.189.cn`、`api.cloud.189.cn`、`open.e.189.cn` MITM 自动捕获 `accessToken` / `refreshToken` / `sessionKey`（也支持在模块 Env 手动填写兜底）。
-- 支持 `refreshToken` 自动续期、个人签到与可选家庭组签到、容量复查。
-- 统一遵循方案 A 随机时间窗口、自适应 `refreshAfter`、Davflare 跨设备同步与一次性补传。
-- 状态页：`https://cloud.189.cn/__egern/status`；立即签到：`https://cloud.189.cn/__egern/checkin`（支持 `?format=json`）。
+面向 **天翼云盘** 的每日自动签到 Egern 模块。开启 HTTPS MITM 后登录或访问天翼云盘即可自动捕获 OAuth 令牌（`accessToken` / `refreshToken` / `sessionKey`），支持 `refreshToken` 自动续期，按随机时间窗口完成个人签到、可选家庭签到及云盘容量查询。
 
 ## 安装
+
+在 Egern **工具 → 模块 → + → 从链接导入（远程）** 添加模块 URL：
 
 ```text
 https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.yaml
 ```
+
+## 文件
+
+- `cloud189-checkin.yaml`：Egern 模块配置（声明 MITM 域名、`CHECKIN_CRON`、`env_schema`、虚拟触发页与桌面小组件）。
+- `cloud189-checkin.js`：OAuth 令牌捕获与自动续期、个人/家庭签到、容量查询、随机时间窗口调度、网页状态页与 7 尺寸状态小组件脚本。
+
+## 使用步骤
+
+1. **开启 MITM 并信任证书**：在 Egern 中开启 HTTPS 解密并信任根证书。模块自动声明以下 MITM 域名：
+   - `cloud.189.cn`
+   - `api.cloud.189.cn`
+   - `open.e.189.cn`
+2. **启用模块并捕获令牌**：在 Egern VPN 运行期间打开天翼云盘 App 或网页版登录，模块会同时从请求与响应中自动捕获 `accessToken`、`refreshToken` 与 `sessionKey`（也可在模块 Env 手动填写备用值）。
+3. **查看状态与手动签到**：
+   - 状态页：`https://cloud.189.cn/__egern/status`（追加 `?format=json` 返回脱敏 JSON，含秒级 `数据日期`）
+   - 立即签到：`https://cloud.189.cn/__egern/checkin`（追加 `?force=1` 可强刷跳过当日缓存）
+   - 桌面 / 锁屏小组件：添加 Egern 小组件并选择 **「天翼云盘签到状态」**（支持全部 7 种尺寸，零 `flex`）。
+4. **每日随机时间自动执行**：默认 `CHECKIN_CRON` 为 `*/5 8-10 * * *`，配合默认开启的 `CLOUD189_RANDOM_SCHEDULE` 与 `CLOUD189_RANDOM_WINDOW`（`08-11`），每天在窗口内随机挑选时间点并附带 `0–14` 秒抖动执行一次；未到点或今日已签时毫秒级跳过。
+
+## 配置参数说明
+
+### 模块参数（`compat_arguments`）
+
+| 参数名 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `CHECKIN_CRON` | `*/5 8-10 * * *` | 标准 5 字段 Cron，默认每天 `08:00–10:55` 每 5 分钟轻检一次；关闭随机调度时改为固定时间执行。 |
+
+### 环境变量（`env_schema`）
+
+| 参数名 | 默认值 | 可选值 / 格式 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `CLOUD189_CAPTURE` | `true` | `true` / `false` | 是否自动抓取天翼云盘登录令牌。 |
+| `CLOUD189_CAPTURE_NOTIFY` | `true` | `true` / `false` | 抓取状态通知开关。 |
+| `CLOUD189_CHECKIN_ENABLED` | `true` | `true` / `false` | 每日自动签到开关（不影响手动触发）。 |
+| `CLOUD189_CHECKIN_NOTIFY` | `true` | `true` / `false` | 签到结果通知开关。 |
+| `CLOUD189_RANDOM_SCHEDULE` | `true` | `true` / `false` | 是否启用随机时间窗口调度。 |
+| `CLOUD189_RANDOM_WINDOW` | `08-11` | `开始-结束`（UTC+8 小时） | 随机执行时间窗口，需与 `CHECKIN_CRON` 覆盖时段一致。 |
+| `CLOUD189_ACCESS_TOKEN` | *(留空)* | 字符串 | 备用 `accessToken`（仅本机 Env）。 |
+| `CLOUD189_REFRESH_TOKEN` | *(留空)* | 字符串 | 备用 `refreshToken`（用于 `accessToken` 失效时自动续期，仅本机 Env）。 |
+| `CLOUD189_SESSION_KEY` | *(留空)* | 字符串 | 备用 `sessionKey`（仅本机 Env）。 |
+| `CLOUD189_FAMILIES` | *(留空)* | 英文逗号分隔或 JSON 数组 | 家庭组名称列表；留空仅执行个人签到。 |
+| `CLOUD189_POLICY` | *(留空)* | Egern 策略组名 | 可选，指定请求策略组；留空使用默认策略。 |
+| `CLOUD189_SYNC_CODE` | *(留空)* | Davflare 授权码 | 可选，填写 Davflare「Egern 同步」授权码以启用跨设备同步；留空仅本地使用。 |
+| `CLOUD189_SYNC_URL` | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | Davflare 同步服务地址；仅在填写 `CLOUD189_SYNC_CODE` 后生效。 |
+
+## 跨设备同步与安全说明
+
+- 留空 `CLOUD189_SYNC_CODE`（或授权码未通过）时保持纯本地 `ctx.storage` 模式。
+- 填写授权码后，模块会将签到结果、容量统计与捕获的 OAuth 令牌同步至你自建的 Davflare `/api/egern/sync?module=cloud189-checkin`，供多设备复用；刷新失败不会覆盖最后一次成功结果。
+- 小组件、HTML/JSON 状态页与通知中**绝不**展示 `accessToken`、`refreshToken`、`sessionKey` 或授权码。
+- `schedule` 与 `__egern/*` 虚拟页均依赖 Egern VPN 与 MITM 处于运行状态。

@@ -1697,6 +1697,13 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
+function formatUtc8Seconds(ms) {
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms + 8 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+}
+
 function renderHtmlPage(title, statusData, actionResult = null) {
   let banner = '';
   if (actionResult) {
@@ -1762,7 +1769,7 @@ function renderHtmlPage(title, statusData, actionResult = null) {
     <h1>${escapeHtml(title)}</h1>
     ${banner}
     <div class="row"><span class="k">数据状态</span><span class="v ${statusData.badgeTone}">${escapeHtml(statusData.validityLabel)}</span></div>
-    <div class="row"><span class="k">数据日期</span><span class="v">${escapeHtml(statusData.lastSuccess?.date || '暂无')}</span></div>
+    <div class="row"><span class="k">数据日期</span><span class="v">${escapeHtml(formatUtc8Seconds(statusData.lastSuccess?.at ? Date.parse(statusData.lastSuccess.at) : NaN) || statusData.lastSuccess?.date || '暂无')}</span></div>
     <div class="row"><span class="k">登录态</span><span class="v ${toneClass}">${escapeHtml(statusData.authStatus)}</span></div>
     <div class="row"><span class="k">签到进度</span><span class="v">${escapeHtml(statusData.progressText)}</span></div>
     <div class="row"><span class="k">账户余额</span><span class="v">${escapeHtml(statusData.balanceSummary)}</span></div>

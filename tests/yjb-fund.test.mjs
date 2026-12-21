@@ -1682,7 +1682,7 @@ async function testUnifiedCacheValidityAndRefetchFlow() {
   }));
   assert.match(statusFreshHtml.body, /复用有效缓存/);
   assert.match(statusFreshHtml.body, /数据日期/);
-  assert.match(statusFreshHtml.body, /\d{4}-\d{2}-\d{2}/);
+  assert.match(statusFreshHtml.body, /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
   assert.doesNotMatch(statusFreshHtml.body, new RegExp(secretToken));
 
   // 3) After expiry: web status shows expired + refetch link WITHOUT fetching

@@ -2965,7 +2965,7 @@ function buildPublicSnapshot(data) {
     refetchFailed: Boolean(data.refetchFailed),
     hasCache: Boolean(data.hasCache),
     dataDate: Number.isFinite(data.lastSuccessAt)
-      ? new Date(data.lastSuccessAt + 8 * 3600 * 1000).toISOString().slice(0, 10)
+      ? new Date(data.lastSuccessAt + 8 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 19)
       : '--',
     updatedAt: data.updatedAt || '--',
     lastSuccessAt: Number.isFinite(data.lastSuccessAt) ? data.lastSuccessAt : null,

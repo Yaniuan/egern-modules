@@ -374,7 +374,7 @@ test('http-checkin and http-status trigger endpoints respond via ctx.respond wit
   assert.equal(respondedPayload, htmlRes);
   assert.equal(respondedPayload.status, 200);
   assert.match(respondedPayload.body, /数据日期/);
-  assert.match(respondedPayload.body, /\d{4}-\d{2}-\d{2}/);
+  assert.match(respondedPayload.body, /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
   assert.match(respondedPayload.headers['Content-Type'], /text\/html/);
   assert.match(respondedPayload.body, /今日签到成功，到账 \$0\.3/);
   assert.doesNotMatch(respondedPayload.body, new RegExp(secretAccess));

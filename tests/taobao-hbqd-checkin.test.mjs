@@ -640,7 +640,7 @@ test('unified daily cache validity, cache reuse, expiry display, and refetch fai
   assert.match(validRes.body, /已复用缓存/);
   assert.match(validRes.body, /有效（今日已签）/);
   assert.match(validRes.body, /数据日期/);
-  assert.match(validRes.body, /<span class="k">数据日期<\/span><span class="v">\d{4}-\d{2}-\d{2}<\/span>/);
+  assert.match(validRes.body, /<span class="k">数据日期<\/span><span class="v">\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}<\/span>/);
   assert.doesNotMatch(validRes.body, new RegExp(secretCookie2));
 
   const schedSkip = await runScheduledCheckin({

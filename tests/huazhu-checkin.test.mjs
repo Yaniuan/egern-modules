@@ -444,7 +444,7 @@ test('http-checkin and http-status respond cleanly via ctx.respond without crede
   assert.equal(capturedPayload, htmlRes);
   assert.equal(htmlRes.status, 200);
   assert.match(htmlRes.body, /数据日期/);
-  assert.match(htmlRes.body, /\d{4}-\d{2}-\d{2}/);
+  assert.match(htmlRes.body, /\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/);
   assert.match(htmlRes.headers['Content-Type'], /text\/html/);
   assert.match(htmlRes.body, /今日签到成功，获得 3 积分/);
   assert.doesNotMatch(htmlRes.body, new RegExp(secretUserToken));

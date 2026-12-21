@@ -306,7 +306,13 @@ export async function captureSnapshot(ctx, options = {}) {
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'missing_auth', message: '未配置 EZVIZ_AUTH（格式：AppKey&Secret）' }, { manual, notifyTitle: '萤石抓拍 · 缺少凭据' });
   }
 
-  const tokenRes = await postForm(ctx, `${OPEN_BASE_URL}/api/lapp/token/get`, { appKey: auth.appKey, appSecret: auth.appSecret });
+  let tokenRes;
+  try {
+    tokenRes = await postForm(ctx, `${OPEN_BASE_URL}/api/lapp/token/get`, { appKey: auth.appKey, appSecret: auth.appSecret });
+  } catch (err) {
+    const errMsg = redactSecrets(sanitizeMessage(err instanceof Error ? err.message : String(err)), auth.appKey, auth.appSecret);
+    return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `换取 Token 异常：${errMsg}` }, { manual, notifyTitle: '萤石抓拍 · 网络异常' });
+  }
   if (String(tokenRes?.code) !== '200' || !tokenRes?.data?.accessToken) {
     const err = redactSecrets(sanitizeMessage(tokenRes?.msg || tokenRes?.code), auth.appKey, auth.appSecret);
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'auth_expired', message: `换取 Token 失败：${err}` }, { manual, notifyTitle: '萤石抓拍失败' });
@@ -318,7 +324,13 @@ export async function captureSnapshot(ctx, options = {}) {
   let serial = getEnvString(ctx, SETTINGS.deviceSerial);
 
   if (!serial) {
-    const listRes = await postForm(ctx, `${areaDomain}/api/lapp/device/list`, { accessToken, pageStart: 0, pageSize: 10 });
+    let listRes;
+    try {
+      listRes = await postForm(ctx, `${areaDomain}/api/lapp/device/list`, { accessToken, pageStart: 0, pageSize: 10 });
+    } catch (err) {
+      const errMsg = redactSecrets(sanitizeMessage(err instanceof Error ? err.message : String(err)), auth.appKey, auth.appSecret, accessToken);
+      return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `查询设备列表异常：${errMsg}` }, { manual, notifyTitle: '萤石抓拍 · 网络异常' });
+    }
     if (String(listRes?.code) !== '200') {
       const err = redactSecrets(sanitizeMessage(listRes?.msg || listRes?.code), auth.appKey, auth.appSecret, accessToken);
       return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'error', message: `查询设备列表失败：${err}` }, { manual, notifyTitle: '萤石抓拍失败' });
@@ -331,7 +343,13 @@ export async function captureSnapshot(ctx, options = {}) {
     serial = String(online.deviceSerial);
   }
 
-  const capRes = await postForm(ctx, `${areaDomain}/api/lapp/device/capture`, { accessToken, deviceSerial: serial, channelNo });
+  let capRes;
+  try {
+    capRes = await postForm(ctx, `${areaDomain}/api/lapp/device/capture`, { accessToken, deviceSerial: serial, channelNo });
+  } catch (err) {
+    const errMsg = redactSecrets(sanitizeMessage(err instanceof Error ? err.message : String(err)), auth.appKey, auth.appSecret, accessToken);
+    return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `抓拍请求异常：${errMsg}` }, { manual, notifyTitle: '萤石抓拍 · 网络异常' });
+  }
   if (String(capRes?.code) !== '200' || !capRes?.data?.picUrl) {
     const err = redactSecrets(sanitizeMessage(capRes?.msg || capRes?.code), auth.appKey, auth.appSecret, accessToken);
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'error', message: `抓拍失败：${err}` }, { manual, notifyTitle: '萤石抓拍失败' });

@@ -635,7 +635,12 @@ export async function checkin(ctx, options = {}) {
   }
   if (!ctx?.http || typeof ctx.http.get !== 'function') throw new Error('缺少 ctx.http.get 运行环境');
 
-  const daily = await fetchPage(ctx, DAILY_URL, auth.cookieHeader);
+  let daily;
+  try {
+    daily = await fetchPage(ctx, DAILY_URL, auth.cookieHeader);
+  } catch (err) {
+    return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `网络异常：${sanitizeMessage(err instanceof Error ? err.message : String(err))}` }, { manual, notifyTitle: 'V2EX 每日签到 · 网络异常' });
+  }
   if (daily.status === 403) {
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'auth_expired', message: 'V2EX 访问被拒绝（403），Cookie 可能失效或触发验证' }, { manual, notifyTitle: 'V2EX 每日签到 · 访问受限' });
   }
@@ -659,7 +664,12 @@ export async function checkin(ctx, options = {}) {
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'error', message: '签到页未找到领取入口，可能 Cookie 失效或页面变动' }, { manual, notifyTitle: 'V2EX 每日签到失败' });
   }
 
-  const redeem = await fetchPage(ctx, `${BASE_URL}/mission/daily/redeem?once=${onceMatch[1]}`, auth.cookieHeader);
+  let redeem;
+  try {
+    redeem = await fetchPage(ctx, `${BASE_URL}/mission/daily/redeem?once=${onceMatch[1]}`, auth.cookieHeader);
+  } catch (err) {
+    return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `领取请求异常：${sanitizeMessage(err instanceof Error ? err.message : String(err))}` }, { manual, notifyTitle: 'V2EX 每日签到 · 网络异常' });
+  }
   if (redeem.finalUrl.includes('/signin')) {
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'auth_expired', message: 'V2EX Cookie 已失效（领取跳转登录页）' }, { manual, notifyTitle: 'V2EX 每日签到 · 登录已失效' });
   }
@@ -667,9 +677,11 @@ export async function checkin(ctx, options = {}) {
   stats = { ...stats, ...parseStatsFromPage(redeem.body) };
   let confirmed = redeem.body.includes('已成功领取每日登录奖励') || redeem.body.includes('每日登录奖励已领取');
   if (!confirmed) {
-    const verify = await fetchPage(ctx, DAILY_URL, auth.cookieHeader);
-    stats = { ...stats, ...parseStatsFromPage(verify.body) };
-    confirmed = verify.body.includes('每日登录奖励已领取');
+    try {
+      const verify = await fetchPage(ctx, DAILY_URL, auth.cookieHeader);
+      stats = { ...stats, ...parseStatsFromPage(verify.body) };
+      confirmed = verify.body.includes('每日登录奖励已领取');
+    } catch { /* ignore verify error */ }
   }
   await writeJSON(ctx, KEYS.lastStats, stats);
 

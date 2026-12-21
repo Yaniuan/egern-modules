@@ -561,7 +561,13 @@ export async function checkin(ctx, options = {}) {
   const getJson = async (url, referer) => parseJsonSafe(await readBodyTextSafe(await ctx.http.get(url, { headers: buildHeaders(auth, referer), timeout: HTTP_TIMEOUT_MS, ...(policy ? { policy } : {}) }))) || {};
   const postJson = async (url, data, referer) => parseJsonSafe(await readBodyTextSafe(await ctx.http.post(url, { headers: buildHeaders(auth, referer, true), body: encodeForm(data), timeout: HTTP_TIMEOUT_MS, ...(policy ? { policy } : {}) }))) || {};
 
-  const nav = await getJson(`${API_BASE}/x/web-interface/nav`);
+  let nav;
+  let reward;
+  try {
+    nav = await getJson(`${API_BASE}/x/web-interface/nav`);
+  } catch (err) {
+    return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `网络异常：${sanitizeMessage(err instanceof Error ? err.message : String(err))}` }, { manual, notifyTitle: 'B站每日任务 · 网络异常' });
+  }
   if (nav.code !== 0 || !nav.data?.isLogin) {
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'auth_expired', message: 'B站 Cookie 已过期或未登录' }, { manual, notifyTitle: 'B站每日任务 · 登录失效' });
   }
@@ -571,7 +577,11 @@ export async function checkin(ctx, options = {}) {
   const subM = String(nav.data?.wbi_img?.sub_url || '').match(/\/([0-9a-f]+)\.png/);
   const mixinKey = (imgM && subM) ? getMixinKey(imgM[1], subM[1]) : '';
 
-  const reward = (await getJson(`${API_BASE}/x/member/web/exp/reward`)).data || {};
+  try {
+    reward = (await getJson(`${API_BASE}/x/member/web/exp/reward`)).data || {};
+  } catch (err) {
+    return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `网络异常：${sanitizeMessage(err instanceof Error ? err.message : String(err))}` }, { manual, notifyTitle: 'B站每日任务 · 网络异常' });
+  }
   let watched = Boolean(reward.watch);
   let shared = Boolean(reward.share);
   let coinedToday = toFiniteNumber(reward.coins) || 0;
@@ -579,10 +589,12 @@ export async function checkin(ctx, options = {}) {
 
   let videos = [];
   if (!watched || !shared || needCoin > 0) {
-    const params = mixinKey ? wbiSign({ ps: 20, pn: 1 }, mixinKey, Math.floor(nowMs / 1000)) : { ps: 20, pn: 1 };
-    const pop = await getJson(`${API_BASE}/x/web-interface/popular?${encodeForm(params)}`);
-    const lst = pop?.data?.list;
-    videos = Array.isArray(lst) ? lst.filter((v) => v && v.aid && v.cid) : [];
+    try {
+      const params = mixinKey ? wbiSign({ ps: 20, pn: 1 }, mixinKey, Math.floor(nowMs / 1000)) : { ps: 20, pn: 1 };
+      const pop = await getJson(`${API_BASE}/x/web-interface/popular?${encodeForm(params)}`);
+      const lst = pop?.data?.list;
+      videos = Array.isArray(lst) ? lst.filter((v) => v && v.aid && v.cid) : [];
+    } catch { /* best-effort */ }
   }
 
   const parts = [];
@@ -590,24 +602,30 @@ export async function checkin(ctx, options = {}) {
   if (money !== null) parts.push(`硬币${money}`);
 
   if (!watched && videos.length > 0) {
-    const v = videos[0];
-    const wRes = await postJson(`${API_BASE}/x/click-interface/web/heartbeat`, { aid: v.aid, cid: v.cid, played_time: 60, realtime: 60, start_ts: Math.floor(nowMs / 1000), type: 3, dt: 2, play_type: 1, csrf: auth.csrf }, `https://www.bilibili.com/video/${v.bvid || ''}`);
-    if (wRes.code === 0) { watched = true; parts.push('观看✓'); }
+    try {
+      const v = videos[0];
+      const wRes = await postJson(`${API_BASE}/x/click-interface/web/heartbeat`, { aid: v.aid, cid: v.cid, played_time: 60, realtime: 60, start_ts: Math.floor(nowMs / 1000), type: 3, dt: 2, play_type: 1, csrf: auth.csrf }, `https://www.bilibili.com/video/${v.bvid || ''}`);
+      if (wRes.code === 0) { watched = true; parts.push('观看✓'); }
+    } catch { /* best-effort */ }
   }
   if (!shared && videos.length > 0) {
-    const v = videos[1] || videos[0];
-    const sRes = await postJson(`${API_BASE}/x/web-interface/share/add`, { aid: v.aid, csrf: auth.csrf }, `https://www.bilibili.com/video/${v.bvid || ''}`);
-    if (sRes.code === 0) {
-      const check = (await getJson(`${API_BASE}/x/member/web/exp/reward`)).data || {};
-      if (check.share) { shared = true; parts.push('分享✓'); }
-    }
+    try {
+      const v = videos[1] || videos[0];
+      const sRes = await postJson(`${API_BASE}/x/web-interface/share/add`, { aid: v.aid, csrf: auth.csrf }, `https://www.bilibili.com/video/${v.bvid || ''}`);
+      if (sRes.code === 0) {
+        const check = (await getJson(`${API_BASE}/x/member/web/exp/reward`)).data || {};
+        if (check.share) { shared = true; parts.push('分享✓'); }
+      }
+    } catch { /* best-effort */ }
   }
   if (needCoin > 0 && videos.length > 0 && (money === null || money > 0)) {
     let added = 0;
     for (const v of videos) {
       if (added >= needCoin) break;
-      const cRes = await postJson(`${API_BASE}/x/web-interface/coin/add`, { aid: v.aid, multiply: 1, select_like: 1, cross_domain: 'true', csrf: auth.csrf }, `https://www.bilibili.com/video/${v.bvid || ''}`);
-      if (cRes.code === 0) { added += 1; coinedToday += 1; await sleepFn(1500); }
+      try {
+        const cRes = await postJson(`${API_BASE}/x/web-interface/coin/add`, { aid: v.aid, multiply: 1, select_like: 1, cross_domain: 'true', csrf: auth.csrf }, `https://www.bilibili.com/video/${v.bvid || ''}`);
+        if (cRes.code === 0) { added += 1; coinedToday += 1; await sleepFn(1500); }
+      } catch { /* best-effort */ }
     }
     if (added > 0) parts.push(`投币+${added}`);
   }

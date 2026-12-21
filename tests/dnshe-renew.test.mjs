@@ -104,16 +104,27 @@ test('dnshe-renew lists, renews expiring domains, skips never_expires/far/422, n
   assert.equal(uploadedBodies.length, 1);
   assert.doesNotMatch(uploadedBodies[0], /dnshe_key_secret|dnshe_sec_secret|egc_dnshe_secret/);
 
-  // Direct pushRemoteCache check also strips secrets
-  await pushRemoteCache({ env, storage, http: mockHttp }, { ...res, message: 'ok dnshe_key_secret' }, { total: 4, renewed: 1 }, nowMs);
+  // Direct pushRemoteCache check also strips API Key, API Secret, and sync code
+  await pushRemoteCache({ env, storage, http: mockHttp }, { ...res, message: 'ok dnshe_key_secret dnshe_sec_secret' }, { total: 4, renewed: 1 }, nowMs);
   assert.equal(uploadedBodies.length, 2);
-  assert.doesNotMatch(uploadedBodies[1], /egc_dnshe_secret/);
+  assert.doesNotMatch(uploadedBodies[1], /dnshe_key_secret|dnshe_sec_secret|egc_dnshe_secret/);
 
   // Cache validity + scheduled skip
   assert.equal(inspectDailyCacheValidity({ ok: true, date: 'bad' }, null, nowMs).isValid, false);
   const skip = await runScheduledCheckin({ env, storage, http: mockHttp }, { nowMs });
   assert.equal(skip.skipped, true);
   assert.equal(skip.reason, 'already_checked_in');
+
+  // Network error on list records ok:false and preserves prior lastSuccess
+  const prevSuccess = storage.getJSON('dnshe.last_success');
+  const netFail = await checkAndRenew(
+    { env, storage, http: { async get() { throw new Error('network down dnshe_key_secret'); } } },
+    { manual: true, nowMs: nowMs + 60_000 },
+  );
+  assert.equal(netFail.ok, false);
+  assert.equal(netFail.status, 'network_error');
+  assert.doesNotMatch(netFail.message, /dnshe_key_secret/);
+  assert.deepEqual(storage.getJSON('dnshe.last_success'), prevSuccess);
 
   // Virtual HTML status & JSON pages
   const savedNow = Date.now;

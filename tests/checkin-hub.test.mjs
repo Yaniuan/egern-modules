@@ -512,6 +512,22 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
   assert.equal(nullSnap.items[1].summary, '京东已签');
   assert.equal(nullSnap.items[2].summary, '淘宝已签');
   assert.doesNotMatch(JSON.stringify(storageNullAndSecret.getJSON('checkin_hub.remote_cache')), new RegExp(syncCode));
+
+  // 4) 新增模块的敏感字段（MUSIC_U / BDUSS）在 sanitizeText 中同样会被脱敏
+  const storageNewSecrets = createStorage({
+    'netease.cookies': { musicU: 'u' },
+    'netease.last_success': { ok: true, date: '2026-12-20', at: todayIso, message: 'err MUSIC_U=secret_mu_123' },
+    'tieba.bduss': 'b',
+    'tieba.last_success': { ok: true, date: '2026-12-20', at: todayIso, message: 'err BDUSS=secret_bd_456' },
+  });
+  const redactedSnap = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'netease-checkin,tieba-checkin' },
+    storage: storageNewSecrets,
+  }, nowMs);
+  const redactedJson = JSON.stringify(redactedSnap);
+  assert.doesNotMatch(redactedJson, /secret_mu_123|secret_bd_456/);
+  assert.match(redactedJson, /MUSIC_U=\*\*\*/);
+  assert.match(redactedJson, /BDUSS=\*\*\*/);
 });
 
 test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second-level dates, force refresh, and zero secret leaks', async () => {

@@ -276,7 +276,11 @@ async function backfillRemoteIfNeeded(ctx, lastSuccess, nowMs = Date.now()) {
 export async function pushRemoteCache(ctx, lastSuccess = null, lastStats = null, nowMs = Date.now()) {
   const config = getSyncConfig(ctx);
   if (!config || !ctx?.http || typeof ctx.http.post !== 'function') return { uploaded: false, reason: 'unconfigured' };
+  const auth = parseDnsheAuth(ctx);
   const cleanSuccess = sanitizeSyncSuccessRecord(lastSuccess, config.code);
+  if (cleanSuccess) {
+    cleanSuccess.message = redactSecrets(cleanSuccess.message, auth?.key, auth?.secret, config.code);
+  }
   const cleanStats = sanitizeSyncStats(lastStats);
   if (!cleanSuccess) return { uploaded: false, reason: 'empty_payload' };
   const payload = {
@@ -381,7 +385,13 @@ export async function checkAndRenew(ctx, options = {}) {
   const headers = { 'Content-Type': 'application/json', 'User-Agent': DEFAULT_USER_AGENT, 'X-API-Key': auth.key, 'X-API-Secret': auth.secret };
   const baseOpts = { headers, timeout: HTTP_TIMEOUT_MS, ...(policy ? { policy } : {}) };
 
-  const listResp = await ctx.http.get(`${API_BASE}&action=list&page=1&per_page=200`, baseOpts);
+  let listResp;
+  try {
+    listResp = await ctx.http.get(`${API_BASE}&action=list&page=1&per_page=200`, baseOpts);
+  } catch (err) {
+    const msg = redactSecrets(sanitizeMessage(err instanceof Error ? err.message : String(err)), auth.key, auth.secret);
+    return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `拉取域名列表异常：${msg}` }, { manual, notifyTitle: 'DNSHE 续期 · 网络异常' });
+  }
   const listStatus = Number(listResp?.status);
   const listJson = parseJsonSafe(await readBodyTextSafe(listResp)) || {};
   if (listStatus !== 200 || !listJson.success) {

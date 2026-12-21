@@ -56,7 +56,7 @@ scriptings:
   - http_request:
       name: "天翼云盘 · 网页触发立即签到"
       match: "^https://cloud\\.189\\.cn/__egern/checkin(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "http-checkin"
@@ -64,7 +64,7 @@ scriptings:
   - http_request:
       name: "天翼云盘 · 网页查看状态"
       match: "^https://cloud\\.189\\.cn/__egern/status(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "http-status"
@@ -72,7 +72,7 @@ scriptings:
   - http_request:
       name: "天翼云盘 · 捕获登录请求"
       match: "^https://(?:cloud\\.189\\.cn/(?!__egern/)|api\\.cloud\\.189\\.cn/|open\\.e\\.189\\.cn/)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "capture-request"
@@ -80,7 +80,7 @@ scriptings:
   - http_response:
       name: "天翼云盘 · 捕获登录响应"
       match: "^https://(?:cloud\\.189\\.cn/(?!__egern/)|api\\.cloud\\.189\\.cn/|open\\.e\\.189\\.cn/)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "capture-response"
@@ -88,28 +88,28 @@ scriptings:
   - schedule:
       name: "天翼云盘 · 每日签到"
       cron: "{{{CHECKIN_CRON}}}"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "checkin"
       timeout: 30
   - generic:
       name: "天翼云盘 · 登录态与签到状态"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "status"
       timeout: 10
   - generic:
       name: "天翼云盘 · 立即签到"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "checkin-manual"
       timeout: 30
   - generic:
       name: "天翼云盘 · 通知测试"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "notification-test"

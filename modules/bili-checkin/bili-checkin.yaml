@@ -54,7 +54,7 @@ scriptings:
   - http_request:
       name: "B站 · 网页触发立即执行"
       match: "^https://api\\.bilibili\\.com/__egern/checkin(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "http-checkin"
@@ -62,7 +62,7 @@ scriptings:
   - http_request:
       name: "B站 · 网页查看状态"
       match: "^https://api\\.bilibili\\.com/__egern/status(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "http-status"
@@ -70,7 +70,7 @@ scriptings:
   - http_request:
       name: "B站 · 捕获登录请求"
       match: "^https://(?:api\\.bilibili\\.com/(?!__egern/)|api\\.live\\.bilibili\\.com/|manga\\.bilibili\\.com/)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "capture-request"
@@ -78,28 +78,28 @@ scriptings:
   - schedule:
       name: "B站 · 每日任务"
       cron: "{{{CHECKIN_CRON}}}"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "checkin"
       timeout: 60
   - generic:
       name: "B站 · 登录态与签到状态"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "status"
       timeout: 10
   - generic:
       name: "B站 · 立即执行"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "checkin-manual"
       timeout: 60
   - generic:
       name: "B站 · 通知测试"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "notification-test"

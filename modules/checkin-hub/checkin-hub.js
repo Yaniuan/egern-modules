@@ -138,7 +138,7 @@ function sanitizeText(raw, fallback = '') {
   const text = String(raw ?? '').trim();
   if (!text) return fallback;
   return text
-    .replace(/(cookie2|sgcookie|unb|cookie17|skt|_m_h5_tk|_m_h5_tk_enc|_tb_token_|pt_key|pt_pin|userToken|access_token|refresh_token)\s*=\s*[^;\s]+/gi, '$1=***')
+    .replace(/(cookie2|sgcookie|unb|cookie17|skt|_m_h5_tk|_m_h5_tk_enc|_tb_token_|pt_key|pt_pin|userToken|access_token|refresh_token|SESSDATA|bili_jct|BDUSS|gsid|MUSIC_U|__csrf|accessToken|refreshToken|sessionKey|A2|PDDAccessToken|account_token)\s*=\s*[^;\s]+/gi, '$1=***')
     .slice(0, 80);
 }
 

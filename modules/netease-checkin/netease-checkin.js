@@ -688,27 +688,39 @@ export async function checkin(ctx, options = {}) {
   }
 
   let useMinimal = false;
-  let acc = await callWeapi(ctx, auth.cookies, '/weapi/nuser/account/get', {}, false);
-  let profile = acc?.profile || null;
-  if ((Number(acc?.code) !== 200 || !profile) && auth.cookies.fullCookie) {
-    const acc2 = await callWeapi(ctx, auth.cookies, '/weapi/nuser/account/get', {}, true);
-    if (Number(acc2?.code) === 200 && acc2?.profile) {
-      acc = acc2;
-      profile = acc2.profile;
-      useMinimal = true;
+  let acc;
+  let profile = null;
+  try {
+    acc = await callWeapi(ctx, auth.cookies, '/weapi/nuser/account/get', {}, false);
+    profile = acc?.profile || null;
+    if ((Number(acc?.code) !== 200 || !profile) && auth.cookies.fullCookie) {
+      const acc2 = await callWeapi(ctx, auth.cookies, '/weapi/nuser/account/get', {}, true);
+      if (Number(acc2?.code) === 200 && acc2?.profile) {
+        acc = acc2;
+        profile = acc2.profile;
+        useMinimal = true;
+      }
     }
+  } catch (err) {
+    return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `网络异常：${sanitizeMessage(err instanceof Error ? err.message : String(err))}` }, { manual, notifyTitle: '网易云音乐 · 网络异常' });
   }
   if (Number(acc?.code) !== 200 || !profile) {
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'auth_expired', message: `Cookie 已失效（code=${acc?.code ?? '?'}），请重新登录 music.163.com` }, { manual, notifyTitle: '网易云音乐 · 登录失效' });
   }
 
   const nickname = String(profile.nickname || '').trim().slice(0, 40);
-  const mobileRes = formatSignResult(await callWeapi(ctx, auth.cookies, '/weapi/point/dailyTask', { type: 0 }, useMinimal));
-  const webRaw = await callWeapi(ctx, auth.cookies, '/weapi/point/dailyTask', { type: 1 }, useMinimal);
+  let mobileRes;
+  let webRaw;
+  let ybRaw;
+  try {
+    mobileRes = formatSignResult(await callWeapi(ctx, auth.cookies, '/weapi/point/dailyTask', { type: 0 }, useMinimal));
+    webRaw = await callWeapi(ctx, auth.cookies, '/weapi/point/dailyTask', { type: 1 }, useMinimal);
+    ybRaw = await callWeapi(ctx, auth.cookies, '/weapi/pointmall/user/sign', {}, useMinimal);
+  } catch (err) {
+    return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `签到请求异常：${sanitizeMessage(err instanceof Error ? err.message : String(err))}` }, { manual, notifyTitle: '网易云音乐 · 网络异常' });
+  }
   const webParsed = formatSignResult(webRaw);
   const webDegraded = !webParsed.ok && Number(webRaw?.code) === 403;
-
-  const ybRaw = await callWeapi(ctx, auth.cookies, '/weapi/pointmall/user/sign', {}, useMinimal);
   let yunbeiOk = false;
   let yunbeiDone = false;
   let yunbeiNum = 0;

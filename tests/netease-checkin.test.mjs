@@ -161,4 +161,14 @@ test('netease-checkin captures MUSIC_U, falls back to minimal cookie, handles we
       assert.match(json, /Davflare/);
     }
   }
+
+  // Network error records ok:false without throwing or overwriting lastSuccess
+  const prevSuccess = storage.getJSON('netease.last_success');
+  const netFail = await checkin(
+    { env: {}, storage, http: { async post() { throw new Error('socket hang up'); } } },
+    { manual: true, nowMs: nowMs + 60_000 },
+  );
+  assert.equal(netFail.ok, false);
+  assert.equal(netFail.status, 'network_error');
+  assert.deepEqual(storage.getJSON('netease.last_success'), prevSuccess);
 });

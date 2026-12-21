@@ -40,7 +40,7 @@ scriptings:
   - http_request:
       name: "萤石 · 状态页与手动抓拍"
       match: "^http://ezviz-capture\\.egern/(?:status|capture)(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "http-status"
@@ -48,28 +48,28 @@ scriptings:
   - schedule:
       name: "萤石 · 定时抓拍"
       cron: "{{{CHECKIN_CRON}}}"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "capture"
       timeout: 30
   - generic:
       name: "萤石 · 抓拍状态"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "status"
       timeout: 10
   - generic:
       name: "萤石 · 立即抓拍"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "capture-manual"
       timeout: 30
   - generic:
       name: "萤石 · 通知测试"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "notification-test"

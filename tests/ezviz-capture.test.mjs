@@ -140,4 +140,15 @@ test('ezviz-capture fetches token -> device list -> capture, skips list with exp
       assert.match(json, /Davflare/);
     }
   }
+
+  // Network error records ok:false without throwing or overwriting lastSuccess
+  const prevSuccess = storage.getJSON('ezviz.last_success');
+  const netFail = await captureSnapshot(
+    { env, storage, http: { async post() { throw new Error('timeout ez_key_secret ez_sec_secret'); } } },
+    { manual: true, nowMs: nowMs + 120_000 },
+  );
+  assert.equal(netFail.ok, false);
+  assert.equal(netFail.status, 'network_error');
+  assert.doesNotMatch(netFail.message, /ez_key_secret|ez_sec_secret/);
+  assert.deepEqual(storage.getJSON('ezviz.last_success'), prevSuccess);
 });

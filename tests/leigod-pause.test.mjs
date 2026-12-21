@@ -147,4 +147,15 @@ test('leigod-pause captures token, handles noop/active->pause->verify/auth_expir
       assert.match(json, /Davflare/);
     }
   }
+
+  // Network error records ok:false without throwing or overwriting lastSuccess
+  const prevSuccess = storage.getJSON('leigod.last_success');
+  const netFail = await pauseAccount(
+    { env: {}, storage, http: { async post() { throw new Error('ECONNRESET tok_resp_secret'); } } },
+    { manual: true, nowMs: nowMs + 60_000 },
+  );
+  assert.equal(netFail.ok, false);
+  assert.equal(netFail.status, 'network_error');
+  assert.doesNotMatch(netFail.message, /tok_resp_secret/);
+  assert.deepEqual(storage.getJSON('leigod.last_success'), prevSuccess);
 });

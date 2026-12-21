@@ -425,7 +425,13 @@ export async function pauseAccount(ctx, options = {}) {
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'missing_auth', message: '未捕获到雷神 account_token，请开启 MITM 登录 leigod.com 或填写 LEIGOD_TOKEN' }, { manual, notifyTitle: '雷神暂停 · 缺少凭证', shouldNotify: true });
   }
 
-  const infoRes = await postLeigod(ctx, '/api/user/info', { account_token: token, lang: 'zh_CN' });
+  let infoRes;
+  try {
+    infoRes = await postLeigod(ctx, '/api/user/info', { account_token: token, lang: 'zh_CN' });
+  } catch (err) {
+    const errMsg = redactSecrets(sanitizeMessage(err instanceof Error ? err.message : String(err)), token);
+    return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `查询状态异常：${errMsg}` }, { manual, notifyTitle: '雷神暂停 · 网络异常', shouldNotify: true });
+  }
   if (String(infoRes?.code) !== '0') {
     const errMsg = redactSecrets(sanitizeMessage(infoRes?.msg || infoRes?.message || `错误码 ${infoRes?.code}`), token);
     const expired = /过期|token|登录|失效/i.test(errMsg);
@@ -439,7 +445,13 @@ export async function pauseAccount(ctx, options = {}) {
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: true, status: 'already_paused', message: '加速器已处于暂停状态，无需重复暂停' }, { manual, notifyTitle: '雷神加速器 · 已暂停', shouldNotify: manual || notifyOnNoop });
   }
 
-  const pauseRes = await postLeigod(ctx, '/api/user/pause', { account_token: token, lang: 'zh_CN' });
+  let pauseRes;
+  try {
+    pauseRes = await postLeigod(ctx, '/api/user/pause', { account_token: token, lang: 'zh_CN' });
+  } catch (err) {
+    const errMsg = redactSecrets(sanitizeMessage(err instanceof Error ? err.message : String(err)), token);
+    return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `暂停请求异常：${errMsg}` }, { manual, notifyTitle: '雷神暂停 · 网络异常', shouldNotify: true });
+  }
   const pMsg = redactSecrets(String(pauseRes?.msg || ''), token);
   const pauseOk = String(pauseRes?.code) === '0' || pMsg === 'OK';
   if (!pauseOk) {
@@ -450,7 +462,10 @@ export async function pauseAccount(ctx, options = {}) {
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'error', message: `暂停失败：${sanitizeMessage(pMsg || pauseRes?.code)}` }, { manual, notifyTitle: '雷神暂停失败', shouldNotify: true });
   }
 
-  const verifyRes = await postLeigod(ctx, '/api/user/info', { account_token: token, lang: 'zh_CN' });
+  let verifyRes = null;
+  try {
+    verifyRes = await postLeigod(ctx, '/api/user/info', { account_token: token, lang: 'zh_CN' });
+  } catch { /* best-effort verification */ }
   const verifiedPaused = String(verifyRes?.code) === '0' && String(verifyRes?.data?.pause_status_id) === '1';
   await writeJSON(ctx, KEYS.lastStats, { paused: verifiedPaused, pauseStatusId: String(verifyRes?.data?.pause_status_id ?? ''), lastPauseTime: toFiniteNumber(verifyRes?.data?.last_pause_time) });
   const message = verifiedPaused ? '已暂停计时，时长不再扣除' : '暂停接口已返回成功，建议在客户端确认状态';

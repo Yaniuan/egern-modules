@@ -549,7 +549,12 @@ export async function checkin(ctx, options = {}) {
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'missing_auth', message: '未捕获到天翼云盘授权（accessToken/refreshToken/sessionKey），请开启 MITM 访问 cloud.189.cn 或填写模块环境变量' }, { manual, notifyTitle: '天翼云盘签到 · 缺少授权' });
   }
 
-  const skRes = await resolveSessionKey(ctx, auth, nowMs);
+  let skRes;
+  try {
+    skRes = await resolveSessionKey(ctx, auth, nowMs);
+  } catch (err) {
+    return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'network_error', message: `网络异常：${sanitizeMessage(err instanceof Error ? err.message : String(err))}` }, { manual, notifyTitle: '天翼云盘签到 · 网络异常' });
+  }
   if (!skRes.ok) {
     return recordAndNotify(ctx, { at: atIso, date: dateStr, ok: false, status: 'auth_expired', message: `天翼云盘授权已失效：${skRes.error}` }, { manual, notifyTitle: '天翼云盘签到 · 授权失效' });
   }
@@ -558,7 +563,10 @@ export async function checkin(ctx, options = {}) {
   const getOpts = { headers: { 'User-Agent': DEFAULT_USER_AGENT, Accept: 'application/json;charset=UTF-8', Referer: `${WEB_URL}/web/main/` }, timeout: HTTP_TIMEOUT_MS, ...(policy ? { policy } : {}) };
   const apiGet = async (host, path, params = {}) => parseJsonSafe(await readBodyTextSafe(await ctx.http.get(`${host}${path}?${encodeQuery({ ...params, sessionKey: skRes.sessionKey })}`, getOpts))) || {};
 
-  let size = readSize(await apiGet(WEB_URL, '/api/portal/getUserSizeInfo.action'));
+  let size = { usedBytes: 0, totalBytes: 0 };
+  try {
+    size = readSize(await apiGet(WEB_URL, '/api/portal/getUserSizeInfo.action'));
+  } catch { /* best-effort initial size query */ }
   let bonusMb = 0;
   let status = 'success';
   const parts = [];

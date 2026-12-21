@@ -3,12 +3,13 @@ const SYNC_SCHEMA_VERSION = 1;
 const SYNC_HTTP_TIMEOUT_MS = 8000;
 const REMOTE_CACHE_KEY = 'checkin_hub.remote_cache';
 const DEFAULT_RANDOM_WINDOW = '08-11';
-const DEFAULT_TITLE = '每日签到总览';
+const DEFAULT_TITLE = '综合任务总览';
 const VIRTUAL_STATUS_URL = 'http://checkin-hub.egern/status';
 const VIRTUAL_REFRESH_URL = 'http://checkin-hub.egern/refresh';
 
 const SETTINGS = {
   modules: 'CHECKIN_HUB_MODULES',
+  utilityModules: 'CHECKIN_HUB_UTILITY_MODULES',
   title: 'CHECKIN_HUB_TITLE',
   syncCode: 'CHECKIN_HUB_SYNC_CODE',
   syncUrl: 'CHECKIN_HUB_SYNC_URL',
@@ -27,6 +28,12 @@ const DEFAULT_MODULES = [
   'weibo-checkin',
   'cloud189-checkin',
   'netease-checkin',
+];
+
+const DEFAULT_UTILITY_MODULES = [
+  'dnshe-renew',
+  'leigod-pause',
+  'ezviz-capture',
 ];
 
 function formatUtc8(ms) {
@@ -505,6 +512,119 @@ const MODULE_REGISTRY = {
   },
 };
 
+const UTILITY_REGISTRY = {
+  'dnshe-renew': {
+    id: 'dnshe-renew',
+    category: 'utility',
+    name: 'DNSHE 续期',
+    statusUrl: 'http://dnshe-renew.egern/status',
+    actionUrl: 'http://dnshe-renew.egern/renew',
+    actionLabel: '检查续期',
+    keys: {
+      lastSuccess: 'dnshe.last_success',
+      lastResult: 'dnshe.last_result',
+      lastStats: 'dnshe.last_stats',
+      dailyPlan: 'dnshe.daily_plan',
+    },
+    evaluate(stats, lastSuccess, lastResult, _hasAuth, timeShort) {
+      const total = toFiniteNumber(stats?.total);
+      const renewed = toFiniteNumber(stats?.renewed);
+      const minDaysLeft = toFiniteNumber(stats?.minDaysLeft);
+      let summary = '--';
+      if (total !== null && minDaysLeft !== null) {
+        summary = `${total}域名·最短${minDaysLeft}天`;
+      } else if (total !== null && renewed !== null && renewed > 0) {
+        summary = `${total}域名·续期${renewed}`;
+      } else if (total !== null) {
+        summary = `${total}域名`;
+      } else if (lastSuccess?.message) {
+        summary = shortenMessage(lastSuccess.message);
+      } else if (timeShort !== '--') {
+        summary = timeShort;
+      }
+
+      if (lastResult && lastResult.ok === false) {
+        if (lastResult.status === 'missing_auth') return { tone: 'error', shortStatus: '未配置', statusLabel: '未配置', summary };
+        if (lastResult.status === 'auth_expired') return { tone: 'error', shortStatus: '凭据失效', statusLabel: '凭据失效', summary };
+        return { tone: 'error', shortStatus: '失败', statusLabel: '失败', summary };
+      }
+      if (!lastSuccess) return { tone: 'warn', shortStatus: '未运行', statusLabel: '未运行', summary: '--' };
+      if (minDaysLeft !== null && minDaysLeft <= 7) return { tone: 'warn', shortStatus: '临期', statusLabel: '临期', summary };
+      if (renewed !== null && renewed > 0) return { tone: 'ok', shortStatus: '已续期', statusLabel: '已续期', summary };
+      return { tone: 'ok', shortStatus: '正常', statusLabel: '正常', summary };
+    },
+  },
+  'leigod-pause': {
+    id: 'leigod-pause',
+    category: 'utility',
+    name: '雷神暂停',
+    statusUrl: 'https://webapi.leigod.com/__egern/status',
+    actionUrl: 'https://webapi.leigod.com/__egern/pause',
+    actionLabel: '立即暂停',
+    keys: {
+      lastSuccess: 'leigod.last_success',
+      lastResult: 'leigod.last_result',
+      lastStats: 'leigod.last_stats',
+      authUpdatedAt: 'leigod.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      return Boolean(await storageGet(ctx, 'leigod.account_token', ''));
+    },
+    evaluate(stats, lastSuccess, lastResult, hasAuth, timeShort) {
+      let summary = '--';
+      if (stats?.paused === true) {
+        summary = timeShort !== '--' ? `已暂停 · ${timeShort}` : '已暂停';
+      } else if (stats?.paused === false) {
+        summary = timeShort !== '--' ? `待确认 · ${timeShort}` : '待确认';
+      } else if (lastSuccess?.message) {
+        summary = shortenMessage(lastSuccess.message);
+      }
+
+      if (lastResult && lastResult.ok === false) {
+        if (lastResult.status === 'missing_auth') return { tone: 'error', shortStatus: '未配置', statusLabel: '未配置', summary };
+        if (lastResult.status === 'auth_expired') return { tone: 'error', shortStatus: '凭据失效', statusLabel: '凭据失效', summary };
+        return { tone: 'error', shortStatus: '失败', statusLabel: '失败', summary };
+      }
+      if (!lastSuccess) {
+        if (!hasAuth) return { tone: 'error', shortStatus: '未配置', statusLabel: '未配置', summary: '--' };
+        return { tone: 'warn', shortStatus: '未运行', statusLabel: '未运行', summary: '--' };
+      }
+      if (stats?.paused === false || lastSuccess.status === 'pause_requested') {
+        return { tone: 'warn', shortStatus: '待确认', statusLabel: '待确认', summary };
+      }
+      return { tone: 'ok', shortStatus: '已暂停', statusLabel: '已暂停', summary };
+    },
+  },
+  'ezviz-capture': {
+    id: 'ezviz-capture',
+    category: 'utility',
+    name: '萤石抓拍',
+    statusUrl: 'http://ezviz-capture.egern/status',
+    actionUrl: 'http://ezviz-capture.egern/capture',
+    actionLabel: '立即抓拍',
+    keys: {
+      lastSuccess: 'ezviz.last_success',
+      lastResult: 'ezviz.last_result',
+      lastStats: 'ezviz.last_stats',
+    },
+    evaluate(stats, lastSuccess, lastResult, _hasAuth, timeShort) {
+      const serial = typeof stats?.serial === 'string' && stats.serial.trim() ? stats.serial.trim() : '';
+      const summary = lastSuccess
+        ? `${serial || '摄像头'} · ${timeShort !== '--' ? timeShort : '已抓拍'}`
+        : '--';
+
+      if (lastResult && lastResult.ok === false) {
+        if (lastResult.status === 'missing_auth') return { tone: 'error', shortStatus: '未配置', statusLabel: '未配置', summary };
+        if (lastResult.status === 'auth_expired') return { tone: 'error', shortStatus: '凭据失效', statusLabel: '凭据失效', summary };
+        if (lastResult.status === 'no_online_device') return { tone: 'warn', shortStatus: '离线', statusLabel: '离线', summary };
+        return { tone: 'error', shortStatus: '失败', statusLabel: '失败', summary };
+      }
+      if (!lastSuccess) return { tone: 'warn', shortStatus: '未运行', statusLabel: '未运行', summary: '--' };
+      return { tone: 'ok', shortStatus: '已抓拍', statusLabel: '已抓拍', summary };
+    },
+  },
+};
+
 export function parseEnabledModules(raw) {
   const input = String(raw || '').trim();
   const list = input ? input.split(/[,，\s]+/) : DEFAULT_MODULES;
@@ -519,10 +639,41 @@ export function parseEnabledModules(raw) {
   return out.length > 0 ? out : [...DEFAULT_MODULES];
 }
 
+export function parseUtilityModules(raw) {
+  const input = String(raw ?? '').trim();
+  if (!input) return [...DEFAULT_UTILITY_MODULES];
+  if (/^(?:none|off|false|0|-)$/i.test(input)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of input.split(/[,，\s]+/)) {
+    const id = item.trim().toLowerCase();
+    if (!id || seen.has(id) || !UTILITY_REGISTRY[id]) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+function isRemoteCacheEntryPresent(entry) {
+  return Boolean(
+    entry
+    && typeof entry === 'object'
+    && (entry.synced === true || entry.lastSuccess || entry.hasAuth || entry.updatedAt),
+  );
+}
+
+function hasLocalCheckinData(local) {
+  return Boolean(local && (local.hasAuth || local.lastSuccess || local.lastResult || local.dailyPlan));
+}
+
+function hasLocalUtilityData(local) {
+  return Boolean(local && (local.hasAuth || local.lastSuccess || local.lastResult));
+}
+
 function sanitizeCachedStats(stats) {
   if (!stats || typeof stats !== 'object' || Array.isArray(stats)) return null;
   const out = {};
-  for (const key of ['memberPoint', 'yearSignInCount', 'jingBeans', 'jingBeanValue', 'point', 'days', 'lightCur', 'lightTarget', 'amount', 'cashValue', 'hongbaoValue', 'coinAmount', 'level', 'money', 'total', 'signed', 'already', 'bonusMb', 'usedBytes', 'totalBytes', 'yunbeiNum', 'yunbeiDone']) {
+  for (const key of ['memberPoint', 'yearSignInCount', 'jingBeans', 'jingBeanValue', 'point', 'days', 'lightCur', 'lightTarget', 'amount', 'cashValue', 'hongbaoValue', 'coinAmount', 'level', 'money', 'total', 'signed', 'already', 'bonusMb', 'usedBytes', 'totalBytes', 'yunbeiNum', 'yunbeiDone', 'renewed', 'skipped', 'failed', 'minDaysLeft', 'paused', 'pauseStatusId', 'lastPauseTime', 'serial', 'channelNo']) {
     if (stats[key] !== undefined && stats[key] !== null && stats[key] !== '') {
       out[key] = stats[key];
     }
@@ -566,8 +717,11 @@ async function fetchRemoteModuleSummary(ctx, syncConfig, moduleId) {
       timeout: SYNC_HTTP_TIMEOUT_MS,
     });
     const status = Number(resp?.status);
-    if (status === 401 || status === 403) {
+    if (status === 401) {
       return { ok: false, unauthorized: true, reason: 'unauthorized' };
+    }
+    if (status === 403) {
+      return { ok: false, unauthorized: false, forbidden: true, reason: 'forbidden' };
     }
     if (!(status >= 200 && status < 300)) {
       return { ok: false, unauthorized: false, reason: status === 404 ? 'not_found' : `http_${status || 'error'}` };
@@ -704,11 +858,50 @@ function mergeItemState(spec, local, remoteCached, nowMs) {
   };
 }
 
+function mergeUtilityItemState(spec, local, remoteCached, nowMs) {
+  const todayDate = formatUtc8(nowMs).slice(0, 10);
+  const localSuccess = normalizeUsableSuccessRecord(local.lastSuccess);
+  const remoteSuccess = normalizeUsableSuccessRecord(remoteCached?.lastSuccess);
+  const useRemote = Boolean(remoteSuccess && (!localSuccess || getRecordTimestampMs(remoteSuccess) > getRecordTimestampMs(localSuccess)));
+
+  const effectiveSuccess = useRemote ? remoteSuccess : localSuccess;
+  const effectiveStats = useRemote
+    ? (remoteCached?.lastStats || local.lastStats)
+    : (local.lastStats || remoteCached?.lastStats || null);
+  const successAtMs = getRecordTimestampMs(effectiveSuccess);
+  const successDate = Number.isFinite(successAtMs) ? formatUtc8(successAtMs).slice(0, 10) : '';
+  const timeShort = Number.isFinite(successAtMs)
+    ? (successDate === todayDate ? formatUtc8(successAtMs).slice(11) : formatUtc8(successAtMs).slice(5))
+    : '--';
+
+  const effectiveLastResult = local.lastResult && local.lastResult.ok === false
+    ? (!effectiveSuccess || (Date.parse(local.lastResult.at || '') || 0) >= successAtMs ? local.lastResult : null)
+    : local.lastResult;
+
+  const evalRes = spec.evaluate(effectiveStats, effectiveSuccess, effectiveLastResult, Boolean(local.hasAuth), timeShort);
+  return {
+    id: spec.id,
+    category: 'utility',
+    name: spec.name,
+    tone: evalRes.tone,
+    shortStatus: evalRes.shortStatus,
+    statusLabel: evalRes.statusLabel,
+    summary: evalRes.summary,
+    timeShort,
+    dataTimeSeconds: formatUtc8Seconds(successAtMs) || successDate || '--',
+    statusUrl: spec.statusUrl || '',
+    actionUrl: spec.actionUrl || '',
+    actionLabel: spec.actionLabel || '立即执行',
+    source: useRemote ? 'remote' : (localSuccess ? 'local' : 'none'),
+  };
+}
+
 export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}) {
   const forceRefresh = Boolean(options?.forceRefresh);
   const title = getEnvString(ctx, SETTINGS.title) || DEFAULT_TITLE;
   const randomWindow = parseRandomWindow(getEnvString(ctx, SETTINGS.randomWindow)).key;
   const enabledIds = parseEnabledModules(getEnvString(ctx, SETTINGS.modules));
+  const utilityIds = parseUtilityModules(ctx?.env?.[SETTINGS.utilityModules]);
   const syncConfig = getSyncConfig(ctx);
   const remoteCache = await readJSON(ctx, REMOTE_CACHE_KEY, {}) || {};
   const nextRemoteCache = { ...remoteCache };
@@ -726,22 +919,48 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
     ]);
     const authUpdatedAtMs = authUpdatedAtRaw ? Date.parse(authUpdatedAtRaw) : NaN;
     const localValidity = inspectDailyCacheValidity(lastSuccess, lastResult, nowMs);
+    const hasRemoteRecord = isRemoteCacheEntryPresent(remoteCache[id]);
     const remoteValidToday = inspectDailyCacheValidity(remoteCache[id]?.lastSuccess, null, nowMs).isValid;
     return {
       id,
       spec,
+      hasRemoteRecord,
       remoteValidToday,
       local: { lastSuccess, lastResult, lastStats, dailyPlan, hasAuth, authUpdatedAtMs, localAuthExpired, localValidity },
     };
   }));
 
-  const anyRemoteValidToday = localStates.some((entry) => entry.remoteValidToday);
+  const utilityStates = await Promise.all(utilityIds.map(async (id) => {
+    const spec = UTILITY_REGISTRY[id];
+    const [lastSuccess, lastResult, lastStats, hasAuth] = await Promise.all([
+      readJSON(ctx, spec.keys.lastSuccess, null),
+      readJSON(ctx, spec.keys.lastResult, null),
+      spec.keys.lastStats ? readJSON(ctx, spec.keys.lastStats, null) : Promise.resolve(null),
+      typeof spec.hasLocalAuth === 'function' ? spec.hasLocalAuth(ctx) : Promise.resolve(false),
+    ]);
+    const hasRemoteRecord = isRemoteCacheEntryPresent(remoteCache[id]);
+    const hasLocalSuccess = Boolean(normalizeUsableSuccessRecord(lastSuccess));
+    const hasRemoteSuccess = Boolean(normalizeUsableSuccessRecord(remoteCache[id]?.lastSuccess));
+    return {
+      id,
+      spec,
+      hasRemoteRecord,
+      hasLocalSuccess,
+      hasRemoteSuccess,
+      local: { lastSuccess, lastResult, lastStats, hasAuth },
+    };
+  }));
+
   let syncStatus = syncConfig ? 'empty' : 'disabled';
   let remoteCacheDirty = false;
   if (syncConfig && ctx?.http && typeof ctx.http.get === 'function') {
-    const targets = forceRefresh
+    const checkinTargets = forceRefresh
       ? localStates
-      : localStates.filter((entry) => !entry.local.localValidity.isValid && !entry.remoteValidToday);
+      : localStates.filter((entry) => !entry.hasRemoteRecord || (!entry.local.localValidity.isValid && !entry.remoteValidToday));
+    const utilityTargets = forceRefresh
+      ? utilityStates
+      : utilityStates.filter((entry) => !entry.hasRemoteRecord || (!entry.hasLocalSuccess && !entry.hasRemoteSuccess));
+    const targets = [...checkinTargets, ...utilityTargets];
     if (targets.length === 0) {
       syncStatus = 'synced';
     } else {
@@ -759,13 +978,18 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
         } else if (res.ok) {
           anySuccess = true;
           nextRemoteCache[id] = {
+            synced: true,
             lastSuccess: res.lastSuccess,
             lastStats: res.lastStats,
             hasAuth: res.hasAuth,
             updatedAt: res.updatedAt,
           };
           remoteCacheDirty = true;
-        } else if (res.reason === 'not_found') {
+        } else if (res.reason === 'not_found' || res.forbidden) {
+          if (Object.prototype.hasOwnProperty.call(nextRemoteCache, id)) {
+            delete nextRemoteCache[id];
+            remoteCacheDirty = true;
+          }
           anyNotFound = true;
         } else {
           anyError = true;
@@ -774,6 +998,8 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
       if (remoteCacheDirty) {
         await writeJSON(ctx, REMOTE_CACHE_KEY, nextRemoteCache);
       }
+      const anyRemoteCached = localStates.some((entry) => isRemoteCacheEntryPresent(nextRemoteCache[entry.id]))
+        || utilityStates.some((entry) => isRemoteCacheEntryPresent(nextRemoteCache[entry.id]));
       if (anyUnauthorized) {
         syncStatus = 'unauthorized';
       } else if (anySuccess) {
@@ -781,14 +1007,21 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
       } else if (anyError) {
         syncStatus = 'error';
       } else if (anyNotFound) {
-        syncStatus = anyRemoteValidToday ? 'synced' : 'empty';
+        syncStatus = anyRemoteCached ? 'synced' : 'empty';
       } else {
-        syncStatus = anyRemoteValidToday ? 'synced' : 'disabled';
+        syncStatus = anyRemoteCached ? 'synced' : 'disabled';
       }
     }
   }
 
-  const items = localStates.map((entry) => mergeItemState(entry.spec, entry.local, nextRemoteCache[entry.id], nowMs));
+  const visibleLocalStates = syncConfig
+    ? localStates.filter((entry) => isRemoteCacheEntryPresent(nextRemoteCache[entry.id]))
+    : localStates.filter((entry) => hasLocalCheckinData(entry.local));
+  const visibleUtilityStates = syncConfig
+    ? utilityStates.filter((entry) => isRemoteCacheEntryPresent(nextRemoteCache[entry.id]))
+    : utilityStates.filter((entry) => hasLocalUtilityData(entry.local));
+
+  const items = visibleLocalStates.map((entry) => mergeItemState(entry.spec, entry.local, nextRemoteCache[entry.id], nowMs));
   const totalCount = items.length;
   const checkedInCount = items.filter((item) => item.checkedInToday).length;
   const failedCount = items.filter((item) => item.tone === 'error').length;
@@ -800,7 +1033,10 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
 
   let dataStatusLabel = '未捕获';
   let dataStatusTone = 'error';
-  if (totalCount > 0 && validDataCount === totalCount) {
+  if (totalCount === 0) {
+    dataStatusLabel = '暂无模块';
+    dataStatusTone = 'warn';
+  } else if (validDataCount === totalCount) {
     dataStatusLabel = '凭据有效';
     dataStatusTone = 'ok';
   } else if (expiredDataCount > 0) {
@@ -813,11 +1049,28 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
 
   let badgeLabel = `${checkedInCount}/${totalCount} 已签`;
   let badgeTone = 'warn';
-  if (allDone) {
+  if (totalCount === 0) {
+    badgeLabel = '暂无模块';
+    badgeTone = (syncStatus === 'unauthorized' || syncStatus === 'error') ? 'error' : 'warn';
+  } else if (allDone) {
     badgeTone = 'ok';
   } else if (failedCount > 0) {
     badgeTone = 'error';
     badgeLabel = `${checkedInCount}/${totalCount} · ${failedCount}异常`;
+  }
+
+  const utilityItems = visibleUtilityStates.map((entry) => mergeUtilityItemState(entry.spec, entry.local, nextRemoteCache[entry.id], nowMs));
+  const utilityTotalCount = utilityItems.length;
+  const utilityOkCount = utilityItems.filter((item) => item.tone === 'ok').length;
+  const utilityErrorCount = utilityItems.filter((item) => item.tone === 'error').length;
+  const utilityWarnCount = utilityItems.filter((item) => item.tone === 'warn').length;
+  let utilityBadgeLabel = `${utilityOkCount}/${utilityTotalCount} 正常`;
+  let utilityBadgeTone = 'warn';
+  if (utilityTotalCount > 0 && utilityOkCount === utilityTotalCount) {
+    utilityBadgeTone = 'ok';
+  } else if (utilityErrorCount > 0) {
+    utilityBadgeTone = 'error';
+    utilityBadgeLabel = `${utilityOkCount}/${utilityTotalCount} · ${utilityErrorCount}异常`;
   }
 
   return {
@@ -841,6 +1094,13 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
     badgeLabel,
     badgeTone,
     items,
+    utilityItems,
+    utilityTotalCount,
+    utilityOkCount,
+    utilityErrorCount,
+    utilityWarnCount,
+    utilityBadgeLabel,
+    utilityBadgeTone,
   };
 }
 
@@ -934,15 +1194,78 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
   const mutedFg = { light: '#9CA3AF', dark: '#6B7280' };
   const accentFg = { light: '#2563EB', dark: '#60A5FA' };
 
+  const hasItems = Array.isArray(snap.items) && snap.items.length > 0;
+  const hasUtils = Array.isArray(snap.utilityItems) && snap.utilityItems.length > 0;
+  const utilBadgeTone = TONES[snap.utilityBadgeTone] || TONES.warn;
+  const emptyHintMap = {
+    unauthorized: 'Davflare 授权未通过',
+    error: 'Davflare 同步请求失败',
+    disabled: '未配置同步，暂无本地模块',
+  };
+  const emptyHint = emptyHintMap[snap.syncStatus] || '暂无已接入 Davflare 的模块';
+
   if (family === 'accessoryInline') {
+    if (!hasItems && hasUtils) {
+      return {
+        type: 'widget',
+        refreshAfter,
+        children: [makeText(`工具 ${snap.utilityBadgeLabel}`, { size: 'caption1', weight: 'medium' }, primaryFg)],
+      };
+    }
+    if (!hasItems) {
+      return {
+        type: 'widget',
+        refreshAfter,
+        children: [makeText('暂无模块', { size: 'caption1', weight: 'medium' }, primaryFg)],
+      };
+    }
+    const utilSuffix = snap.utilityTotalCount > 0 ? ` · 工具${snap.utilityOkCount}/${snap.utilityTotalCount}` : '';
     return {
       type: 'widget',
       refreshAfter,
-      children: [makeText(`签到 · ${snap.badgeLabel}`, { size: 'caption1', weight: 'medium' }, primaryFg)],
+      children: [makeText(`签到 ${snap.badgeLabel}${utilSuffix}`, { size: 'caption1', weight: 'medium' }, primaryFg)],
     };
   }
 
   if (family === 'accessoryCircular') {
+    if (!hasItems && hasUtils) {
+      return {
+        type: 'widget',
+        refreshAfter,
+        padding: 4,
+        children: [
+          {
+            type: 'stack',
+            direction: 'column',
+            alignItems: 'center',
+            gap: 1,
+            children: [
+              makeText('工具', { size: 10, weight: 'bold' }, accentFg),
+              makeText(`${snap.utilityOkCount}/${snap.utilityTotalCount}`, { size: 13, weight: 'bold', family: 'Menlo' }, utilBadgeTone.fg),
+            ],
+          },
+        ],
+      };
+    }
+    if (!hasItems) {
+      return {
+        type: 'widget',
+        refreshAfter,
+        padding: 4,
+        children: [
+          {
+            type: 'stack',
+            direction: 'column',
+            alignItems: 'center',
+            gap: 1,
+            children: [
+              makeText('总览', { size: 10, weight: 'bold' }, accentFg),
+              makeText('0', { size: 13, weight: 'bold', family: 'Menlo' }, badgeTone.fg),
+            ],
+          },
+        ],
+      };
+    }
     return {
       type: 'widget',
       refreshAfter,
@@ -963,7 +1286,71 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
   }
 
   if (family === 'accessoryRectangular') {
-    const compactRows = snap.items.slice(0, 4).map((item) => {
+    if (!hasItems && hasUtils) {
+      const utilRows = snap.utilityItems.slice(0, 4).map((item) => {
+        const tone = TONES[item.tone] || TONES.warn;
+        return {
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          gap: 3,
+          children: [
+            makeDot(tone.fg, 5),
+            makeFixedTextCell(item.name, 54, { size: 9.5, weight: 'medium' }, primaryFg, 'left'),
+            { type: 'spacer' },
+            makeFixedTextCell(item.shortStatus, 38, { size: 9.5, weight: 'semibold', family: 'Menlo' }, tone.fg, 'right'),
+          ],
+        };
+      });
+      return {
+        type: 'widget',
+        refreshAfter,
+        padding: 5,
+        gap: 2,
+        children: [
+          {
+            type: 'stack',
+            direction: 'row',
+            alignItems: 'center',
+            gap: 4,
+            children: [
+              makeText(snap.title, { size: 10.5, weight: 'bold' }, primaryFg),
+              { type: 'spacer' },
+              makeText(snap.utilityBadgeLabel, { size: 9.5, weight: 'semibold' }, utilBadgeTone.fg),
+            ],
+          },
+          ...utilRows,
+        ],
+      };
+    }
+    if (!hasItems) {
+      return {
+        type: 'widget',
+        refreshAfter,
+        padding: 5,
+        gap: 2,
+        children: [
+          {
+            type: 'stack',
+            direction: 'row',
+            alignItems: 'center',
+            gap: 4,
+            children: [
+              makeText(snap.title, { size: 10.5, weight: 'bold' }, primaryFg),
+              { type: 'spacer' },
+              makeText(snap.badgeLabel, { size: 9.5, weight: 'semibold' }, badgeTone.fg),
+            ],
+          },
+          {
+            type: 'stack',
+            direction: 'row',
+            alignItems: 'center',
+            children: [makeText(emptyHint, { size: 9.5 }, secondaryFg)],
+          },
+        ],
+      };
+    }
+    const compactRows = snap.items.slice(0, hasUtils ? 3 : 4).map((item) => {
       const tone = TONES[item.tone] || TONES.warn;
       const dataTone = TONES[item.dataStatusTone] || TONES.warn;
       return {
@@ -980,6 +1367,20 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
         ],
       };
     });
+    const utilSummaryRow = hasUtils
+      ? [{
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          gap: 3,
+          children: [
+            makeDot(utilBadgeTone.fg, 5),
+            makeFixedTextCell('工具任务', 42, { size: 9.5, weight: 'medium' }, secondaryFg, 'left'),
+            { type: 'spacer' },
+            makeText(snap.utilityBadgeLabel, { size: 9.5, weight: 'semibold', family: 'Menlo' }, utilBadgeTone.fg, { textAlign: 'right' }),
+          ],
+        }]
+      : [];
     return {
       type: 'widget',
       refreshAfter,
@@ -998,6 +1399,7 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
           ],
         },
         ...compactRows,
+        ...utilSummaryRow,
       ],
     };
   }
@@ -1006,6 +1408,8 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
   const isLarge = family === 'systemLarge' || family === 'systemExtraLarge';
   const widgetBg = { light: '#F6F7FB', dark: '#14161A' };
   const cardBg = { light: '#FFFFFF', dark: '#1E2229' };
+  const headerBadgeLabel = (!hasItems && hasUtils) ? snap.utilityBadgeLabel : snap.badgeLabel;
+  const headerBadgeTone = (!hasItems && hasUtils) ? utilBadgeTone : badgeTone;
 
   const header = {
     type: 'stack',
@@ -1021,7 +1425,7 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
         height: isSmall ? 12 : (isLarge ? 16 : 14),
       },
       makeText(
-        isSmall ? '签到总览' : snap.title,
+        isSmall ? '任务总览' : snap.title,
         { size: isSmall ? 11.5 : (isLarge ? 15 : 13.5), weight: 'bold' },
         primaryFg,
       ),
@@ -1032,9 +1436,9 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
         alignItems: 'center',
         padding: isLarge ? [3, 8, 3, 8] : [2, 6, 2, 6],
         borderRadius: 999,
-        backgroundColor: badgeTone.bg,
+        backgroundColor: headerBadgeTone.bg,
         children: [
-          makeText(snap.badgeLabel, { size: isLarge ? 11 : 10, weight: 'semibold' }, badgeTone.fg),
+          makeText(headerBadgeLabel, { size: isLarge ? 11 : 10, weight: 'semibold' }, headerBadgeTone.fg),
         ],
       },
     ],
@@ -1086,15 +1490,92 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
     };
   });
 
-  const body = {
-    type: 'stack',
-    direction: 'column',
-    gap: isSmall ? 5 : (isLarge ? 11 : 7),
-    padding: isSmall ? [7, 8, 7, 8] : (isLarge ? [12, 14, 12, 14] : [8, 11, 8, 11]),
-    borderRadius: 12,
-    backgroundColor: cardBg,
-    children: rows,
-  };
+  const bodyChildren = [];
+  if (hasItems) {
+    bodyChildren.push({
+      type: 'stack',
+      direction: 'column',
+      gap: isSmall ? 5 : (isLarge ? 9 : 6),
+      padding: isSmall ? [7, 8, 7, 8] : (isLarge ? [10, 14, 10, 14] : [7, 11, 7, 11]),
+      borderRadius: 12,
+      backgroundColor: cardBg,
+      children: rows,
+    });
+  } else if (!hasUtils) {
+    bodyChildren.push({
+      type: 'stack',
+      direction: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: isSmall ? [10, 8, 10, 8] : (isLarge ? [18, 14, 18, 14] : [14, 11, 14, 11]),
+      borderRadius: 12,
+      backgroundColor: cardBg,
+      children: [makeText(emptyHint, { size: isSmall ? 10 : (isLarge ? 12.5 : 11.5), weight: 'medium' }, secondaryFg, { textAlign: 'center', maxLines: 2 })],
+    });
+  }
+
+  const utilitySectionChildren = [];
+  if (hasUtils) {
+    if (isSmall) {
+      utilitySectionChildren.push({
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        padding: [5, 8, 5, 8],
+        borderRadius: 10,
+        backgroundColor: cardBg,
+        children: [
+          makeDot(utilBadgeTone.fg, 6),
+          makeFixedTextCell('工具', 30, { size: 9.5, weight: 'semibold' }, secondaryFg, 'left'),
+          { type: 'spacer' },
+          makeText(snap.utilityBadgeLabel, { size: 9.5, weight: 'semibold', family: 'Menlo' }, utilBadgeTone.fg, { textAlign: 'right' }),
+        ],
+      });
+    } else {
+      const utilityRows = snap.utilityItems.map((item) => {
+        const tone = TONES[item.tone] || TONES.warn;
+        return {
+          type: 'stack',
+          direction: 'row',
+          alignItems: 'center',
+          gap: isLarge ? 8 : 6,
+          children: [
+            makeDot(tone.fg, isLarge ? 8 : 7),
+            makeFixedTextCell(item.name, isLarge ? 62 : 54, { size: isLarge ? 12.5 : 11.5, weight: 'semibold' }, primaryFg, 'left'),
+            { type: 'spacer' },
+            makeText(item.summary, { size: isLarge ? 11.5 : 10, family: 'Menlo' }, secondaryFg, { textAlign: 'right' }),
+            makeFixedPill(
+              item.shortStatus,
+              isLarge ? 58 : 48,
+              { size: isLarge ? 10.5 : 9.5, weight: 'semibold', family: 'Menlo' },
+              tone,
+              isLarge ? [2, 4, 2, 4] : [1.5, 3, 1.5, 3],
+            ),
+          ],
+        };
+      });
+      utilitySectionChildren.push({
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        padding: [0, 4, 0, 4],
+        children: [
+          makeText('工具与自动化', { size: isLarge ? 11.5 : 10, weight: 'semibold' }, secondaryFg),
+          { type: 'spacer' },
+          makeText(snap.utilityBadgeLabel, { size: isLarge ? 10.5 : 9.5, weight: 'semibold', family: 'Menlo' }, utilBadgeTone.fg, { textAlign: 'right' }),
+        ],
+      });
+      utilitySectionChildren.push({
+        type: 'stack',
+        direction: 'column',
+        gap: isLarge ? 8 : 5,
+        padding: isLarge ? [10, 14, 10, 14] : [7, 11, 7, 11],
+        borderRadius: 12,
+        backgroundColor: cardBg,
+        children: utilityRows,
+      });
+    }
+  }
 
   const syncHintMap = {
     synced: { full: 'Davflare 已同步', compact: '已同步' },
@@ -1124,9 +1605,9 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
     type: 'widget',
     refreshAfter,
     padding: isSmall ? [9, 10, 9, 10] : (isLarge ? 14 : [10, 14, 10, 14]),
-    gap: isSmall ? 5 : (isLarge ? 10 : 6),
+    gap: isSmall ? 5 : (isLarge ? 8 : 5),
     backgroundColor: widgetBg,
-    children: [header, body, { type: 'spacer' }, footer],
+    children: [header, ...bodyChildren, ...utilitySectionChildren, { type: 'spacer' }, footer],
   };
 }
 
@@ -1195,6 +1676,56 @@ function renderHubHtmlPage(snap) {
     </div>`;
   }).join('');
 
+  const utilityCardsHtml = (snap.utilityItems || []).map((item) => {
+    const sourceLabel = item.source === 'remote' ? 'Davflare' : (item.source === 'local' ? '本机' : '无数据');
+    const links = [
+      item.statusUrl ? `<a class="mini" href="${escapeHtml(item.statusUrl)}">状态页</a>` : '',
+      item.actionUrl ? `<a class="mini pri" href="${escapeHtml(item.actionUrl)}">${escapeHtml(item.actionLabel || '立即执行')}</a>` : '',
+    ].filter(Boolean).join('');
+    return `<div class="item">
+      <div class="item-top">
+        <span class="name">${escapeHtml(item.name)}</span>
+        <span class="pills">
+          <span class="pill ${escapeHtml(item.tone)}">${escapeHtml(item.statusLabel)}</span>
+        </span>
+      </div>
+      <div class="meta"><span>摘要</span><span class="mono">${escapeHtml(item.summary)}</span></div>
+      <div class="meta"><span>最近成功</span><span class="mono">${escapeHtml(item.dataTimeSeconds || '--')}</span></div>
+      <div class="meta"><span>数据来源</span><span>${escapeHtml(sourceLabel)}</span></div>
+      ${links ? `<div class="item-actions">${links}</div>` : ''}
+    </div>`;
+  }).join('');
+
+  const hasItems = snap.totalCount > 0;
+  const hasUtils = snap.utilityTotalCount > 0;
+  const headerBadgeTone = (!hasItems && hasUtils) ? snap.utilityBadgeTone : snap.badgeTone;
+  const headerBadgeLabel = (!hasItems && hasUtils) ? snap.utilityBadgeLabel : snap.badgeLabel;
+  const emptyHintMap = {
+    unauthorized: 'Davflare 授权未通过',
+    error: 'Davflare 同步请求失败',
+    disabled: '未配置同步，暂无本地模块',
+  };
+  const emptyHint = emptyHintMap[snap.syncStatus] || '暂无已接入 Davflare 的模块';
+
+  const checkinSummaryRow = hasItems
+    ? `<div class="summary-row"><span>每日签到</span><span class="pill ${escapeHtml(snap.badgeTone)}">${escapeHtml(snap.badgeLabel)}</span></div>
+    <div class="summary-row"><span>凭据状态</span><span class="pill ${escapeHtml(snap.dataStatusTone)}">${escapeHtml(snap.dataStatusLabel)}</span></div>`
+    : '';
+  const checkinSection = hasItems
+    ? `<div class="sec-head"><span>每日签到</span><span class="pill ${escapeHtml(snap.badgeTone)}">${escapeHtml(snap.badgeLabel)}</span></div>
+    <div class="items">${cardsHtml}</div>`
+    : '';
+  const utilitySummaryRow = hasUtils
+    ? `<div class="summary-row"><span>工具与自动化</span><span class="pill ${escapeHtml(snap.utilityBadgeTone)}">${escapeHtml(snap.utilityBadgeLabel)}</span></div>`
+    : '';
+  const utilitySection = hasUtils
+    ? `<div class="sec-head"><span>工具与自动化</span><span class="pill ${escapeHtml(snap.utilityBadgeTone)}">${escapeHtml(snap.utilityBadgeLabel)}</span></div>
+    <div class="items">${utilityCardsHtml}</div>`
+    : '';
+  const emptySection = (!hasItems && !hasUtils)
+    ? `<div class="item" style="margin-top:14px;text-align:center;color:var(--muted);font-size:13.5px;">${escapeHtml(emptyHint)}</div>`
+    : '';
+
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -1209,6 +1740,7 @@ function renderHubHtmlPage(snap) {
   .card { background:var(--card); border:1px solid var(--bd); border-radius:14px; padding:18px; }
   .head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; }
   h1 { font-size:18px; margin:0; }
+  .sec-head { display:flex; align-items:center; justify-content:space-between; margin:16px 0 8px; font-size:13.5px; font-weight:700; color:var(--muted); }
   .summary-row { display:flex; justify-content:space-between; gap:12px; padding:7px 0; border-bottom:1px solid var(--bd); font-size:13.5px; }
   .summary-row span:first-child { color:var(--muted); }
   .mono { font-family:Menlo,ui-monospace,monospace; }
@@ -1216,7 +1748,7 @@ function renderHubHtmlPage(snap) {
   .pill.ok { color:#15803d; background:rgba(21,128,61,.14); }
   .pill.warn { color:#b45309; background:rgba(180,83,9,.14); }
   .pill.error { color:#b91c1c; background:rgba(185,28,28,.14); }
-  .items { display:flex; flex-direction:column; gap:10px; margin-top:14px; }
+  .items { display:flex; flex-direction:column; gap:10px; margin-top:6px; }
   .item { background:var(--sub); border:1px solid var(--bd); border-radius:12px; padding:12px; }
   .item-top { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; }
   .name { font-size:15px; font-weight:700; }
@@ -1236,12 +1768,15 @@ function renderHubHtmlPage(snap) {
   <div class="card">
     <div class="head">
       <h1>${escapeHtml(snap.title)}</h1>
-      <span class="pill ${escapeHtml(snap.badgeTone)}">${escapeHtml(snap.badgeLabel)}</span>
+      <span class="pill ${escapeHtml(headerBadgeTone)}">${escapeHtml(headerBadgeLabel)}</span>
     </div>
-    <div class="summary-row"><span>凭据状态</span><span class="pill ${escapeHtml(snap.dataStatusTone)}">${escapeHtml(snap.dataStatusLabel)}</span></div>
+    ${checkinSummaryRow}
+    ${utilitySummaryRow}
     <div class="summary-row"><span>同步状态</span><span>${escapeHtml(syncText)}</span></div>
     <div class="summary-row"><span>页面刷新</span><span class="mono">${escapeHtml(snap.updatedDateTimeSeconds || '--')}</span></div>
-    <div class="items">${cardsHtml}</div>
+    ${checkinSection}
+    ${utilitySection}
+    ${emptySection}
     <div class="actions">
       <a class="btn" href="${VIRTUAL_REFRESH_URL}">刷新云端缓存</a>
       <a class="btn sec" href="${VIRTUAL_STATUS_URL}">刷新状态</a>

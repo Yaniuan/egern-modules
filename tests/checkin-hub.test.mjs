@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import hubMain, {
   parseEnabledModules,
+  parseUtilityModules,
   loadHubSnapshot,
   computeHubRefreshAfter,
   buildHubWidget,
@@ -46,7 +47,7 @@ test('checkin-hub manifest follows repo conventions and is zero-MITM pure JS', (
   const yamlText = fs.readFileSync(yamlPath, 'utf8');
   const jsText = fs.readFileSync(jsPath, 'utf8');
 
-  assert.match(yamlText, /^name:\s*"?每日签到总览"?$/m);
+  assert.match(yamlText, /^name:\s*"?综合任务总览"?$/m);
   assert.match(yamlText, /^author:\s*"?Yaniuan"?$/m);
   assert.match(yamlText, /homepage:\s*"?https:\/\/github\.com\/Yaniuan\/egern-modules"?/m);
   assert.match(
@@ -68,6 +69,7 @@ test('checkin-hub manifest follows repo conventions and is zero-MITM pure JS', (
 
   for (const key of [
     'CHECKIN_HUB_MODULES',
+    'CHECKIN_HUB_UTILITY_MODULES',
     'CHECKIN_HUB_TITLE',
     'CHECKIN_HUB_SYNC_CODE',
     'CHECKIN_HUB_SYNC_URL',
@@ -77,7 +79,7 @@ test('checkin-hub manifest follows repo conventions and is zero-MITM pure JS', (
   }
 
   assert.match(yamlText, /^widgets:/m);
-  assert.match(yamlText, /-\s+name:\s*"每日签到总览"\s*\n\s+script_name:\s*"每日签到总览"/);
+  assert.match(yamlText, /-\s+name:\s*"综合任务总览"\s*\n\s+script_name:\s*"综合任务总览"/);
   assert.doesNotMatch(jsText, /from\s+['"]node:/);
   assert.doesNotMatch(jsText, /require\s*\(/);
 });
@@ -191,11 +193,12 @@ test('local-only mode aggregates all 11 checkin modules with 0 HTTP calls, zero 
       }
     }
     if (family === 'accessoryRectangular') {
-      const rows = widget.children.slice(1);
+      const rows = widget.children.slice(1, 5);
       for (const row of rows) {
         const fixedWidths = row.children.filter((c) => typeof c.width === 'number' && c.children?.length > 0).map((c) => c.width);
         assert.deepEqual(fixedWidths, [42, 28, 34]);
       }
+      assert.doesNotMatch(JSON.stringify(widget), /工具任务/);
     }
   }
 
@@ -203,7 +206,7 @@ test('local-only mode aggregates all 11 checkin modules with 0 HTTP calls, zero 
   assert.equal(defaultOut.type, 'widget');
 });
 
-test('Davflare auth-code cross-device mode aggregates 5 modules onto isolated empty desktop without leaking secrets', async () => {
+test('Davflare auth-code cross-device mode aggregates 11 checkin + 3 utility modules onto isolated empty desktop without leaking secrets', async () => {
   const nowMs = Date.parse('2026-12-20T09:40:00+08:00');
   const todayIso = new Date(nowMs - 120_000).toISOString();
   const syncCode = 'egc_hub_test_code_999';
@@ -240,6 +243,9 @@ test('Davflare auth-code cross-device mode aggregates 5 modules onto isolated em
     'weibo-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, lastStats: { total: 3, signed: 3 } } },
     'cloud189-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '个人 +100M' }, lastStats: { bonusMb: 100, usedBytes: 0, totalBytes: 2 * 1024 ** 4 }, tokens: { accessToken: 'never-leak-c189' } } },
     'netease-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '云贝 +5' }, lastStats: { yunbeiDone: true, yunbeiNum: 5 }, cookies: { musicU: 'never-leak-ne' } } },
+    'dnshe-renew': { ok: true, meta: { hasAuth: false }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T08:00:00.000Z', message: '续期检查完成' }, lastStats: { total: 2, renewed: 0, skipped: 2, failed: 0, minDaysLeft: 45 }, apiKey: 'never-leak-dnshe' } },
+    'leigod-pause': { ok: true, meta: { hasAuth: false }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T22:00:00.000Z', message: '已暂停' }, lastStats: { paused: true, pauseStatusId: 4 }, accountToken: 'never-leak-leigod' } },
+    'ezviz-capture': { ok: true, meta: { hasAuth: false }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T18:00:00.000Z', message: '抓拍完成' }, lastStats: { serial: 'CAM01', channelNo: 1 }, accessToken: 'never-leak-ezviz' } },
   };
 
   let fetchedModules = [];
@@ -268,9 +274,14 @@ test('Davflare auth-code cross-device mode aggregates 5 modules onto isolated em
     http: mockHttp,
   }, nowMs);
 
-  assert.equal(fetchedModules.length, 11);
+  assert.equal(fetchedModules.length, 14);
   const json = JSON.stringify(widget);
   assert.match(json, /11\/11 已签/);
+  assert.match(json, /3\/3 正常/);
+  assert.match(json, /工具与自动化/);
+  assert.match(json, /DNSHE 续期/);
+  assert.match(json, /雷神暂停/);
+  assert.match(json, /萤石抓拍/);
   assert.match(json, /Davflare 已同步/);
   assert.doesNotMatch(json, /never-leak-|egc_hub_test_code_999/);
   assert.equal(widget.refreshAfter, new Date('2026-12-21T00:05:00+08:00').toISOString());
@@ -399,11 +410,22 @@ test('mixed states, subset filtering via CHECKIN_HUB_MODULES, and adaptive refre
   assert.equal(recoveredSnap.items[0].authExpired, false);
   assert.equal(recoveredSnap.items[0].shortStatus, '异常');
 
-  // 未捕获凭据：显示“未捕获”
-  const missingSnap = await loadHubSnapshot({
+  // 纯本地模式无任何本地数据时不列出仓库未导入模块
+  const emptyLocalSnap = await loadHubSnapshot({
     env: { CHECKIN_HUB_MODULES: 'jd-checkin' },
     storage: createStorage(),
   }, nowMs);
+  assert.equal(emptyLocalSnap.totalCount, 0);
+  assert.equal(emptyLocalSnap.badgeLabel, '暂无模块');
+
+  // 已导入但未捕获凭据（存在本地运行记录）：显示“未捕获”
+  const missingSnap = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin' },
+    storage: createStorage({
+      'jd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-20', ok: false, status: 'missing_auth', message: '未登录' },
+    }),
+  }, nowMs);
+  assert.equal(missingSnap.totalCount, 1);
   assert.equal(missingSnap.dataStatusLabel, '未捕获');
   assert.equal(missingSnap.items[0].dataStatus, 'missing');
   assert.equal(missingSnap.items[0].dataStatusLabel, '未捕获');
@@ -437,6 +459,9 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       'weibo-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
       'cloud189-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
       'netease-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
+      'dnshe-renew': { lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T08:00:00.000Z', message: 'ok' }, lastStats: { total: 2, minDaysLeft: 30 }, hasAuth: false },
+      'leigod-pause': { lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T22:00:00.000Z', message: 'ok' }, lastStats: { paused: true }, hasAuth: false },
+      'ezviz-capture': { lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T18:00:00.000Z', message: 'ok' }, lastStats: { serial: 'CAM01' }, hasAuth: false },
     },
   });
   let getCount = 0;
@@ -448,6 +473,8 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
   assert.equal(getCount, 0);
   assert.equal(fullCachedSnap.syncStatus, 'synced');
   assert.equal(fullCachedSnap.checkedInCount, 11);
+  assert.equal(fullCachedSnap.utilityOkCount, 3);
+  assert.equal(fullCachedSnap.utilityTotalCount, 3);
 
   // 2) 部分模块命中今日有效 remote_cache、其余返回 404 时，仅拉取缺失模块且整体保持 synced
   const partialStorage = createStorage({
@@ -466,8 +493,11 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       },
     },
   }, nowMs);
-  assert.deepEqual(requested.sort(), ['bili-checkin', 'cloud189-checkin', 'huazhu-checkin', 'jd-checkin', 'netease-checkin', 'pdd-checkin', 'taobao-hbqd-checkin', 'tieba-checkin', 'v2ex-checkin', 'weibo-checkin']);
+  assert.deepEqual(requested.sort(), ['bili-checkin', 'cloud189-checkin', 'dnshe-renew', 'ezviz-capture', 'huazhu-checkin', 'jd-checkin', 'leigod-pause', 'netease-checkin', 'pdd-checkin', 'taobao-hbqd-checkin', 'tieba-checkin', 'v2ex-checkin', 'weibo-checkin']);
   assert.equal(partialSnap.syncStatus, 'synced');
+  assert.deepEqual(partialSnap.items.map((i) => i.id), ['hetune-checkin']);
+  assert.equal(partialSnap.totalCount, 1);
+  assert.equal(partialSnap.utilityTotalCount, 0);
 
   // 3) null/空字符串统计不误显示为 0 或 null；远端回显的授权码会被脱敏
   const storageNullAndSecret = createStorage();
@@ -570,6 +600,10 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   assert.equal(htmlRes.status, 200);
   assert.equal(htmlRes.headers['Content-Type'], 'text/html; charset=utf-8');
   assert.match(htmlRes.body, /11\/11 已签/);
+  assert.match(htmlRes.body, /工具与自动化/);
+  assert.match(htmlRes.body, /DNSHE 续期/);
+  assert.match(htmlRes.body, /雷神暂停/);
+  assert.match(htmlRes.body, /萤石抓拍/);
   assert.match(htmlRes.body, /Davflare 已同步/);
   assert.match(htmlRes.body, /2026-12-21 10:19:25/);
   assert.match(htmlRes.body, /https:\/\/m\.pinduoduo\.net\/__egern\/checkin/);
@@ -577,9 +611,9 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   assert.match(htmlRes.body, /https:\/\/cloud\.189\.cn\/__egern\/checkin/);
   assert.match(htmlRes.body, /https:\/\/music\.163\.com\/__egern\/checkin/);
   assert.doesNotMatch(htmlRes.body, /secret-ht-tok|never-leak-cookie|egc_hub_web_secret_888/);
-  assert.equal(getCount, 10);
+  assert.equal(getCount, 14);
 
-  // /refresh forces re-fetch of all 11 modules including locally valid hetune
+  // /refresh forces re-fetch of all 14 modules including locally valid hetune
   const savedDateNow = Date.now;
   let jsonRefresh;
   Date.now = () => nowMs;
@@ -597,6 +631,404 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   assert.equal(jsonRefresh.headers['Content-Type'], 'application/json; charset=utf-8');
   const parsed = JSON.parse(jsonRefresh.body);
   assert.equal(parsed.checkedInCount, 11);
+  assert.equal(parsed.utilityTotalCount, 3);
+  assert.equal(parsed.utilityOkCount, 3);
   assert.match(parsed.updatedDateTimeSeconds, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
-  assert.equal(getCount, 21);
+  assert.equal(getCount, 28);
+});
+
+test('utility section uses business-specific semantics, keeps checkin stats independent, and supports disabling utilities', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00+08:00');
+  const todayIso = new Date(nowMs - 60_000).toISOString();
+  const prevDayIso = '2026-12-19T22:15:00.000Z';
+
+  assert.deepEqual(parseUtilityModules('none'), []);
+  assert.deepEqual(parseUtilityModules('off'), []);
+  assert.deepEqual(parseUtilityModules('dnshe-renew, unknown-tool, ezviz-capture'), ['dnshe-renew', 'ezviz-capture']);
+  assert.deepEqual(parseUtilityModules(''), ['dnshe-renew', 'leigod-pause', 'ezviz-capture']);
+
+  // Disabling utility section restores 4 pure checkin rows in accessoryRectangular
+  const noUtilWidget = await buildHubWidget({
+    env: { CHECKIN_HUB_UTILITY_MODULES: 'none' },
+    storage: createStorage({
+      'hetune.access_token': 'tok-ht',
+      'huazhu.cookies': { userToken: 'tok-hz' },
+      'jd.cookies': { pt_key: 'k', pt_pin: 'p' },
+      'pdd.token': 'tok-pdd',
+      'pdd.uid': '123',
+      'dnshe.last_success': { at: prevDayIso, date: '2026-12-20', ok: true, message: 'ok' },
+    }),
+    widgetFamily: 'accessoryRectangular',
+  }, nowMs);
+  assertNoFlex(noUtilWidget);
+  assert.doesNotMatch(JSON.stringify(noUtilWidget), /工具任务/);
+  assert.equal(noUtilWidget.children.slice(1).length, 4);
+
+  // Checkin stats stay 1/1 ok even when utility modules fail
+  const independentSnap = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin' },
+    storage: createStorage({
+      'jd.cookies': { pt_key: 'k', pt_pin: 'p' },
+      'jd.last_success': { at: todayIso, date: '2026-12-21', ok: true, message: '京豆 +5' },
+      'dnshe.last_result': { at: todayIso, date: '2026-12-21', ok: false, status: 'missing_auth', message: '未配置' },
+      'leigod.account_token': 'secret-leigod-tok',
+      'leigod.last_success': { at: prevDayIso, date: '2026-12-20', ok: true, message: '已暂停' },
+      'leigod.last_stats': { paused: true },
+      'ezviz.last_success': { at: prevDayIso, date: '2026-12-20', ok: true, message: '已抓拍' },
+      'ezviz.last_stats': { serial: 'CAM-X', channelNo: 1 },
+    }),
+  }, nowMs);
+  assert.equal(independentSnap.allDone, true);
+  assert.equal(independentSnap.checkedInCount, 1);
+  assert.equal(independentSnap.totalCount, 1);
+  assert.equal(independentSnap.badgeTone, 'ok');
+  assert.equal(independentSnap.badgeLabel, '1/1 已签');
+  assert.equal(independentSnap.utilityTotalCount, 3);
+  assert.equal(independentSnap.utilityOkCount, 2);
+  assert.equal(independentSnap.utilityErrorCount, 1);
+  assert.equal(independentSnap.utilityBadgeTone, 'error');
+  assert.equal(independentSnap.utilityBadgeLabel, '2/3 · 1异常');
+
+  const byId = Object.fromEntries(independentSnap.utilityItems.map((i) => [i.id, i]));
+  assert.equal(byId['dnshe-renew'].tone, 'error');
+  assert.equal(byId['dnshe-renew'].shortStatus, '未配置');
+  // 跨日仍保持业务成功语义（不被当作每日签到过期）
+  assert.equal(byId['leigod-pause'].tone, 'ok');
+  assert.equal(byId['leigod-pause'].shortStatus, '已暂停');
+  assert.equal(byId['ezviz-capture'].tone, 'ok');
+  assert.equal(byId['ezviz-capture'].shortStatus, '已抓拍');
+  assert.match(byId['ezviz-capture'].summary, /CAM-X/);
+
+  // 校验 DNSHE 正常 / 临期 / 已续期 / 失败 判定
+  const dnsheNormal = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin', CHECKIN_HUB_UTILITY_MODULES: 'dnshe-renew' },
+    storage: createStorage({
+      'dnshe.last_success': { at: prevDayIso, date: '2026-12-20', ok: true, message: 'ok' },
+      'dnshe.last_stats': { total: 3, renewed: 0, minDaysLeft: 60 },
+    }),
+  }, nowMs);
+  assert.equal(dnsheNormal.utilityItems[0].tone, 'ok');
+  assert.equal(dnsheNormal.utilityItems[0].shortStatus, '正常');
+
+  const dnsheNearExpiry = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin', CHECKIN_HUB_UTILITY_MODULES: 'dnshe-renew' },
+    storage: createStorage({
+      'dnshe.last_success': { at: prevDayIso, date: '2026-12-20', ok: true, message: 'ok' },
+      'dnshe.last_stats': { total: 2, renewed: 0, minDaysLeft: 5 },
+    }),
+  }, nowMs);
+  assert.equal(dnsheNearExpiry.utilityItems[0].tone, 'warn');
+  assert.equal(dnsheNearExpiry.utilityItems[0].shortStatus, '临期');
+
+  const dnsheRenewed = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin', CHECKIN_HUB_UTILITY_MODULES: 'dnshe-renew' },
+    storage: createStorage({
+      'dnshe.last_success': { at: prevDayIso, date: '2026-12-20', ok: true, message: 'ok' },
+      'dnshe.last_stats': { total: 2, renewed: 1, minDaysLeft: 30 },
+    }),
+  }, nowMs);
+  assert.equal(dnsheRenewed.utilityItems[0].tone, 'ok');
+  assert.equal(dnsheRenewed.utilityItems[0].shortStatus, '已续期');
+
+  const dnsheFailed = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin', CHECKIN_HUB_UTILITY_MODULES: 'dnshe-renew' },
+    storage: createStorage({
+      'dnshe.last_result': { at: todayIso, date: '2026-12-21', ok: false, status: 'error', message: 'timeout' },
+    }),
+  }, nowMs);
+  assert.equal(dnsheFailed.utilityItems[0].tone, 'error');
+  assert.equal(dnsheFailed.utilityItems[0].shortStatus, '失败');
+
+  // 校验雷神待确认 / 凭据失效 / 无数据无 token
+  const leigodWarn = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin', CHECKIN_HUB_UTILITY_MODULES: 'leigod-pause' },
+    storage: createStorage({
+      'leigod.account_token': 'secret-lg-1',
+      'leigod.last_success': { at: prevDayIso, date: '2026-12-20', ok: true, status: 'pause_requested', message: 'requested' },
+      'leigod.last_stats': { paused: false },
+    }),
+  }, nowMs);
+  assert.equal(leigodWarn.utilityItems[0].tone, 'warn');
+  assert.equal(leigodWarn.utilityItems[0].shortStatus, '待确认');
+
+  const leigodExpired = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin', CHECKIN_HUB_UTILITY_MODULES: 'leigod-pause' },
+    storage: createStorage({
+      'leigod.account_token': 'secret-lg-2',
+      'leigod.last_result': { at: todayIso, date: '2026-12-21', ok: false, status: 'auth_expired', message: 'expired' },
+    }),
+  }, nowMs);
+  assert.equal(leigodExpired.utilityItems[0].tone, 'error');
+  assert.equal(leigodExpired.utilityItems[0].shortStatus, '凭据失效');
+
+  const leigodEmpty = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin', CHECKIN_HUB_UTILITY_MODULES: 'leigod-pause' },
+    storage: createStorage(),
+  }, nowMs);
+  assert.equal(leigodEmpty.utilityTotalCount, 0);
+
+  const leigodSyncedNoAuth = await loadHubSnapshot({
+    env: {
+      CHECKIN_HUB_MODULES: 'jd-checkin',
+      CHECKIN_HUB_UTILITY_MODULES: 'leigod-pause',
+      CHECKIN_HUB_SYNC_CODE: 'egc_util_empty_test',
+    },
+    storage: createStorage({
+      'checkin_hub.remote_cache': {
+        'leigod-pause': { synced: true, lastSuccess: null, lastStats: null, hasAuth: false },
+      },
+    }),
+    http: { async get() { return { status: 200, text: async () => JSON.stringify({ ok: true, meta: { hasAuth: false }, data: { version: 1 } }) }; } },
+  }, nowMs);
+  assert.equal(leigodSyncedNoAuth.utilityItems[0].tone, 'error');
+  assert.equal(leigodSyncedNoAuth.utilityItems[0].shortStatus, '未配置');
+
+  // 校验萤石离线 / 未运行 / 失败
+  const ezvizOffline = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin', CHECKIN_HUB_UTILITY_MODULES: 'ezviz-capture' },
+    storage: createStorage({
+      'ezviz.last_result': { at: todayIso, date: '2026-12-21', ok: false, status: 'no_online_device', message: 'offline' },
+    }),
+  }, nowMs);
+  assert.equal(ezvizOffline.utilityItems[0].tone, 'warn');
+  assert.equal(ezvizOffline.utilityItems[0].shortStatus, '离线');
+
+  const ezvizEmpty = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin', CHECKIN_HUB_UTILITY_MODULES: 'ezviz-capture' },
+    storage: createStorage(),
+  }, nowMs);
+  assert.equal(ezvizEmpty.utilityTotalCount, 0);
+
+  const ezvizSyncedEmpty = await loadHubSnapshot({
+    env: {
+      CHECKIN_HUB_MODULES: 'jd-checkin',
+      CHECKIN_HUB_UTILITY_MODULES: 'ezviz-capture',
+      CHECKIN_HUB_SYNC_CODE: 'egc_util_empty_test',
+    },
+    storage: createStorage({
+      'checkin_hub.remote_cache': {
+        'ezviz-capture': { synced: true, lastSuccess: null, lastStats: null, hasAuth: false },
+      },
+    }),
+    http: { async get() { return { status: 200, text: async () => JSON.stringify({ ok: true, meta: { hasAuth: false }, data: { version: 1 } }) }; } },
+  }, nowMs);
+  assert.equal(ezvizSyncedEmpty.utilityItems[0].tone, 'warn');
+  assert.equal(ezvizSyncedEmpty.utilityItems[0].shortStatus, '未运行');
+
+  const ezvizError = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin', CHECKIN_HUB_UTILITY_MODULES: 'ezviz-capture' },
+    storage: createStorage({
+      'ezviz.last_result': { at: todayIso, date: '2026-12-21', ok: false, status: 'error', message: 'boom' },
+    }),
+  }, nowMs);
+  assert.equal(ezvizError.utilityItems[0].tone, 'error');
+  assert.equal(ezvizError.utilityItems[0].shortStatus, '失败');
+
+  // 全尺寸渲染无 flex 且不泄露雷神 token
+  const mixedCtx = {
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin' },
+    storage: createStorage({
+      'jd.cookies': { pt_key: 'k', pt_pin: 'p' },
+      'jd.last_success': { at: todayIso, date: '2026-12-21', ok: true, message: '京豆 +5' },
+      'leigod.account_token': 'secret-leigod-never-leak',
+      'leigod.last_success': { at: prevDayIso, date: '2026-12-20', ok: true, message: '已暂停' },
+      'leigod.last_stats': { paused: true },
+    }),
+  };
+  for (const family of [
+    'accessoryInline',
+    'accessoryCircular',
+    'accessoryRectangular',
+    'systemSmall',
+    'systemMedium',
+    'systemLarge',
+    'systemExtraLarge',
+  ]) {
+    const widget = await buildHubWidget({ ...mixedCtx, widgetFamily: family }, nowMs);
+    assertNoFlex(widget);
+    assert.doesNotMatch(JSON.stringify(widget), /secret-leigod-never-leak/);
+  }
+  const htmlOut = await handleHttpStatus({
+    ...mixedCtx,
+    request: { url: 'http://checkin-hub.egern/status', headers: { Accept: 'text/html' } },
+    respond: (p) => p,
+  }, nowMs);
+  assert.doesNotMatch(htmlOut.body, /secret-leigod-never-leak/);
+  assert.match(htmlOut.body, /1\/1 已签/);
+  assert.match(htmlOut.body, /1\/1 正常/);
+  assert.doesNotMatch(htmlOut.body, /检查续期|立即抓拍/);
+  assert.match(htmlOut.body, /立即暂停/);
+});
+
+test('Davflare mode only displays connected modules in both sections, handles 403/404 removal, and renders empty/utility-only states cleanly', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00+08:00');
+  const todayIso = new Date(nowMs - 60_000).toISOString();
+  const prevDayIso = '2026-12-19T22:00:00.000Z';
+  const syncCode = 'egc_connected_only_001';
+  const syncEnv = {
+    CHECKIN_HUB_SYNC_CODE: syncCode,
+    CHECKIN_HUB_SYNC_URL: 'https://davflare.anixuan.org',
+  };
+
+  let remoteData = {
+    'jd-checkin': {
+      status: 200,
+      body: {
+        ok: true,
+        meta: { hasAuth: true },
+        data: { version: 1, lastSuccess: { ok: true, date: '2026-12-21', at: todayIso, message: '京豆 +5' }, lastStats: { jingBeans: 300 } },
+      },
+    },
+    'taobao-hbqd-checkin': {
+      status: 200,
+      body: {
+        ok: true,
+        meta: { hasAuth: true },
+        data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: prevDayIso, message: '昨日成功' }, lastStats: { amount: 20000 } },
+      },
+    },
+    'dnshe-renew': {
+      status: 200,
+      body: {
+        ok: true,
+        meta: { hasAuth: false },
+        data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: prevDayIso, message: '正常' }, lastStats: { total: 2, renewed: 0, minDaysLeft: 30 } },
+      },
+    },
+    'bili-checkin': {
+      status: 403,
+      body: { ok: false, error: 'module_forbidden' },
+    },
+  };
+
+  // 本地即使存在 pdd-checkin 数据，Davflare 模式下未返回 200 也不应展示
+  const storage = createStorage({
+    'pdd.token': 'local-only-pdd-tok',
+    'pdd.uid': '999',
+    'pdd.last_success': { at: todayIso, date: '2026-12-21', ok: true, message: '本地拼多多' },
+  });
+  const mockHttp = {
+    async get(url) {
+      const mod = new URL(url).searchParams.get('module');
+      const entry = remoteData[mod];
+      if (!entry) return { status: 404, text: async () => '{"ok":false,"error":"not_found"}' };
+      return { status: entry.status, text: async () => JSON.stringify(entry.body) };
+    },
+  };
+
+  const snap = await loadHubSnapshot({ env: syncEnv, storage, http: mockHttp }, nowMs);
+  assert.equal(snap.syncStatus, 'synced');
+  assert.deepEqual(snap.items.map((i) => i.id), ['jd-checkin', 'taobao-hbqd-checkin']);
+  assert.equal(snap.totalCount, 2);
+  assert.equal(snap.checkedInCount, 1);
+  assert.equal(snap.dataStatusLabel, '凭据有效');
+  assert.equal(snap.items[1].dataStatusLabel, '有效');
+  assert.equal(snap.items[1].shortStatus, '待签');
+  assert.deepEqual(snap.utilityItems.map((i) => i.id), ['dnshe-renew']);
+  assert.equal(snap.utilityTotalCount, 1);
+  assert.equal(snap.utilityOkCount, 1);
+  assert.equal(snap.utilityBadgeLabel, '1/1 正常');
+
+  const families = [
+    'accessoryInline',
+    'accessoryCircular',
+    'accessoryRectangular',
+    'systemSmall',
+    'systemMedium',
+    'systemLarge',
+    'systemExtraLarge',
+  ];
+  for (const family of families) {
+    const widget = await buildHubWidget({ env: syncEnv, storage, http: mockHttp, widgetFamily: family }, nowMs);
+    assertNoFlex(widget);
+    const text = JSON.stringify(widget);
+    assert.doesNotMatch(text, /拼多多|B站|雷神暂停|萤石抓拍|local-only-pdd-tok/);
+    if (family === 'systemMedium' || family === 'systemLarge') {
+      assert.match(text, /京东/);
+      assert.match(text, /淘宝红包/);
+      assert.match(text, /DNSHE 续期/);
+    }
+  }
+  const htmlPartial = await handleHttpStatus({
+    env: syncEnv,
+    storage,
+    http: mockHttp,
+    request: { url: 'http://checkin-hub.egern/status', headers: { Accept: 'text/html' } },
+    respond: (p) => p,
+  }, nowMs);
+  assert.match(htmlPartial.body, /京东/);
+  assert.match(htmlPartial.body, /淘宝红包/);
+  assert.match(htmlPartial.body, /DNSHE 续期/);
+  assert.doesNotMatch(htmlPartial.body, /拼多多|B站|雷神暂停|萤石抓拍/);
+
+  // 后续强制刷新时 dnshe-renew 在 Davflare 返回 404，应从 remote_cache 移除并隐藏工具分区
+  delete remoteData['dnshe-renew'];
+  const afterRemoveSnap = await loadHubSnapshot({ env: syncEnv, storage, http: mockHttp }, nowMs, { forceRefresh: true });
+  assert.equal(afterRemoveSnap.syncStatus, 'synced');
+  assert.equal(afterRemoveSnap.utilityTotalCount, 0);
+  assert.equal(afterRemoveSnap.totalCount, 2);
+  assert.equal(storage.getJSON('checkin_hub.remote_cache')['dnshe-renew'], undefined);
+
+  // 仅接入工具模块时全尺寸 + HTML 正常渲染且无 flex
+  const utilOnlyStorage = createStorage();
+  const utilOnlyHttp = {
+    async get(url) {
+      const mod = new URL(url).searchParams.get('module');
+      if (mod === 'dnshe-renew') {
+        return {
+          status: 200,
+          text: async () => JSON.stringify({
+            ok: true,
+            meta: { hasAuth: false },
+            data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: prevDayIso, message: '正常' }, lastStats: { total: 1, minDaysLeft: 20 } },
+          }),
+        };
+      }
+      return { status: 404, text: async () => '{"ok":false}' };
+    },
+  };
+  for (const family of families) {
+    const widget = await buildHubWidget({ env: syncEnv, storage: utilOnlyStorage, http: utilOnlyHttp, widgetFamily: family }, nowMs);
+    assertNoFlex(widget);
+    const text = JSON.stringify(widget);
+    assert.doesNotMatch(text, /每日签到|0\/0/);
+    if (family === 'accessoryInline') assert.match(text, /工具 1\/1 正常/);
+    if (family === 'accessoryCircular') assert.match(text, /"1\/1"/);
+    if (family === 'accessoryRectangular' || family === 'systemMedium' || family === 'systemLarge') {
+      assert.match(text, /DNSHE 续期/);
+    }
+  }
+  const htmlUtilOnly = await handleHttpStatus({
+    env: syncEnv,
+    storage: utilOnlyStorage,
+    http: utilOnlyHttp,
+    request: { url: 'http://checkin-hub.egern/status', headers: { Accept: 'text/html' } },
+    respond: (p) => p,
+  }, nowMs);
+  assert.doesNotMatch(htmlUtilOnly.body, /每日签到/);
+  assert.match(htmlUtilOnly.body, /工具与自动化/);
+  assert.match(htmlUtilOnly.body, /DNSHE 续期/);
+
+  // 0 个已接入模块时全尺寸 + HTML 正常渲染空态且保留同步状态
+  const allEmptyHttp = { async get() { return { status: 404, text: async () => '{"ok":false}' }; } };
+  for (const family of families) {
+    const widget = await buildHubWidget({ env: syncEnv, storage: createStorage(), http: allEmptyHttp, widgetFamily: family }, nowMs);
+    assertNoFlex(widget);
+    const text = JSON.stringify(widget);
+    if (family === 'accessoryInline') assert.match(text, /暂无模块/);
+    if (family === 'systemMedium' || family === 'systemLarge') {
+      assert.match(text, /暂无已接入 Davflare 的模块/);
+      assert.match(text, /云端暂无数据/);
+    }
+  }
+  const htmlEmpty = await handleHttpStatus({
+    env: syncEnv,
+    storage: createStorage(),
+    http: allEmptyHttp,
+    request: { url: 'http://checkin-hub.egern/status', headers: { Accept: 'text/html' } },
+    respond: (p) => p,
+  }, nowMs);
+  assert.match(htmlEmpty.body, /暂无已接入 Davflare 的模块/);
+  assert.match(htmlEmpty.body, /云端暂无数据/);
+  assert.doesNotMatch(htmlEmpty.body, /每日签到|工具与自动化/);
 });

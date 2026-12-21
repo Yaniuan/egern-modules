@@ -13,7 +13,7 @@ egern-modules/
 │   │   ├── bili-checkin.yaml              # Egern 模块配置
 │   │   ├── bili-checkin.js                # 抓包、纯 JS WBI 签名与任务脚本
 │   │   └── README.md                      # 详细中文说明
-│   ├── checkin-hub/                       # 每日签到总览（汇总全部 11 个签到模块）
+│   ├── checkin-hub/                       # 综合任务总览（11 个签到 + 3 个工具分区）
 │   │   ├── checkin-hub.yaml               # Egern 模块配置
 │   │   ├── checkin-hub.js                 # 只读汇总与跨设备同步小组件脚本
 │   │   └── README.md                      # 详细中文说明
@@ -111,7 +111,7 @@ egern-modules/
 
 | 模块名称 | 标识 (`slug`) | 分类 / 类型 | 功能简介 | 远程导入链接（在 Egern 中单独添加） | 详细文档 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **每日签到总览** | `checkin-hub` | 总览 (`generic` + `http_request` + `widgets`) | 无需 MITM，只读汇总河图、华住会、京东、拼多多、淘宝红包、B站、贴吧、V2EX、微博超话、天翼云盘、网易云音乐全部 **11 个**签到模块状态、凭据有效性与余额摘要，支持本地与 Davflare 跨设备同步 | [`checkin-hub.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.yaml) | [查看文档](./modules/checkin-hub/README.md) |
+| **综合任务总览** | `checkin-hub` | 总览 (`generic` + `http_request` + `widgets`) | 无需 MITM，分区汇总全部 **11 个**签到模块与 **3 个**工具模块（`dnshe-renew`、`leigod-pause`、`ezviz-capture`），统计相互独立，支持本地与 Davflare 跨设备同步 | [`checkin-hub.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.yaml) | [查看文档](./modules/checkin-hub/README.md) |
 | **河图每日签到** | `hetune-checkin` | 签到 · MITM (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获 `hetune.top` 登录 Cookie、Bearer 访问令牌与刷新令牌，按随机窗口每日自动签到 | [`hetune-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-checkin/hetune-checkin.yaml) | [查看文档](./modules/hetune-checkin/README.md) |
 | **华住会每日签到** | `huazhu-checkin` | 签到 · MITM (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获华住会微信小程序 `appgw.huazhu.com` 的 `userToken` Cookie 与 `deviceToken`，支持预检、每日自动签到、网页控制页与状态小组件 | [`huazhu-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.yaml) | [查看文档](./modules/huazhu-checkin/README.md) |
 | **京东每日签到** | `jd-checkin` | 签到 · MITM (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获京东 `api.m.jd.com` 的 `pt_key`/`pt_pin`，免 `h5st` 自动完成京豆 + 权益中心每日签到与余额查询，支持网页控制页与状态小组件 | [`jd-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.yaml) | [查看文档](./modules/jd-checkin/README.md) |
@@ -135,14 +135,14 @@ egern-modules/
 
 在 Egern **工具 → 模块 → + → 从链接导入（远程）** 中，按需要复制对应模块的独立 `.yaml` 链接即可：
 
-### 0. 每日签到总览 (`checkin-hub`)
+### 0. 综合任务总览 (`checkin-hub`)
 
 ```text
 https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.yaml
 ```
 
-- 适用场景：一个桌面 / 锁屏小组件集中查看全部 **11 个**签到模块的今日状态（`11/11 已签` / `计划 HH:MM` / `异常`）、凭据有效性（`有效` / `已失效` / `未捕获`）与余额摘要。
-- 主要功能：无需 MITM，只读本机 `ctx.storage`，可选填入 `CHECKIN_HUB_SYNC_CODE` 从 Davflare 跨设备汇总；提供 `http://checkin-hub.egern/status`（支持 `?format=json`）与 `/refresh` 强刷云端缓存；全部已签后当日不再刷新（次日 UTC+8 `00:05` 自动恢复）。
+- 适用场景：一个桌面 / 锁屏小组件分区查看全部 **11 个**签到模块（`11/11 已签`）与 **3 个**工具自动化模块（`3/3 正常`：`dnshe-renew`、`leigod-pause`、`ezviz-capture`），两类统计互不干扰。
+- 主要功能：无需 MITM，只读本机 `ctx.storage`，可选填入 `CHECKIN_HUB_SYNC_CODE` 从 Davflare 跨设备汇总（支持 `CHECKIN_HUB_UTILITY_MODULES=none` 隐藏工具分区）；提供 `http://checkin-hub.egern/status`（支持 `?format=json`）与 `/refresh` 强刷云端缓存。
 - 完整参数见：[modules/checkin-hub/README.md](./modules/checkin-hub/README.md)
 
 ### 1. 河图每日签到 (`hetune-checkin`)

@@ -1277,3 +1277,31 @@ test('automatic one-time backfill uploads existing valid today snapshot once whe
   await runScheduledCheckin({ env: syncEnv, storage, http: mockHttp }, { nowMs: nowMs + 120_000 });
   assert.equal(uploadCount, 1);
 });
+
+test('widget footer displays Davflare sync badge only when TAOBAO_SYNC_CODE is configured', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00+08:00');
+  const todayIso = new Date(nowMs - 60_000).toISOString();
+  const baseStorage = {
+    'taobao.hbqd.cookies': { cookie2: 'c2' },
+    'taobao.hbqd.last_success': { at: todayIso, date: '2026-12-21', ok: true, status: 'success', message: 'ok' },
+    'taobao.hbqd.sync_status': 'synced',
+    'taobao.hbqd.last_synced_sig': `${todayIso}|`,
+  };
+  const localWidget = await buildStatusWidget({ env: {}, storage: createStorage(baseStorage) }, nowMs);
+  assert.doesNotMatch(JSON.stringify(localWidget), /Davflare/);
+
+  const syncedWidget = await buildStatusWidget({
+    env: { TAOBAO_SYNC_CODE: 'egc_tb_badge' },
+    widgetFamily: 'systemMedium',
+    storage: createStorage(baseStorage),
+  }, nowMs);
+  assert.match(JSON.stringify(syncedWidget), /Davflare 已同步/);
+  assert.doesNotMatch(JSON.stringify(syncedWidget), /egc_tb_badge/);
+
+  const unauthWidget = await buildStatusWidget({
+    env: { TAOBAO_SYNC_CODE: 'egc_tb_badge' },
+    widgetFamily: 'systemSmall',
+    storage: createStorage({ ...baseStorage, 'taobao.hbqd.sync_status': 'unauthorized' }),
+  }, nowMs);
+  assert.match(JSON.stringify(unauthWidget), /Davflare 未授权/);
+});

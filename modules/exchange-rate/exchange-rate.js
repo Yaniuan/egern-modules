@@ -1113,6 +1113,22 @@ function getSyncConfig(ctx) {
   };
 }
 
+async function readSyncStatus(ctx) {
+  if (!ctx?.storage) return '';
+  try {
+    let raw = null;
+    if (typeof ctx.storage.getJSON === 'function') {
+      raw = await Promise.resolve(ctx.storage.getJSON(SYNC_STATUS_KEY));
+    } else if (typeof ctx.storage.get === 'function') {
+      const text = await Promise.resolve(ctx.storage.get(SYNC_STATUS_KEY));
+      raw = text ? JSON.parse(String(text)) : null;
+    }
+    return raw && typeof raw.status === 'string' ? raw.status : '';
+  } catch {
+    return '';
+  }
+}
+
 async function writeSyncStatus(ctx, status) {
   if (!ctx?.storage || typeof ctx.storage.setJSON !== 'function') return;
   try {
@@ -1309,6 +1325,12 @@ export async function pushRemoteCache(ctx, config, record, historyEntries = null
 }
 
 export async function loadRates(ctx, config, nowMs = Date.now(), providers = PROVIDERS) {
+  const syncConfigured = Boolean(getSyncConfig(ctx));
+  const withSyncMeta = async (result) => ({
+    ...result,
+    syncConfigured,
+    syncStatus: syncConfigured ? ((await readSyncStatus(ctx)) || 'ready') : 'disabled',
+  });
   const cacheKey = `${CACHE_KEY_PREFIX}${config.baseCurrency}`;
   let cached = await readCache(ctx, cacheKey);
   const ttlMs = config.refreshMinutes * 60 * 1000;
@@ -1320,12 +1342,12 @@ export async function loadRates(ctx, config, nowMs = Date.now(), providers = PRO
     && hasAllCurrencies(entry.rates, config.currencies)
   );
 
-  if (!isFreshCache(cached) && getSyncConfig(ctx)) {
+  if (!isFreshCache(cached) && syncConfigured) {
     const pulled = await pullRemoteCache(ctx, config, nowMs);
     if (pulled.updatedLocal) {
       cached = await readCache(ctx, cacheKey);
       if (isFreshCache(cached)) {
-        return {
+        return withSyncMeta({
           status: 'cache_fresh',
           cacheLabel: '同步缓存',
           isCached: true,
@@ -1341,13 +1363,13 @@ export async function loadRates(ctx, config, nowMs = Date.now(), providers = PRO
           fetchedAt: cached.fetchedAt,
           refreshAfterMs: cached.fetchedAt + ttlMs,
           errorSummary: '',
-        };
+        });
       }
     }
   }
 
   if (isFreshCache(cached)) {
-    return {
+    return withSyncMeta({
       status: 'cache_fresh',
       cacheLabel: '本地缓存',
       isCached: true,
@@ -1362,7 +1384,7 @@ export async function loadRates(ctx, config, nowMs = Date.now(), providers = PRO
       fetchedAt: cached.fetchedAt,
       refreshAfterMs: cached.fetchedAt + ttlMs,
       errorSummary: '',
-    };
+    });
   }
 
   try {
@@ -1384,7 +1406,7 @@ export async function loadRates(ctx, config, nowMs = Date.now(), providers = PRO
     await recordLocalHistory(ctx, config.baseCurrency, snapshotDate, live.rates);
     await pushRemoteCache(ctx, config, record, null, nowMs);
 
-    return {
+    return withSyncMeta({
       status: live.isFallback ? 'live_fallback' : 'live',
       cacheLabel: live.isFallback ? '备用源' : '实时',
       isCached: false,
@@ -1392,11 +1414,11 @@ export async function loadRates(ctx, config, nowMs = Date.now(), providers = PRO
       ...record,
       refreshAfterMs: nowMs + ttlMs,
       errorSummary: '',
-    };
+    });
   } catch (error) {
     const errorSummary = error?.message || '网络异常';
     if (cached && countMatchedCurrencies(cached.rates, config.currencies) > 0) {
-      return {
+      return withSyncMeta({
         status: 'cache_stale',
         cacheLabel: '离线缓存',
         isCached: true,
@@ -1411,10 +1433,10 @@ export async function loadRates(ctx, config, nowMs = Date.now(), providers = PRO
         fetchedAt: cached.fetchedAt,
         refreshAfterMs: nowMs + FALLBACK_RETRY_MINUTES * 60 * 1000,
         errorSummary,
-      };
+      });
     }
 
-    return {
+    return withSyncMeta({
       status: 'error',
       cacheLabel: '请求失败',
       isCached: false,
@@ -1429,7 +1451,7 @@ export async function loadRates(ctx, config, nowMs = Date.now(), providers = PRO
       fetchedAt: null,
       refreshAfterMs: nowMs + FALLBACK_RETRY_MINUTES * 60 * 1000,
       errorSummary,
-    };
+    });
   }
 }
 
@@ -2274,6 +2296,13 @@ function renderStandardWidget(result, config, rows, family) {
         ? `${config.baseCurrency} · ${footerTime}${truncationSuffix}`
         : `${extremePrefix}数据源: ${result.sourceShortName || '未知'} · 更新: ${footerTime} · 每${config.refreshMinutes}分钟${truncationSuffix}`;
 
+  const syncLabel = result.syncConfigured
+    ? (result.syncStatus === 'synced'
+      ? (isSmall ? 'Davflare' : 'Davflare 已同步')
+      : result.syncStatus === 'unauthorized'
+        ? (isSmall ? '未授权' : 'Davflare 未授权')
+        : (isSmall ? 'Davflare' : 'Davflare 同步'))
+    : '';
   const footer = {
     type: 'stack',
     direction: 'row',
@@ -2285,6 +2314,12 @@ function renderStandardWidget(result, config, rows, family) {
         result.isStale ? PALETTE.status.cache_stale.fg : PALETTE.muted,
       ),
       { type: 'spacer' },
+      ...(syncLabel ? [makeText(
+        syncLabel,
+        { size: metrics.footerSize },
+        result.syncStatus === 'unauthorized' ? PALETTE.status.error.fg : PALETTE.muted,
+        { textAlign: 'right' },
+      )] : []),
     ],
   };
 

@@ -946,3 +946,31 @@ test('inspectDailyCacheValidity rejects corrupted lastSuccess and null/empty sta
   }, nowMs);
   assert.deepEqual(uploadedStats, { lastPoint: 5 });
 });
+
+test('widget footer displays Davflare sync badge only when HUAZHU_SYNC_CODE is configured', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00+08:00');
+  const todayIso = new Date(nowMs - 60_000).toISOString();
+  const baseStorage = {
+    'huazhu.cookies': { userToken: 'hz-tok' },
+    'huazhu.last_success': { at: todayIso, date: '2026-12-21', ok: true, status: 'success', message: 'ok' },
+    'huazhu.sync_status': 'synced',
+    'huazhu.last_synced_sig': `${todayIso}|`,
+  };
+  const localWidget = await buildStatusWidget({ env: {}, storage: createStorage(baseStorage) }, nowMs);
+  assert.doesNotMatch(JSON.stringify(localWidget), /Davflare/);
+
+  const syncedWidget = await buildStatusWidget({
+    env: { HUAZHU_SYNC_CODE: 'egc_hz_badge' },
+    widgetFamily: 'systemMedium',
+    storage: createStorage(baseStorage),
+  }, nowMs);
+  assert.match(JSON.stringify(syncedWidget), /Davflare 已同步/);
+  assert.doesNotMatch(JSON.stringify(syncedWidget), /egc_hz_badge/);
+
+  const unauthWidget = await buildStatusWidget({
+    env: { HUAZHU_SYNC_CODE: 'egc_hz_badge' },
+    widgetFamily: 'systemSmall',
+    storage: createStorage({ ...baseStorage, 'huazhu.sync_status': 'unauthorized' }),
+  }, nowMs);
+  assert.match(JSON.stringify(unauthWidget), /Davflare 未授权/);
+});

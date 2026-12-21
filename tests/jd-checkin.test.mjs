@@ -784,3 +784,31 @@ test('inspectDailyCacheValidity rejects corrupted lastSuccess records without va
   assert.equal(fallback.isValid, true);
   assert.equal(fallback.validityStatus, 'valid');
 });
+
+test('widget footer displays Davflare sync badge only when JD_SYNC_CODE is configured', async () => {
+  const nowMs = Date.parse('2026-12-21T10:00:00+08:00');
+  const todayIso = new Date(nowMs - 60_000).toISOString();
+  const baseStorage = {
+    'jd.cookies': { pt_key: 'k', pt_pin: 'p' },
+    'jd.last_success': { at: todayIso, date: '2026-12-21', ok: true, status: 'success', message: 'ok' },
+    'jd.sync_status': 'synced',
+    'jd.last_synced_sig': `${todayIso}|`,
+  };
+  const localWidget = await buildStatusWidget({ env: {}, storage: createStorage(baseStorage) }, nowMs);
+  assert.doesNotMatch(JSON.stringify(localWidget), /Davflare/);
+
+  const syncedWidget = await buildStatusWidget({
+    env: { JD_SYNC_CODE: 'egc_jd_badge' },
+    widgetFamily: 'systemMedium',
+    storage: createStorage(baseStorage),
+  }, nowMs);
+  assert.match(JSON.stringify(syncedWidget), /Davflare 已同步/);
+  assert.doesNotMatch(JSON.stringify(syncedWidget), /egc_jd_badge/);
+
+  const unauthWidget = await buildStatusWidget({
+    env: { JD_SYNC_CODE: 'egc_jd_badge' },
+    widgetFamily: 'systemSmall',
+    storage: createStorage({ ...baseStorage, 'jd.sync_status': 'unauthorized' }),
+  }, nowMs);
+  assert.match(JSON.stringify(unauthWidget), /Davflare 未授权/);
+});

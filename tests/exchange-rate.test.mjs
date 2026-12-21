@@ -1175,6 +1175,17 @@ test('exchange-rate Davflare auth-code sync: cross-device reuse, history merge, 
   assert.equal(downloadCount, dlBeforeB + 1);
   assert.equal(resB.fromRemoteCache, true);
   assert.equal(resB.rates.USD, 0.14);
+  assert.equal(resB.syncConfigured, true);
+  assert.equal(resB.syncStatus, 'synced');
+  const syncedWidgetJson = JSON.stringify(renderWidget(resB, cfg, 'systemMedium'));
+  assert.match(syncedWidgetJson, /Davflare 已同步/);
+  assert.doesNotMatch(syncedWidgetJson, new RegExp(syncCode));
+  const smallSyncedJson = JSON.stringify(renderWidget(resB, cfg, 'systemSmall'));
+  assert.match(smallSyncedJson, /Davflare/);
+  const unauthWidgetJson = JSON.stringify(renderWidget({ ...resB, syncStatus: 'unauthorized' }, cfg, 'systemMedium'));
+  assert.match(unauthWidgetJson, /Davflare 未授权/);
+  const localWidgetJson = JSON.stringify(renderWidget({ ...resB, syncConfigured: false, syncStatus: 'disabled' }, cfg, 'systemMedium'));
+  assert.doesNotMatch(localWidgetJson, /Davflare/);
   const histB = await readLocalHistory({ storage: deviceBStorage }, 'CNY');
   assert.equal(histB.length, 1);
   assert.equal(histB[0].date, '2026-12-20');

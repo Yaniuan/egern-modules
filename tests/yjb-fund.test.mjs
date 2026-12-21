@@ -1875,6 +1875,8 @@ async function testDavflareAuthCodeSync() {
   assert.equal(desktopData.rows.length, 1);
   assert.equal(desktopData.tokenState.status, 'success');
   assert.equal(Number.isFinite(desktopData.tokenState.verifiedAt), true);
+  assert.equal(desktopData.syncState.configured, true);
+  assert.equal(desktopData.syncState.status, 'synced');
   const desktopWidget = await widget({
     env: syncEnv,
     storage: desktopStore,
@@ -1885,6 +1887,16 @@ async function testDavflareAuthCodeSync() {
   const desktopWidgetText = JSON.stringify(desktopWidget);
   assert.match(desktopWidgetText, /Token 验证成功/);
   assert.doesNotMatch(desktopWidgetText, /Token 未验证/);
+  assert.match(desktopWidgetText, /Davflare 已同步/);
+  assert.doesNotMatch(desktopWidgetText, new RegExp(syncCode));
+  const localOnlyWidget = await widget({
+    env: {},
+    storage: desktopStore,
+    http: makeHttp(),
+    widgetFamily: 'systemLarge',
+    now: new Date(nowMs + 5000),
+  });
+  assert.doesNotMatch(JSON.stringify(localOnlyWidget), /Davflare/);
   assert.equal((await desktopStore.getJSON('yjb-fund-auth-v1')).token, 'yjb-phone-token-xyz');
 
   // Failed forced refresh preserves remote snapshot (0 uploads on failure)

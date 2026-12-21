@@ -1500,21 +1500,32 @@ function cacheNoticeNode(resolvedDataStatus, updatedAt = '--') {
   };
 }
 
-function footerNode(tokenState, compact) {
+function footerNode(tokenState, compact, syncState = null) {
   const style = tokenStyleFor(tokenState);
+  const children = [
+    symbol(style.icon, compact ? 9 : 10, style.color),
+    text(tokenStatusText(tokenState), compact ? 9 : 10, 'medium', style.color, 1, 0.65),
+  ];
+  if (syncState && syncState.configured) {
+    const syncLabel = syncState.status === 'synced'
+      ? (compact ? 'Davflare' : 'Davflare 已同步')
+      : syncState.status === 'unauthorized'
+        ? (compact ? '未授权' : 'Davflare 未授权')
+        : (compact ? 'Davflare' : 'Davflare 同步');
+    const syncColor = syncState.status === 'unauthorized' ? THEME.warning : THEME.tertiary;
+    children.push({ type: 'spacer' });
+    children.push(text(syncLabel, compact ? 9 : 10, 'medium', syncColor, 1, 0.7));
+  }
   return {
     type: 'stack',
     direction: 'row',
     alignItems: 'center',
     gap: 4,
-    children: [
-      symbol(style.icon, compact ? 9 : 10, style.color),
-      text(tokenStatusText(tokenState), compact ? 9 : 10, 'medium', style.color, 1, 0.65),
-    ],
+    children,
   };
 }
 
-function makeWidget(rows, updatedAt, state, marketStatus, refreshSeconds, family, options, dataStatus = null, tokenState = null, widgetUrl = '', now = new Date()) {
+function makeWidget(rows, updatedAt, state, marketStatus, refreshSeconds, family, options, dataStatus = null, tokenState = null, widgetUrl = '', now = new Date(), syncState = null) {
   const compact = family === 'systemSmall' || family.startsWith('accessory');
   const lockScreen = family.startsWith('accessory');
   const resolvedDataStatus = dataStatus || resolveDataStatus(rows, marketStatus, state === '加载中' ? 'loading' : state === '实时' ? 'success' : 'error');
@@ -1652,7 +1663,7 @@ function makeWidget(rows, updatedAt, state, marketStatus, refreshSeconds, family
         children: [{ type: 'spacer' }],
       });
     }
-    children.push(footerNode(tokenState, compact));
+    children.push(footerNode(tokenState, compact, syncState));
   }
 
   const padding = lockScreen
@@ -2519,6 +2530,17 @@ function getSyncConfig(ctx) {
   };
 }
 
+async function readSyncState(ctx) {
+  if (!getSyncConfig(ctx)) {
+    return { configured: false, status: 'disabled' };
+  }
+  const rec = await readStorageJson(ctx, SYNC_STATUS_KEY);
+  return {
+    configured: true,
+    status: rec && typeof rec.status === 'string' && rec.status ? rec.status : 'ready',
+  };
+}
+
 async function writeSyncStatus(ctx, status) {
   try {
     await writeStorageJsonStrict(ctx, SYNC_STATUS_KEY, { status, at: Date.now() });
@@ -3113,6 +3135,7 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
       dataStatus: cachedDataStatus,
       refreshSeconds: remainingSeconds,
       tokenState,
+      syncState: await readSyncState(ctx),
       options,
       widgetUrl,
       now,
@@ -3141,6 +3164,7 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
         dataStatus: 'expired',
         refreshSeconds: computeRefreshSeconds({ marketStatus: cachedMarketStatus, dataStatus: 'expired', rows: cachedRows, env: effectiveEnv, tokenState, now }),
         tokenState,
+        syncState: await readSyncState(ctx),
         options,
         widgetUrl,
         now,
@@ -3162,6 +3186,7 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
       dataStatus: 'empty',
       refreshSeconds: computeRefreshSeconds({ marketStatus: fallbackMarketStatus(effectiveEnv, now), dataStatus: 'empty', rows: [], env: effectiveEnv, tokenState, now }),
       tokenState,
+      syncState: await readSyncState(ctx),
       options,
       widgetUrl,
       now,
@@ -3208,6 +3233,7 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
           dataStatus: nextStatus,
           refreshSeconds: computeRefreshSeconds({ marketStatus: cachedStatus, dataStatus: nextStatus, rows: cachedRows, env: effectiveEnv, tokenState, now }),
           tokenState,
+          syncState: await readSyncState(ctx),
           options,
           widgetUrl,
           now,
@@ -3229,6 +3255,7 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
         dataStatus: 'loading',
         refreshSeconds: computeRefreshSeconds({ marketStatus: marketFallback, dataStatus: 'loading', rows: [], env: effectiveEnv, tokenState, now }),
         tokenState,
+        syncState: await readSyncState(ctx),
         options,
         widgetUrl,
         now,
@@ -3287,6 +3314,7 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
       dataStatus,
       refreshSeconds,
       tokenState,
+      syncState: await readSyncState(ctx),
       options,
       widgetUrl,
       now,
@@ -3325,6 +3353,7 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
         dataStatus: nextStatus,
         refreshSeconds: computeRefreshSeconds({ marketStatus: cachedMarketStatus, dataStatus: nextStatus, rows: cachedRows, env: effectiveEnv, tokenState, now }),
         tokenState,
+        syncState: await readSyncState(ctx),
         options,
         widgetUrl,
         now,
@@ -3347,6 +3376,7 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
       dataStatus: errStatus,
       refreshSeconds: computeRefreshSeconds({ marketStatus: marketFallback, dataStatus: errStatus, rows: [], env: effectiveEnv, tokenState, now }),
       tokenState,
+      syncState: await readSyncState(ctx),
       options,
       widgetUrl,
       now,
@@ -3424,5 +3454,6 @@ export default async function (ctx) {
     data.tokenState,
     data.widgetUrl,
     data.now,
+    data.syncState,
   );
 }

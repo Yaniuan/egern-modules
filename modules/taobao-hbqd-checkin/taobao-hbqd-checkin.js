@@ -1994,11 +1994,19 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
     };
   }
 
+  const syncBadge = snap.syncConfigured
+    ? (snap.syncStatus === 'synced' ? 'Davflare 已同步' : snap.syncStatus === 'unauthorized' ? 'Davflare 未授权' : 'Davflare 同步')
+    : '';
+  const syncBadgeCompact = snap.syncConfigured
+    ? (snap.syncStatus === 'synced' ? 'Davflare 已同步' : snap.syncStatus === 'unauthorized' ? 'Davflare 未授权' : 'Davflare')
+    : '';
   const footerLeft = snap.isExpired
     ? (isSmall
-      ? (snap.refetchFailed ? '已过期 · 抓取失败' : '数据已过期')
-      : (snap.refetchFailed ? '数据已过期 · 保留上次成功数据 · 请在状态页重抓' : '数据已过期 · 可在状态页重新抓取'))
-    : (isSmall ? '每日自动签到' : 'H5 MTOP 自动签到 · MITM 捕获');
+      ? (snap.refetchFailed ? '已过期 · 抓取失败' : (syncBadgeCompact ? `已过期 · ${syncBadgeCompact}` : '数据已过期'))
+      : `${snap.refetchFailed ? '数据已过期 · 保留上次成功数据 · 请在状态页重抓' : '数据已过期 · 可在状态页重新抓取'}${syncBadge ? ` · ${syncBadge}` : ''}`)
+    : (isSmall
+      ? (syncBadgeCompact || '每日自动签到')
+      : (syncBadge ? `每日自动签到 · ${syncBadge}` : 'H5 MTOP 自动签到 · MITM 捕获'));
   const footerRight = snap.isExpired
     ? `上次 ${snap.lastSuccessTimeShort}`
     : (isSmall ? snap.lastTimeShort : `刷新 ${formatUtc8(nowMs).slice(11)}`);

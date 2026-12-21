@@ -9,6 +9,7 @@ import hubMain, {
   loadHubSnapshot,
   computeHubRefreshAfter,
   buildHubWidget,
+  handleHttpStatus,
 } from '../modules/checkin-hub/checkin-hub.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -55,11 +56,15 @@ test('checkin-hub manifest follows repo conventions and is zero-MITM pure JS', (
   assert.doesNotMatch(yamlText, /^mitm:/m);
 
   const scriptUrls = [...yamlText.matchAll(/script_url:\s*"?([^"\s]+)"?/g)].map((m) => m[1]);
-  assert.equal(scriptUrls.length, 1);
-  assert.match(
-    scriptUrls[0],
-    /^https:\/\/raw\.githubusercontent\.com\/Yaniuan\/egern-modules\/main\/modules\/checkin-hub\/checkin-hub\.js(\?v=[^\s]+)?$/,
-  );
+  assert.equal(scriptUrls.length, 2);
+  for (const url of scriptUrls) {
+    assert.match(
+      url,
+      /^https:\/\/raw\.githubusercontent\.com\/Yaniuan\/egern-modules\/main\/modules\/checkin-hub\/checkin-hub\.js(\?v=[^\s]+)?$/,
+    );
+  }
+  assert.match(yamlText, /http:\/\/checkin-hub\\\\\.egern/);
+  assert.match(yamlText, /MODE:\s*"http-status"/);
 
   for (const key of [
     'CHECKIN_HUB_MODULES',
@@ -419,4 +424,65 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
   assert.equal(nullSnap.items[1].summary, '京东已签');
   assert.equal(nullSnap.items[2].summary, '淘宝已签');
   assert.doesNotMatch(JSON.stringify(storageNullAndSecret.getJSON('checkin_hub.remote_cache')), new RegExp(syncCode));
+});
+
+test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second-level dates, force refresh, and zero secret leaks', async () => {
+  const nowMs = Date.parse('2026-12-21T10:20:30+08:00');
+  const todayIso = new Date(nowMs - 65_000).toISOString();
+  const syncCode = 'egc_hub_web_secret_888';
+  const storage = createStorage({
+    'hetune.access_token': 'secret-ht-tok',
+    'hetune.last_success': { at: todayIso, date: '2026-12-21', ok: true, message: '到账 $0.45' },
+  });
+
+  let getCount = 0;
+  const mockHttp = {
+    async get(url) {
+      getCount += 1;
+      const mod = new URL(url).searchParams.get('module');
+      return {
+        status: 200,
+        text: async () => JSON.stringify({
+          ok: true,
+          meta: { hasAuth: true },
+          data: {
+            version: 1,
+            lastSuccess: { ok: true, date: '2026-12-21', at: todayIso, message: `${mod} ok` },
+            cookies: { secret: 'never-leak-cookie' },
+          },
+        }),
+      };
+    },
+  };
+
+  // HTML status page
+  const htmlRes = await handleHttpStatus({
+    env: { CHECKIN_HUB_SYNC_CODE: syncCode },
+    storage,
+    http: mockHttp,
+    request: { url: 'http://checkin-hub.egern/status', headers: { Accept: 'text/html' } },
+    respond: (p) => p,
+  }, nowMs);
+  assert.equal(htmlRes.status, 200);
+  assert.equal(htmlRes.headers['Content-Type'], 'text/html; charset=utf-8');
+  assert.match(htmlRes.body, /4\/4 已签/);
+  assert.match(htmlRes.body, /Davflare 已同步/);
+  assert.match(htmlRes.body, /2026-12-21 10:19:25/);
+  assert.match(htmlRes.body, /https:\/\/h5api\.m\.taobao\.com\/__egern\/checkin/);
+  assert.doesNotMatch(htmlRes.body, /secret-ht-tok|never-leak-cookie|egc_hub_web_secret_888/);
+  assert.equal(getCount, 3);
+
+  // /refresh forces re-fetch of all 4 modules including locally valid hetune
+  const jsonRefresh = await hubMain({
+    env: { MODE: 'http-status', CHECKIN_HUB_SYNC_CODE: syncCode },
+    storage,
+    http: mockHttp,
+    request: { url: 'http://checkin-hub.egern/refresh?format=json', headers: {} },
+    respond: (p) => p,
+  }, nowMs);
+  assert.equal(jsonRefresh.headers['Content-Type'], 'application/json; charset=utf-8');
+  const parsed = JSON.parse(jsonRefresh.body);
+  assert.equal(parsed.checkedInCount, 4);
+  assert.match(parsed.updatedDateTimeSeconds, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  assert.equal(getCount, 7);
 });

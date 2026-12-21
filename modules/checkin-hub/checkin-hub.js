@@ -4,6 +4,8 @@ const SYNC_HTTP_TIMEOUT_MS = 8000;
 const REMOTE_CACHE_KEY = 'checkin_hub.remote_cache';
 const DEFAULT_RANDOM_WINDOW = '08-11';
 const DEFAULT_TITLE = '每日签到总览';
+const VIRTUAL_STATUS_URL = 'http://checkin-hub.egern/status';
+const VIRTUAL_REFRESH_URL = 'http://checkin-hub.egern/refresh';
 
 const SETTINGS = {
   modules: 'CHECKIN_HUB_MODULES',
@@ -25,6 +27,21 @@ function formatUtc8(ms) {
   const d = new Date(ms + 8 * 3600 * 1000);
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+}
+
+function formatUtc8Seconds(ms) {
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms + 8 * 3600 * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 function getUtc8DayStartMs(nowMs) {
@@ -188,6 +205,8 @@ const MODULE_REGISTRY = {
   'hetune-checkin': {
     id: 'hetune-checkin',
     name: '河图',
+    statusUrl: 'https://hetune.top/__egern/status',
+    checkinUrl: 'https://hetune.top/__egern/checkin',
     keys: {
       lastSuccess: 'hetune.last_success',
       lastResult: 'hetune.last_result',
@@ -206,6 +225,8 @@ const MODULE_REGISTRY = {
   'huazhu-checkin': {
     id: 'huazhu-checkin',
     name: '华住会',
+    statusUrl: 'https://appgw.huazhu.com/__egern/status',
+    checkinUrl: 'https://appgw.huazhu.com/__egern/checkin',
     keys: {
       lastSuccess: 'huazhu.last_success',
       lastResult: 'huazhu.last_result',
@@ -229,6 +250,8 @@ const MODULE_REGISTRY = {
   'jd-checkin': {
     id: 'jd-checkin',
     name: '京东',
+    statusUrl: 'https://api.m.jd.com/__egern/status',
+    checkinUrl: 'https://api.m.jd.com/__egern/checkin',
     keys: {
       lastSuccess: 'jd.last_success',
       lastResult: 'jd.last_result',
@@ -250,6 +273,8 @@ const MODULE_REGISTRY = {
   'taobao-hbqd-checkin': {
     id: 'taobao-hbqd-checkin',
     name: '淘宝红包',
+    statusUrl: 'https://h5api.m.taobao.com/__egern/status',
+    checkinUrl: 'https://h5api.m.taobao.com/__egern/checkin',
     keys: {
       lastSuccess: 'taobao.hbqd.last_success',
       lastResult: 'taobao.hbqd.last_result',
@@ -442,12 +467,16 @@ function mergeItemState(spec, local, remoteCached, nowMs) {
     shortStatus,
     summary,
     timeShort,
+    dataTimeSeconds: formatUtc8Seconds(validity.successAtMs) || validity.successDate || '--',
+    statusUrl: spec.statusUrl || '',
+    checkinUrl: spec.checkinUrl || '',
     plannedTime,
     source: useRemote ? 'remote' : (localSuccess ? 'local' : 'none'),
   };
 }
 
-export async function loadHubSnapshot(ctx = {}, nowMs = Date.now()) {
+export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}) {
+  const forceRefresh = Boolean(options?.forceRefresh);
   const title = getEnvString(ctx, SETTINGS.title) || DEFAULT_TITLE;
   const randomWindow = parseRandomWindow(getEnvString(ctx, SETTINGS.randomWindow)).key;
   const enabledIds = parseEnabledModules(getEnvString(ctx, SETTINGS.modules));
@@ -473,7 +502,9 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now()) {
   let syncStatus = syncConfig ? 'empty' : 'disabled';
   let remoteCacheDirty = false;
   if (syncConfig && ctx?.http && typeof ctx.http.get === 'function') {
-    const targets = localStates.filter((entry) => !entry.local.localValidity.isValid && !entry.remoteValidToday);
+    const targets = forceRefresh
+      ? localStates
+      : localStates.filter((entry) => !entry.local.localValidity.isValid && !entry.remoteValidToday);
     if (targets.length === 0) {
       syncStatus = 'synced';
     } else {
@@ -561,6 +592,7 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now()) {
     title,
     date: formatUtc8(nowMs).slice(0, 10),
     updatedTime: formatUtc8(nowMs).slice(11),
+    updatedDateTimeSeconds: formatUtc8Seconds(nowMs) || '--',
     randomWindow,
     syncConfigured: Boolean(syncConfig),
     syncStatus,
@@ -866,6 +898,148 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
   };
 }
 
+function firstHeader(headers, name) {
+  if (!headers) return '';
+  try {
+    if (typeof headers.get === 'function') {
+      const value = headers.get(name);
+      if (value) return String(value);
+    }
+    const lower = name.toLowerCase();
+    const matchedKey = Object.keys(headers).find((k) => k.toLowerCase() === lower);
+    const value = matchedKey ? headers[matchedKey] : '';
+    return Array.isArray(value) ? String(value[0] ?? '') : String(value ?? '');
+  } catch {
+    return '';
+  }
+}
+
+function wantsJsonResponse(ctx) {
+  const url = String(ctx?.request?.url || '');
+  if (/[?&]format=json(?:&|$)/i.test(url)) return true;
+  const accept = firstHeader(ctx?.request?.headers, 'accept');
+  return /application\/json/i.test(accept) && !/text\/html/i.test(accept);
+}
+
+function sendSyntheticResponse(ctx, { status = 200, headers = {}, body = '' }) {
+  const payload = { status, headers, body };
+  if (ctx && typeof ctx.respond === 'function') {
+    return ctx.respond(payload);
+  }
+  return { response: payload };
+}
+
+const SYNC_HINT_MAP = {
+  synced: 'Davflare 已同步',
+  unauthorized: '授权未通过·仅本地',
+  empty: '云端暂无数据',
+  error: '同步请求失败',
+  disabled: '未配置同步',
+};
+
+function renderHubHtmlPage(snap) {
+  const syncText = SYNC_HINT_MAP[snap.syncStatus] || SYNC_HINT_MAP.disabled;
+  const cardsHtml = snap.items.map((item) => {
+    const sourceLabel = item.source === 'remote' ? 'Davflare' : (item.source === 'local' ? '本机' : '无数据');
+    const actionLabel = item.checkedInToday ? '查看/强刷' : '签到/重抓';
+    const links = [
+      item.statusUrl ? `<a class="mini" href="${escapeHtml(item.statusUrl)}">状态页</a>` : '',
+      item.checkinUrl ? `<a class="mini pri" href="${escapeHtml(item.checkinUrl)}">${actionLabel}</a>` : '',
+    ].filter(Boolean).join('');
+    return `<div class="item">
+      <div class="item-top">
+        <span class="name">${escapeHtml(item.name)}</span>
+        <span class="pills">
+          <span class="pill ${escapeHtml(item.dataStatusTone)}">${escapeHtml(item.dataStatusLabel)}</span>
+          <span class="pill ${escapeHtml(item.tone)}">${escapeHtml(item.shortStatus)}</span>
+        </span>
+      </div>
+      <div class="meta"><span>摘要</span><span class="mono">${escapeHtml(item.summary)}</span></div>
+      <div class="meta"><span>数据日期</span><span class="mono">${escapeHtml(item.dataTimeSeconds || '--')}</span></div>
+      <div class="meta"><span>数据来源</span><span>${escapeHtml(sourceLabel)}</span></div>
+      ${links ? `<div class="item-actions">${links}</div>` : ''}
+    </div>`;
+  }).join('');
+
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${escapeHtml(snap.title)} · 状态</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f7fb; --card:#ffffff; --sub:#f9fafb; --fg:#111827; --muted:#6b7280; --bd:#e5e7eb; --accent:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111318; --card:#1b1f27; --sub:#232833; --fg:#f3f4f6; --muted:#9ca3af; --bd:#2b313d; --accent:#60a5fa; } }
+  body { margin:0; padding:20px 16px; font-family:-apple-system,BlinkMacSystemFont,sans-serif; background:var(--bg); color:var(--fg); }
+  .wrap { max-width:560px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:14px; padding:18px; }
+  .head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:12px; }
+  h1 { font-size:18px; margin:0; }
+  .summary-row { display:flex; justify-content:space-between; gap:12px; padding:7px 0; border-bottom:1px solid var(--bd); font-size:13.5px; }
+  .summary-row span:first-child { color:var(--muted); }
+  .mono { font-family:Menlo,ui-monospace,monospace; }
+  .pill { display:inline-block; padding:2px 7px; border-radius:999px; font-size:11.5px; font-weight:600; }
+  .pill.ok { color:#15803d; background:rgba(21,128,61,.14); }
+  .pill.warn { color:#b45309; background:rgba(180,83,9,.14); }
+  .pill.error { color:#b91c1c; background:rgba(185,28,28,.14); }
+  .items { display:flex; flex-direction:column; gap:10px; margin-top:14px; }
+  .item { background:var(--sub); border:1px solid var(--bd); border-radius:12px; padding:12px; }
+  .item-top { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:6px; }
+  .name { font-size:15px; font-weight:700; }
+  .pills { display:flex; gap:6px; flex-wrap:wrap; }
+  .meta { display:flex; justify-content:space-between; gap:10px; font-size:12.5px; padding:3px 0; }
+  .meta span:first-child { color:var(--muted); }
+  .item-actions { display:flex; gap:8px; margin-top:8px; }
+  a.mini { font-size:12px; text-decoration:none; padding:4px 10px; border-radius:8px; border:1px solid var(--bd); color:var(--fg); }
+  a.mini.pri { background:var(--accent); color:#fff; border-color:transparent; }
+  .actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:16px; }
+  a.btn { flex:1; min-width:110px; text-align:center; padding:10px 12px; border-radius:10px; text-decoration:none; font-size:14px; font-weight:600; background:var(--accent); color:#fff; }
+  a.btn.sec { background:transparent; color:var(--fg); border:1px solid var(--bd); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="head">
+      <h1>${escapeHtml(snap.title)}</h1>
+      <span class="pill ${escapeHtml(snap.badgeTone)}">${escapeHtml(snap.badgeLabel)}</span>
+    </div>
+    <div class="summary-row"><span>数据状态</span><span class="pill ${escapeHtml(snap.dataStatusTone)}">${escapeHtml(snap.dataStatusLabel)}</span></div>
+    <div class="summary-row"><span>同步状态</span><span>${escapeHtml(syncText)}</span></div>
+    <div class="summary-row"><span>页面刷新</span><span class="mono">${escapeHtml(snap.updatedDateTimeSeconds || '--')}</span></div>
+    <div class="items">${cardsHtml}</div>
+    <div class="actions">
+      <a class="btn" href="${VIRTUAL_REFRESH_URL}">刷新云端缓存</a>
+      <a class="btn sec" href="${VIRTUAL_STATUS_URL}">刷新状态</a>
+      <a class="btn sec" href="${VIRTUAL_STATUS_URL}?format=json">JSON</a>
+    </div>
+  </div>
+</div>
+</body>
+</html>`;
+}
+
+export async function handleHttpStatus(ctx = {}, nowMs = Date.now()) {
+  const url = String(ctx?.request?.url || '');
+  const forceRefresh = /\/refresh(?:[/?#]|$)|[?&]force=(?:1|true)(?:&|$)/i.test(url);
+  const snap = await loadHubSnapshot(ctx, nowMs, { forceRefresh });
+  if (wantsJsonResponse(ctx)) {
+    return sendSyntheticResponse(ctx, {
+      status: 200,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+      body: JSON.stringify(snap),
+    });
+  }
+  return sendSyntheticResponse(ctx, {
+    status: 200,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    body: renderHubHtmlPage(snap),
+  });
+}
+
 export default async function (ctx = {}) {
+  if (ctx?.env?.MODE === 'http-status') {
+    return handleHttpStatus(ctx);
+  }
   return buildHubWidget(ctx);
 }

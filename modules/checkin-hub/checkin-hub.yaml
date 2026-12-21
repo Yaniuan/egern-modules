@@ -25,9 +25,17 @@ env_schema:
     description: "格式为 开始小时-结束小时（UTC+8，如 08-11），未全部签到时按窗口节奏刷新；全部已签后当日不再刷新。"
     default_value: "08-11"
 scriptings:
+  - http_request:
+      name: "每日签到总览 · 状态页"
+      match: "^http://checkin-hub\\.egern/(?:status|refresh)(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261221-2"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 15
   - generic:
       name: "每日签到总览"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261221-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261221-2"
       update_interval: 300
       env:
         MODE: "status"

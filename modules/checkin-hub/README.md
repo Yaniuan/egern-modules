@@ -26,6 +26,15 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub
 | `CHECKIN_HUB_SYNC_URL` | `https://davflare.anixuan.org` | 可选，Davflare 服务基础地址；仅在填写授权码后生效。 |
 | `CHECKIN_HUB_RANDOM_WINDOW` | `08-11` | 未全签时的自适应刷新参考窗口（UTC+8）。 |
 
+## Web 状态页（无需 MITM）
+
+启用模块后，在 Egern 代理环境中可直接访问：
+
+- 状态页：`http://checkin-hub.egern/status`（支持 `?format=json` 输出脱敏 JSON）
+- 强制刷新云端缓存：`http://checkin-hub.egern/refresh`
+
+页面展示 4 个模块的汇总进度、数据状态、秒级数据日期（`YYYY-MM-DD HH:mm:ss`）、数据来源（本机 / Davflare）及同步状态，并提供各模块状态页与签到/重抓快捷入口。
+
 ## 安全说明
 
 - 本模块仅读取并展示脱敏状态与统计信息，**绝不**在本地缓存、小组件或日志中写入/展示任何 Cookie、Token 或授权码。

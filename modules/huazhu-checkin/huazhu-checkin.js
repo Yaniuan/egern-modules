@@ -154,7 +154,7 @@ export function inspectDailyCacheValidity(lastSuccess, lastResult, nowMs = Date.
     : validityStatus === 'expired_refetch_failed'
       ? '数据已过期 · 重新抓取失败（保留上次成功数据）'
       : validityStatus === 'expired'
-        ? '数据已过期 · 待重新抓取'
+        ? '昨日数据 · 今日待签'
         : '暂无有效数据 · 待抓取';
 
   const refetchHint = validityStatus === 'valid'
@@ -162,7 +162,7 @@ export function inspectDailyCacheValidity(lastSuccess, lastResult, nowMs = Date.
     : validityStatus === 'expired_refetch_failed'
       ? '重新抓取失败，当前保留上次成功数据且仍已过期，请点击重新抓取'
       : validityStatus === 'expired'
-        ? '缓存数据已过期，请点击重新抓取更新今日状态'
+        ? '当前展示的是昨日数据，等待今日自动签到或点击立即签到更新'
         : '暂无签到数据，请点击立即签到抓取';
 
   return {
@@ -1305,7 +1305,7 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     badgeLabel = '未登录';
     badgeTone = 'error';
   } else if (isExpired) {
-    badgeLabel = '数据已过期';
+    badgeLabel = '待签到';
     badgeTone = 'warn';
   }
 
@@ -1346,7 +1346,7 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
       : todayFailed
         ? (lastResult?.message || '今日签到异常')
         : isExpired
-          ? (plannedTime ? `数据已过期 · 今日计划 ${plannedTime} 签到` : '数据已过期 · 待重新抓取')
+          ? (plannedTime ? `今日计划 ${plannedTime} 签到（昨日数据）` : '今日待签到（展示昨日数据）')
           : plannedTime
             ? `今日计划 ${plannedTime} 签到`
             : '今日尚未签到';
@@ -1428,7 +1428,7 @@ function renderHtmlPage(title, statusData, actionResult = null) {
   } else if (statusData.refetchFailed) {
     banner = `<div class="banner error">数据已过期 · 最近一次重新抓取失败（${escapeHtml(statusData.lastResult?.message || '未知错误')}），当前保留上次成功数据，请重新抓取。</div>`;
   } else if (statusData.isExpired) {
-    banner = `<div class="banner warn">数据已过期：当前仅保留 ${escapeHtml(statusData.lastSuccess?.date || '')} 的上次成功数据，请点击「重新抓取」更新今日状态。</div>`;
+    banner = `<div class="banner warn">跨日待签：当前展示的是 ${escapeHtml(statusData.lastSuccess?.date || '')} 的昨日数据，今日尚未签到，等待自动签到或点击「立即签到」更新。</div>`;
   }
   const toneClass = statusData.authTone;
   const planText = !statusData.randomScheduleEnabled
@@ -1438,11 +1438,13 @@ function renderHtmlPage(title, statusData, actionResult = null) {
       : statusData.plannedTime
         ? `${statusData.plannedTime}（随机窗口 ${statusData.randomWindow}）`
         : `随机窗口 ${statusData.randomWindow}（待生成）`;
-  const primaryAction = statusData.isExpired
+  const primaryAction = statusData.refetchFailed
     ? `<a class="btn" href="${VIRTUAL_CHECKIN_URL}">重新抓取（立即签到）</a>`
-    : statusData.checkedInToday
-      ? `<a class="btn" href="${VIRTUAL_CHECKIN_URL}">立即签到（复用缓存）</a><a class="btn sec" href="${VIRTUAL_CHECKIN_URL}?force=1">强制重新抓取</a>`
-      : `<a class="btn" href="${VIRTUAL_CHECKIN_URL}">立即签到</a>`;
+    : statusData.isExpired
+      ? `<a class="btn" href="${VIRTUAL_CHECKIN_URL}">立即签到（更新今日数据）</a>`
+      : statusData.checkedInToday
+        ? `<a class="btn" href="${VIRTUAL_CHECKIN_URL}">立即签到（复用缓存）</a><a class="btn sec" href="${VIRTUAL_CHECKIN_URL}?force=1">强制重新抓取</a>`
+        : `<a class="btn" href="${VIRTUAL_CHECKIN_URL}">立即签到</a>`;
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -1718,8 +1720,8 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
     : '';
   const footerLeft = snap.isExpired
     ? (isSmall
-      ? (snap.refetchFailed ? '已过期 · 抓取失败' : (syncBadgeCompact ? `已过期 · ${syncBadgeCompact}` : '数据已过期'))
-      : `${snap.refetchFailed ? '数据已过期 · 保留上次成功数据 · 请在状态页重抓' : '数据已过期 · 可在状态页重新抓取'}${syncBadge ? ` · ${syncBadge}` : ''}`)
+      ? (snap.refetchFailed ? '已过期 · 抓取失败' : (syncBadgeCompact ? `昨日数据 · ${syncBadgeCompact}` : '昨日数据 · 待签'))
+      : `${snap.refetchFailed ? '数据已过期 · 保留上次成功数据 · 请在状态页重抓' : '昨日数据 · 今日待签到'}${syncBadge ? ` · ${syncBadge}` : ''}`)
     : (isSmall
       ? (syncBadgeCompact || '每日自动签到')
       : (syncBadge ? `每日自动签到 · ${syncBadge}` : '每日定时自动签到 · MITM 捕获'));

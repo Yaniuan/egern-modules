@@ -334,10 +334,12 @@ test('mixed states, subset filtering via CHECKIN_HUB_MODULES, and adaptive refre
       'jd.last_success': { at: new Date(nowMs - 24 * 3600 * 1000).toISOString(), date: '2026-12-19', ok: true, message: '昨日成功' },
     }),
   }, nowMs);
-  assert.equal(expiredSnap.dataStatusLabel, '数据已过期');
+  assert.equal(expiredSnap.dataStatusLabel, '昨日数据 · 待签');
   assert.equal(expiredSnap.items[0].dataStatus, 'expired');
-  assert.equal(expiredSnap.items[0].dataStatusLabel, '已过期');
-  assert.equal(expiredSnap.items[0].dataStatusCompact, '过期');
+  assert.equal(expiredSnap.items[0].dataStatusLabel, '昨日数据');
+  assert.equal(expiredSnap.items[0].dataStatusCompact, '昨日');
+  assert.equal(expiredSnap.items[0].shortStatus, '待签');
+  assert.notEqual(expiredSnap.items[0].dataStatusLabel, expiredSnap.items[0].shortStatus);
 
   assert.equal(computeHubRefreshAfter(Date.parse('2026-12-20T01:00:00+08:00'), snap), new Date('2026-12-20T08:05:00+08:00').toISOString());
   assert.equal(computeHubRefreshAfter(nowMs, snap), new Date('2026-12-20T09:10:00+08:00').toISOString());

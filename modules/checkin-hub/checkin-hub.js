@@ -444,13 +444,13 @@ function mergeItemState(spec, local, remoteCached, nowMs) {
     dataStatusTone = 'ok';
   } else if (validity.refetchFailed) {
     dataStatus = 'expired_refetch_failed';
-    dataStatusLabel = '过期失败';
+    dataStatusLabel = '重抓失败';
     dataStatusCompact = '失败';
     dataStatusTone = 'error';
   } else if (validity.isExpired) {
     dataStatus = 'expired';
-    dataStatusLabel = '已过期';
-    dataStatusCompact = '过期';
+    dataStatusLabel = '昨日数据';
+    dataStatusCompact = '昨日';
     dataStatusTone = 'warn';
   } else if (validity.todayFailed) {
     dataStatus = 'missing';
@@ -475,7 +475,7 @@ function mergeItemState(spec, local, remoteCached, nowMs) {
     shortStatus = '未登录';
   } else if (validity.isExpired) {
     tone = 'warn';
-    shortStatus = plannedTime || '已过期';
+    shortStatus = plannedTime || '待签';
   }
 
   const timeShort = Number.isFinite(validity.successAtMs)
@@ -604,7 +604,7 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
     dataStatusLabel = '数据异常';
     dataStatusTone = 'error';
   } else if (expiredDataCount > 0) {
-    dataStatusLabel = validDataCount > 0 ? '部分过期' : '数据已过期';
+    dataStatusLabel = validDataCount > 0 ? '部分待签' : '昨日数据 · 待签';
     dataStatusTone = 'warn';
   } else if (validDataCount > 0) {
     dataStatusLabel = '部分有效';
@@ -983,7 +983,9 @@ function renderHubHtmlPage(snap) {
         <span class="name">${escapeHtml(item.name)}</span>
         <span class="pills">
           <span class="pill ${escapeHtml(item.dataStatusTone)}">${escapeHtml(item.dataStatusLabel)}</span>
-          <span class="pill ${escapeHtml(item.tone)}">${escapeHtml(item.shortStatus)}</span>
+          ${item.shortStatus && item.shortStatus !== item.dataStatusLabel
+            ? `<span class="pill ${escapeHtml(item.tone)}">${escapeHtml(item.shortStatus)}</span>`
+            : ''}
         </span>
       </div>
       <div class="meta"><span>摘要</span><span class="mono">${escapeHtml(item.summary)}</span></div>

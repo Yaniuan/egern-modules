@@ -86,7 +86,7 @@ test('pdd-checkin manifest follows repo conventions and pure JS rules', () => {
   for (const url of scriptUrls) {
     assert.equal(
       url,
-      'https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin/pdd-checkin.js?v=20261221-1',
+      'https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin/pdd-checkin.js?v=20261222-1',
     );
   }
 

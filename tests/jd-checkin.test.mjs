@@ -555,15 +555,19 @@ test('unified daily cache validity, cache reuse, expiry display, and refetch fai
     request: { url: 'https://api.m.jd.com/__egern/status', headers: {} },
     respond: (p) => p,
   });
-  assert.match(expiredHtml.body, /数据已过期/);
-  assert.match(expiredHtml.body, /重新抓取/);
+  assert.match(expiredHtml.body, /跨日待签/);
+  assert.match(expiredHtml.body, /昨日数据/);
   assert.match(expiredHtml.body, /昨日京豆 \+2/);
 
   for (const family of ['systemSmall', 'systemMedium', 'systemLarge', 'accessoryRectangular']) {
     const w = await buildStatusWidget({ env: {}, widgetFamily: family, storage: expiredStorage }, nowMs);
     assertNoFlex(w);
     const s = JSON.stringify(w);
-    assert.match(s, /数据已过期/);
+    if (family === 'accessoryRectangular') {
+      assert.match(s, /待签到/);
+    } else {
+      assert.match(s, /昨日数据/);
+    }
     assert.doesNotMatch(s, /点击.*立即签到/);
     assert.doesNotMatch(s, new RegExp(secretKey));
   }

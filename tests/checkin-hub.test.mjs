@@ -486,13 +486,20 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   assert.equal(getCount, 4);
 
   // /refresh forces re-fetch of all 5 modules including locally valid hetune
-  const jsonRefresh = await hubMain({
-    env: { MODE: 'http-status', CHECKIN_HUB_SYNC_CODE: syncCode },
-    storage,
-    http: mockHttp,
-    request: { url: 'http://checkin-hub.egern/refresh?format=json', headers: {} },
-    respond: (p) => p,
-  }, nowMs);
+  const savedDateNow = Date.now;
+  let jsonRefresh;
+  Date.now = () => nowMs;
+  try {
+    jsonRefresh = await hubMain({
+      env: { MODE: 'http-status', CHECKIN_HUB_SYNC_CODE: syncCode },
+      storage,
+      http: mockHttp,
+      request: { url: 'http://checkin-hub.egern/refresh?format=json', headers: {} },
+      respond: (p) => p,
+    });
+  } finally {
+    Date.now = savedDateNow;
+  }
   assert.equal(jsonRefresh.headers['Content-Type'], 'application/json; charset=utf-8');
   const parsed = JSON.parse(jsonRefresh.body);
   assert.equal(parsed.checkedInCount, 5);

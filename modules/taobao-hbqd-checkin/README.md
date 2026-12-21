@@ -45,6 +45,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd
 | `TAOBAO_CAPTURE` | `true` | 访问 `mtop.taobao.irises.hbqd.*` 时自动捕获完整 Cookie（含多段 HTTP/2 Cookie）与页面参数；关闭后保留已保存凭据但不再覆盖更新。 |
 | `TAOBAO_CAPTURE_NOTIFY` | `true` | 登录态抓取完成或状态变化时发送系统通知。 |
 | `TAOBAO_CHECKIN_ENABLED` | `true` | 控制每日 `schedule` 自动任务是否执行（不影响手动访问 `/__egern/checkin`）。 |
+| `TAOBAO_COIN_ENABLED` | `true` | 红包签到成功后自动调用 `mtop.taobao.pc.growth.taocoin.pcSign4Sync`（POST）与 `mtop.coingame.town.index.get.pc`（GET）完成淘金币签到与余额查询；遇风控或异常自动降级跳过，不影响红包签到结果。 |
 | `TAOBAO_CHECKIN_NOTIFY` | `true` | 每日自动签到成功、已签或异常时发送系统通知。 |
 | `TAOBAO_RANDOM_SCHEDULE` | `true` | 开启后每天在时间窗口内随机选点执行一次签到（附带 `0–14` 秒微抖动），已签或未到点毫秒级跳过；关闭后按 `CHECKIN_CRON` 每次直接执行。 |
 | `TAOBAO_RANDOM_WINDOW` | `08-11` | 随机时间窗口（UTC+8 小时范围 `开始-结束`，如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
@@ -74,6 +75,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd
   1. **必须保留完整 Cookie Jar**：实测仅传 `cookie2` 会返回 `FAIL_SYS_SESSION_EXPIRED::Session过期`，因此脚本会合并保存全部 Cookie，并以 `cookie2` + 至少一个辅助会话字段（`sgcookie` / `unb` / `cookie17` / `skt`）作为完整捕获标准。
   2. **部分子接口受 H5 入口限制**：例如 `mtop.taobao.irises.hbqd.major.hongbao.query` 在 H5 入口会返回 `FAIL_SYS_UNAUTHORIZED_ENTRANCE`，本模块仅依赖已验证可用的 `mtop.taobao.irises.hbqd.majorpage/1.0/`。
   3. **会话过期与风控**：若接口返回 `FAIL_SYS_SESSION_EXPIRED` 或风控错误（如 `RGV587_ERROR` / `FAIL_SYS_USER_VALIDATE`），脚本会明确记录对应状态并提醒重新打开淘宝 App「红包签到」页刷新 Cookie 或完成验证。
+  4. **淘金币接口集成与降级**：默认开启 `TAOBAO_COIN_ENABLED`，在红包签到成功后自动调用 `pcSign4Sync` 与 `town.index.get.pc` 记录金币余额（`coinAmount` / `coinSaving` / `coinSignDesc`）；如淘金币接口因缺乏霸下参数触发风控，仅记录降级状态，不影响红包签到成功状态。
 
 ## 排查与安全提示
 

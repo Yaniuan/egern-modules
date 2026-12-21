@@ -1,5 +1,5 @@
 name: "淘宝红包每日签到"
-description: "捕获淘宝红包签到登录态 Cookie，通过 H5 MTOP 签名按计划自动完成每日签到"
+description: "捕获淘宝红包签到与淘金币登录态 Cookie，通过 H5 MTOP 签名按计划自动完成每日红包签到与淘金币签到/余额查询"
 author: "Yaniuan"
 homepage: "https://github.com/Yaniuan/egern-modules"
 manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/taobao-hbqd-checkin/README.md"
@@ -21,6 +21,11 @@ env_schema:
   TAOBAO_CHECKIN_ENABLED:
     name: "每日自动签到"
     description: "控制每日计划任务。关闭后不会自动执行签到请求，仍可在网页或手动脚本触发。"
+    default_value: "true"
+    options: ["true", "false"]
+  TAOBAO_COIN_ENABLED:
+    name: "领取淘金币与余额查询"
+    description: "红包签到成功后，自动调用 H5 淘金币接口执行每日签到并查询金币余额（遇风控自动降级跳过，不影响红包签到）。"
     default_value: "true"
     options: ["true", "false"]
   TAOBAO_CHECKIN_NOTIFY:
@@ -58,7 +63,7 @@ scriptings:
   - http_request:
       name: "淘宝红包 · 网页触发立即签到"
       match: "^https://h5api\\.m\\.taobao\\.com/__egern/checkin(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261221-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261222-1"
       update_interval: 300
       env:
         MODE: "http-checkin"
@@ -66,23 +71,23 @@ scriptings:
   - http_request:
       name: "淘宝红包 · 网页查看状态"
       match: "^https://h5api\\.m\\.taobao\\.com/__egern/status(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261221-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261222-1"
       update_interval: 300
       env:
         MODE: "http-status"
       timeout: 10
   - http_request:
       name: "淘宝红包 · 捕获登录请求"
-      match: "^https://(?:acs|h5api)\\.m\\.taobao\\.com/(?:gw|h5)/mtop\\.taobao\\.irises\\.hbqd\\."
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261221-3"
+      match: "^https://(?:acs|h5api)\\.m\\.taobao\\.com/(?:gw|h5)/(?:mtop\\.taobao\\.irises\\.hbqd\\.|mtop\\.taobao\\.pc\\.growth\\.taocoin\\.|mtop\\.coingame\\.)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261222-1"
       update_interval: 300
       env:
         MODE: "capture-request"
       timeout: 10
   - http_response:
       name: "淘宝红包 · 保存响应 Cookie"
-      match: "^https://(?:acs|h5api)\\.m\\.taobao\\.com/(?:gw|h5)/mtop\\.taobao\\.irises\\.hbqd\\."
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261221-3"
+      match: "^https://(?:acs|h5api)\\.m\\.taobao\\.com/(?:gw|h5)/(?:mtop\\.taobao\\.irises\\.hbqd\\.|mtop\\.taobao\\.pc\\.growth\\.taocoin\\.|mtop\\.coingame\\.)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261222-1"
       update_interval: 300
       env:
         MODE: "capture-response-cookie"
@@ -90,28 +95,28 @@ scriptings:
   - schedule:
       name: "淘宝红包 · 每日签到"
       cron: "{{{CHECKIN_CRON}}}"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261221-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261222-1"
       update_interval: 300
       env:
         MODE: "checkin"
       timeout: 30
   - generic:
       name: "淘宝红包 · 登录态与签到状态"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261221-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261222-1"
       update_interval: 300
       env:
         MODE: "status"
       timeout: 10
   - generic:
       name: "淘宝红包 · 立即签到"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261221-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261222-1"
       update_interval: 300
       env:
         MODE: "checkin-manual"
       timeout: 30
   - generic:
       name: "淘宝红包 · 通知测试"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261221-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js?v=20261222-1"
       update_interval: 300
       env:
         MODE: "notification-test"

@@ -1,6 +1,11 @@
 const H5_MTOP_BASE = 'https://h5api.m.taobao.com';
 const MAJORPAGE_API = 'mtop.taobao.irises.hbqd.majorpage';
 const MAJORPAGE_VERSION = '1.0';
+const TAOCOIN_SIGN_API = 'mtop.taobao.pc.growth.taocoin.pcSign4Sync';
+const TAOCOIN_INDEX_API = 'mtop.coingame.town.index.get.pc';
+const TAOCOIN_API_VERSION = '1.0';
+const TAOCOIN_ORIGIN = 'https://pages.tmall.com';
+const TAOCOIN_REFERER = 'https://pages.tmall.com/wow/z/tmtjb/town/home';
 const H5_APP_KEY = '12574478';
 const H5_JSV = '2.7.2';
 const DEFAULT_PAGE_PARAMS = {
@@ -24,6 +29,7 @@ const SETTINGS = {
   captureEnabled: 'TAOBAO_CAPTURE',
   captureNotify: 'TAOBAO_CAPTURE_NOTIFY',
   checkinEnabled: 'TAOBAO_CHECKIN_ENABLED',
+  coinEnabled: 'TAOBAO_COIN_ENABLED',
   checkinNotify: 'TAOBAO_CHECKIN_NOTIFY',
   randomSchedule: 'TAOBAO_RANDOM_SCHEDULE',
   randomWindow: 'TAOBAO_RANDOM_WINDOW',
@@ -200,6 +206,10 @@ function sanitizeSyncSuccessRecord(record, secret = '') {
     amount: parseFiniteNumber(valid.amount),
     cashValue: sanitizeOptionalString(valid.cashValue),
     hongbaoValue: sanitizeOptionalString(valid.hongbaoValue),
+    coinStatus: typeof valid.coinStatus === 'string' && valid.coinStatus ? valid.coinStatus : '',
+    coinAmount: parseFiniteNumber(valid.coinAmount),
+    coinSaving: sanitizeOptionalString(valid.coinSaving),
+    coinSignDesc: typeof valid.coinSignDesc === 'string' ? valid.coinSignDesc.slice(0, 40) : '',
     message,
   };
 }
@@ -222,6 +232,10 @@ function sanitizeSyncStatsRecord(stats) {
     targetValue: sanitizeOptionalString(stats.targetValue),
     leftTarget: sanitizeOptionalString(stats.leftTarget),
     leftTargetUnit: typeof stats.leftTargetUnit === 'string' && stats.leftTargetUnit ? stats.leftTargetUnit : '个',
+    coinStatus: typeof stats.coinStatus === 'string' ? stats.coinStatus : '',
+    coinAmount: parseFiniteNumber(stats.coinAmount),
+    coinSaving: sanitizeOptionalString(stats.coinSaving),
+    coinSignDesc: typeof stats.coinSignDesc === 'string' ? stats.coinSignDesc.slice(0, 40) : '',
   };
 }
 
@@ -860,7 +874,7 @@ async function writeJSON(ctx, key, value) {
 }
 
 function isTaobaoHbqdURL(url) {
-  return /^https:\/\/(?:acs|h5api)\.m\.taobao\.com\/(?:gw|h5)\/mtop\.taobao\.irises\.hbqd\./i.test(String(url || ''));
+  return /^https:\/\/(?:acs|h5api)\.m\.taobao\.com\/(?:gw|h5)\/(?:mtop\.taobao\.irises\.hbqd\.|mtop\.taobao\.pc\.growth\.taocoin\.|mtop\.coingame\.)/i.test(String(url || ''));
 }
 
 function parseCookiePair(value) {
@@ -1179,32 +1193,43 @@ function isRiskControlRet(retStr) {
   return /RGV587_ERROR|FAIL_SYS_USER_VALIDATE|FAIL_SYS_BIZPARAM_MISSED_VERIFY/i.test(retStr);
 }
 
-function buildH5MajorpageUrl(dataStr, timestampMs, token) {
+function buildH5MtopUrl(api, version, dataStr, timestampMs, token, method = 'GET') {
   const sign = buildMtopSign(token, timestampMs, H5_APP_KEY, dataStr);
   const query = [
     ['jsv', H5_JSV],
     ['appKey', H5_APP_KEY],
     ['t', String(timestampMs)],
     ['sign', sign],
-    ['api', MAJORPAGE_API],
-    ['v', MAJORPAGE_VERSION],
+    ['api', api],
+    ['v', version],
     ['type', 'originaljson'],
     ['dataType', 'json'],
-    ['data', dataStr],
-  ]
+  ];
+  if (method !== 'POST') {
+    query.push(['data', dataStr]);
+  }
+  const encoded = query
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join('&');
-  return `${H5_MTOP_BASE}/h5/${MAJORPAGE_API}/${MAJORPAGE_VERSION}/?${query}`;
+  return `${H5_MTOP_BASE}/h5/${api}/${version}/?${encoded}`;
 }
 
-function buildHttpOptions(ctx, cookieHeader) {
+function buildH5MajorpageUrl(dataStr, timestampMs, token) {
+  return buildH5MtopUrl(MAJORPAGE_API, MAJORPAGE_VERSION, dataStr, timestampMs, token, 'GET');
+}
+
+function buildHttpOptions(ctx, cookieHeader, extra = {}) {
+  const { origin = DEFAULT_ORIGIN, referer = DEFAULT_REFERER, body = undefined, contentType = '' } = extra;
   const headers = {
     Accept: 'application/json',
     'Accept-Language': 'zh-CN,zh-Hans;q=0.9',
-    Origin: DEFAULT_ORIGIN,
-    Referer: DEFAULT_REFERER,
+    Origin: origin,
+    Referer: referer,
     'User-Agent': DEFAULT_USER_AGENT,
   };
+  if (contentType) {
+    headers['Content-Type'] = contentType;
+  }
   if (cookieHeader) {
     headers.Cookie = cookieHeader;
   }
@@ -1212,9 +1237,131 @@ function buildHttpOptions(ctx, cookieHeader) {
     headers,
     timeout: HTTP_TIMEOUT_MS,
   };
+  if (body !== undefined) {
+    options.body = body;
+  }
   const policy = getEnvString(ctx, SETTINGS.policy);
   if (policy) options.policy = policy;
   return options;
+}
+
+async function callH5Mtop(ctx, workingJar, { api, version = TAOCOIN_API_VERSION, method = 'GET', dataObj = {}, nowMs = Date.now(), origin = TAOCOIN_ORIGIN, referer = TAOCOIN_REFERER }) {
+  const dataStr = JSON.stringify(dataObj || {});
+  const isPost = method.toUpperCase() === 'POST';
+  let resp = null;
+  let status = 0;
+  let json = null;
+  let ret = '';
+
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const prevH5Tk = typeof workingJar._m_h5_tk === 'string' ? workingJar._m_h5_tk : '';
+    const token = prevH5Tk ? prevH5Tk.split('_')[0] : '';
+    const requestTs = nowMs + attempt;
+    const url = buildH5MtopUrl(api, version, dataStr, requestTs, token, isPost ? 'POST' : 'GET');
+    const cookieHeader = serializeCookieJar(workingJar);
+    const options = buildHttpOptions(ctx, cookieHeader, {
+      origin,
+      referer,
+      body: isPost ? `data=${encodeURIComponent(dataStr)}` : undefined,
+      contentType: isPost ? 'application/x-www-form-urlencoded' : '',
+    });
+
+    resp = isPost ? await ctx.http.post(url, options) : await ctx.http.get(url, options);
+    const setCookies = getHeader(resp?.headers, 'set-cookie');
+    if (setCookies && setCookies.length > 0) {
+      applySetCookiesToJar(setCookies, workingJar);
+      await mergeSetCookies(ctx, setCookies);
+    }
+
+    status = Number(resp?.status);
+    json = parseJsonSafe(await readBodyTextSafe(resp));
+    ret = extractRetString(json);
+
+    const nextH5Tk = typeof workingJar._m_h5_tk === 'string' ? workingJar._m_h5_tk : '';
+    if (attempt === 0 && isTokenRefreshRet(ret) && nextH5Tk && nextH5Tk !== prevH5Tk) {
+      continue;
+    }
+    break;
+  }
+
+  return { resp, status, json, ret };
+}
+
+function formatCoinSummary(stats) {
+  if (!stats || typeof stats !== 'object') return '暂无淘金币统计';
+  const coinAmount = parseFiniteNumber(stats.coinAmount);
+  if (coinAmount === null) return '暂无淘金币统计';
+  const parts = [`${coinAmount} 淘金币`];
+  if (stats.coinSaving) parts[0] += `（约抵¥${stats.coinSaving}）`;
+  if (stats.coinSignDesc) parts.push(stats.coinSignDesc);
+  return parts.join(' · ');
+}
+
+async function runTaocoinTask(ctx, workingJar, nowMs) {
+  let coinStatus = 'skipped';
+  let coinAmount = null;
+  let coinSaving = null;
+  let coinSignDesc = '';
+
+  if (typeof ctx?.http?.post === 'function') {
+    try {
+      const signRes = await callH5Mtop(ctx, workingJar, {
+        api: TAOCOIN_SIGN_API,
+        version: TAOCOIN_API_VERSION,
+        method: 'POST',
+        dataObj: {},
+        nowMs,
+      });
+      if (isSessionExpiredRet(signRes.status, signRes.ret)) {
+        coinStatus = 'auth_expired';
+      } else if (isRiskControlRet(signRes.ret)) {
+        coinStatus = 'risk_control';
+      } else if (
+        isHttpSuccess(signRes.resp)
+        && isSuccessRetPayload(signRes.json)
+        && (Number(signRes.json?.data?.code) === 200 || signRes.json?.data?.data === true)
+      ) {
+        coinStatus = 'success';
+      } else {
+        coinStatus = 'error';
+      }
+    } catch {
+      coinStatus = 'error';
+    }
+  }
+
+  if (coinStatus !== 'auth_expired' && typeof ctx?.http?.get === 'function') {
+    try {
+      const idxRes = await callH5Mtop(ctx, workingJar, {
+        api: TAOCOIN_INDEX_API,
+        version: TAOCOIN_API_VERSION,
+        method: 'GET',
+        dataObj: { bizCode: 'taoCoin', subBizCode: 'coinTown' },
+        nowMs: nowMs + 5,
+      });
+      if (isHttpSuccess(idxRes.resp) && isSuccessRetPayload(idxRes.json)) {
+        const model = idxRes.json?.data?.model || {};
+        coinAmount = parseFiniteNumber(model?.userInfo?.coinAmount);
+        coinSaving = sanitizeOptionalString(model?.userInfo?.coinSaving);
+        coinSignDesc = sanitizeMessage(model?.signActivityInfo?.signProgressDesc || '', '').slice(0, 40);
+      }
+    } catch {
+      // 余额查询失败不影响主签到流程
+    }
+  }
+
+  let messagePart = '';
+  if (coinStatus === 'success') {
+    messagePart = coinAmount !== null ? `淘金币已签（${coinAmount}金币）` : '淘金币已签';
+  } else if (coinStatus === 'risk_control') {
+    messagePart = coinAmount !== null ? `淘金币风控跳过（${coinAmount}金币）` : '淘金币风控跳过';
+  } else if (coinStatus === 'auth_expired') {
+    messagePart = '淘金币登录失效';
+  } else if (coinAmount !== null) {
+    messagePart = `淘金币 ${coinAmount}`;
+  }
+
+  return { coinStatus, coinAmount, coinSaving, coinSignDesc, messagePart };
 }
 
 function parseFiniteNumber(value) {
@@ -1472,6 +1619,20 @@ export async function checkin(ctx, options = {}) {
       (prevResult?.ok && prevResult?.date === dateStr),
     );
     const stats = extractStats(pageData);
+    const prevStats = await readJSON(ctx, KEYS.lastStats, null);
+    let coinResult = null;
+    if (settingEnabled(ctx, SETTINGS.coinEnabled, true)) {
+      coinResult = await runTaocoinTask(ctx, workingJar, nowMs + 10);
+      stats.coinStatus = coinResult.coinStatus;
+      stats.coinAmount = coinResult.coinAmount !== null ? coinResult.coinAmount : parseFiniteNumber(prevStats?.coinAmount);
+      stats.coinSaving = coinResult.coinSaving || sanitizeOptionalString(prevStats?.coinSaving);
+      stats.coinSignDesc = coinResult.coinSignDesc || (typeof prevStats?.coinSignDesc === 'string' ? prevStats.coinSignDesc : '');
+    } else if (prevStats && typeof prevStats === 'object') {
+      stats.coinStatus = typeof prevStats.coinStatus === 'string' ? prevStats.coinStatus : '';
+      stats.coinAmount = parseFiniteNumber(prevStats.coinAmount);
+      stats.coinSaving = sanitizeOptionalString(prevStats.coinSaving);
+      stats.coinSignDesc = typeof prevStats.coinSignDesc === 'string' ? prevStats.coinSignDesc : '';
+    }
     await writeJSON(ctx, KEYS.lastStats, stats);
 
     const progressText = formatProgressText(stats);
@@ -1481,7 +1642,8 @@ export async function checkin(ctx, options = {}) {
     if (stats.rewardText) detailParts.push(stats.rewardText);
     const head = alreadyDoneToday ? '今日已签到' : '今日签到成功';
     const progressPart = detailParts.length ? `（${detailParts.join('，')}）` : '';
-    const message = `${head}${progressPart} · ${balanceSummary}`;
+    const coinPart = coinResult?.messagePart ? ` · ${coinResult.messagePart}` : '';
+    const message = `${head}${progressPart} · ${balanceSummary}${coinPart}`;
 
     const saved = await recordAndNotify(
       ctx,
@@ -1497,6 +1659,10 @@ export async function checkin(ctx, options = {}) {
         amount: stats.amount,
         cashValue: stats.cashValue,
         hongbaoValue: stats.hongbaoValue,
+        coinStatus: stats.coinStatus || '',
+        coinAmount: parseFiniteNumber(stats.coinAmount),
+        coinSaving: stats.coinSaving || null,
+        coinSignDesc: stats.coinSignDesc || '',
         message,
       },
       { manual, notifyTitle: '淘宝红包每日签到' },
@@ -1644,6 +1810,8 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
 
   const progressText = formatProgressText(stats);
   const balanceSummary = formatBalanceSummary(stats);
+  const coinSummary = formatCoinSummary(stats);
+  const coinAmount = parseFiniteNumber(stats?.coinAmount);
 
   const syncConfigured = Boolean(getSyncConfig(ctx));
   const storedSyncStatus = syncConfigured ? await storageGet(ctx, KEYS.syncStatus, '') : '';
@@ -1674,6 +1842,11 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     authTone,
     progressText,
     balanceSummary,
+    coinSummary,
+    coinStatus: typeof stats?.coinStatus === 'string' ? stats.coinStatus : '',
+    coinAmount,
+    coinSaving: stats?.coinSaving || null,
+    coinSignDesc: typeof stats?.coinSignDesc === 'string' ? stats.coinSignDesc : '',
     amount: Number.isFinite(stats?.amount) ? stats.amount : null,
     cashValue: stats?.cashValue || null,
     hongbaoValue: stats?.hongbaoValue || null,
@@ -1773,6 +1946,7 @@ function renderHtmlPage(title, statusData, actionResult = null) {
     <div class="row"><span class="k">登录态</span><span class="v ${toneClass}">${escapeHtml(statusData.authStatus)}</span></div>
     <div class="row"><span class="k">签到进度</span><span class="v">${escapeHtml(statusData.progressText)}</span></div>
     <div class="row"><span class="k">账户余额</span><span class="v">${escapeHtml(statusData.balanceSummary)}</span></div>
+    <div class="row"><span class="k">淘金币</span><span class="v">${escapeHtml(statusData.coinSummary)}</span></div>
     <div class="row"><span class="k">H5 令牌</span><span class="v">${statusData.hasH5Token ? '已缓存' : '首次请求自动获取'}</span></div>
     <div class="row"><span class="k">签到计划</span><span class="v">${escapeHtml(planText)}</span></div>
     <div class="row"><span class="k">上次成功</span><span class="v">${escapeHtml(statusData.lastSuccessSummary)}</span></div>
@@ -1983,12 +2157,14 @@ export async function buildStatusWidget(ctx, nowMs = Date.now(), overrideResult 
       ],
     };
   } else {
+    const balanceLine = `${snap.progressText} · ${snap.balanceSummary}${!isLarge && snap.coinAmount !== null ? ` · ${snap.coinAmount}金币` : ''}`;
     const rows = [
       makeWidgetRow('今日状态', snap.todayStatusText, (snap.checkedInToday || snap.isExpired || snap.todayFailed) ? badgeTone.fg : primaryFg, { size: isLarge ? 13 : 12, weight: 'semibold' }),
       makeWidgetRow('登录凭证', snap.authShortStatus, authTone.fg, { size: isLarge ? 13 : 12, weight: 'semibold' }),
-      makeWidgetRow('进度与余额', `${snap.progressText} · ${snap.balanceSummary}`, primaryFg, { size: isLarge ? 12 : 11, weight: 'medium', family: 'Menlo' }),
+      makeWidgetRow('进度与余额', balanceLine, primaryFg, { size: isLarge ? 12 : 11, weight: 'medium', family: 'Menlo' }),
     ];
     if (isLarge) {
+      rows.push(makeWidgetRow('淘金币', snap.coinSummary, primaryFg, { size: 12, weight: 'medium', family: 'Menlo' }));
       rows.push(makeWidgetRow('最近执行', snap.lastSummary, secondaryFg, { size: 12, weight: 'regular' }));
     }
     body = {

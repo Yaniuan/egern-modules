@@ -134,6 +134,7 @@ test('taobao-hbqd-checkin manifest follows repo naming, MITM, scripting, and wid
     'TAOBAO_CAPTURE',
     'TAOBAO_CAPTURE_NOTIFY',
     'TAOBAO_CHECKIN_ENABLED',
+    'TAOBAO_COIN_ENABLED',
     'TAOBAO_CHECKIN_NOTIFY',
     'TAOBAO_RANDOM_SCHEDULE',
     'TAOBAO_RANDOM_WINDOW',
@@ -306,7 +307,7 @@ test('checkin performs 2-step _m_h5_tk refresh, persists token and stats, and en
   let tokenIssued = false;
 
   const ctx = {
-    env: { TAOBAO_POLICY: 'Direct' },
+    env: { TAOBAO_POLICY: 'Direct', TAOBAO_COIN_ENABLED: 'false' },
     storage,
     notify(n) {
       notices.push(n);
@@ -506,7 +507,7 @@ test('runScheduledCheckin applies random daily window, jitter, fast-skip, and di
   let httpCalls = 0;
   const sleeps = [];
   const ctx = {
-    env: {},
+    env: { TAOBAO_COIN_ENABLED: 'false' },
     storage,
     notify() {},
     http: {
@@ -568,7 +569,7 @@ test('runScheduledCheckin applies random daily window, jitter, fast-skip, and di
   assert.equal(customEarly.targetTime, '10:30');
 
   const bypass = await runScheduledCheckin(
-    { ...ctx, env: { TAOBAO_RANDOM_SCHEDULE: 'false' }, storage: storage2 },
+    { ...ctx, env: { TAOBAO_RANDOM_SCHEDULE: 'false', TAOBAO_COIN_ENABLED: 'false' }, storage: storage2 },
     { nowMs: Date.parse('2026-12-20T08:50:00+08:00'), randomFn: () => 0.5, sleepFn },
   );
   assert.equal(bypass.ok, true);
@@ -825,7 +826,7 @@ test('regression: null numeric mapping, strict ret/error parsing, getSetCookie &
   let fetchCalls = 0;
   const jsonpStorage = createStorage({ 'taobao.hbqd.cookies': { cookie2: 'c2-j', sgcookie: 'sg-j' } });
   const jsonpRes = await checkin({
-    env: {},
+    env: { TAOBAO_COIN_ENABLED: 'false' },
     storage: jsonpStorage,
     notify() {},
     http: {
@@ -885,7 +886,7 @@ test('local ctx.storage cache reuse, corrupted/expired recovery, failure retenti
   });
   let recoverCalls = 0;
   const recoverResp = await taobaoMain({
-    env: { MODE: 'http-checkin' },
+    env: { MODE: 'http-checkin', TAOBAO_COIN_ENABLED: 'false' },
     storage: corruptStorage,
     request: { url: 'https://h5api.m.taobao.com/__egern/checkin', headers: { Accept: 'text/html' } },
     notify() {},
@@ -908,7 +909,7 @@ test('local ctx.storage cache reuse, corrupted/expired recovery, failure retenti
   });
   let fetchCalls = 0;
   await taobaoMain({
-    env: { MODE: 'http-checkin' },
+    env: { MODE: 'http-checkin', TAOBAO_COIN_ENABLED: 'false' },
     storage: localDeviceStorage,
     request: { url: 'https://h5api.m.taobao.com/__egern/checkin', headers: { Accept: 'text/html' } },
     notify() {},
@@ -985,7 +986,7 @@ test('local ctx.storage cache reuse, corrupted/expired recovery, failure retenti
 
   let desktopCalls = 0;
   await runScheduledCheckin({
-    env: { TAOBAO_RANDOM_SCHEDULE: 'false' },
+    env: { TAOBAO_RANDOM_SCHEDULE: 'false', TAOBAO_COIN_ENABLED: 'false' },
     storage: desktopStorage,
     notify() {},
     http: { async get() { desktopCalls += 1; return makeEgernHttpResponse(200, makeSuccessMajorpagePayload()); } },
@@ -1004,6 +1005,7 @@ test('cross-device Davflare auth-code sync: phone uploads full module data, isol
     TAOBAO_SYNC_URL: `${syncBaseUrl}/`,
     TAOBAO_SYNC_CODE: syncCode,
     TAOBAO_RANDOM_SCHEDULE: 'false',
+    TAOBAO_COIN_ENABLED: 'false',
   };
 
   // 模拟 Davflare /api/egern/sync 服务端存储（手机与电脑不共享 ctx.storage）
@@ -1306,4 +1308,178 @@ test('widget footer displays Davflare sync badge only when TAOBAO_SYNC_CODE is c
     storage: createStorage({ ...baseStorage, 'taobao.hbqd.sync_status': 'unauthorized' }),
   }, nowMs);
   assert.match(JSON.stringify(unauthWidget), /Davflare 未授权/);
+});
+
+test('taocoin integration signs in, fetches balance, persists stats & sync payload, renders HTML/widgets, and captures taocoin cookies', async () => {
+  const nowMs = Date.parse('2026-12-21T09:10:00+08:00');
+  const storage = createStorage();
+
+  // 1) captureRequest captures cookies from taocoin and coingame URLs
+  await captureRequest({
+    env: {},
+    storage,
+    notify() {},
+    request: {
+      url: 'https://h5api.m.taobao.com/h5/mtop.taobao.pc.growth.taocoin.pcSign4Sync/1.0/',
+      headers: { Cookie: 'cookie2=coin-c2; sgcookie=coin-sg' },
+    },
+  });
+  await captureRequest({
+    env: {},
+    storage,
+    notify() {},
+    request: {
+      url: 'https://h5api.m.taobao.com/h5/mtop.coingame.town.index.get.pc/1.0/',
+      headers: { Cookie: '_m_h5_tk=tok999_1797868600000' },
+    },
+  });
+  assert.equal(storage.getJSON('taobao.hbqd.cookies').cookie2, 'coin-c2');
+  assert.equal(storage.getJSON('taobao.hbqd.cookies')._m_h5_tk, 'tok999_1797868600000');
+
+  // 2) Full checkin runs majorpage + POST pcSign4Sync + GET town.index.get.pc
+  const called = [];
+  let syncPayload = null;
+  const ctx = {
+    env: { TAOBAO_SYNC_CODE: 'egc_coin_sync', TAOBAO_SYNC_URL: 'https://davflare.anixuan.org' },
+    storage,
+    notify() {},
+    http: {
+      async get(url, options) {
+        const parsed = new URL(url);
+        called.push({ method: 'GET', api: parsed.searchParams.get('api'), url, options });
+        if (parsed.searchParams.get('api') === 'mtop.taobao.irises.hbqd.majorpage') {
+          return makeEgernHttpResponse(200, makeSuccessMajorpagePayload());
+        }
+        if (parsed.searchParams.get('api') === 'mtop.coingame.town.index.get.pc') {
+          const t = parsed.searchParams.get('t');
+          const appKey = parsed.searchParams.get('appKey');
+          const data = parsed.searchParams.get('data');
+          assert.equal(parsed.searchParams.get('sign'), buildMtopSign('tok999', t, appKey, data));
+          return makeEgernHttpResponse(200, {
+            ret: ['SUCCESS::调用成功'],
+            data: {
+              model: {
+                userInfo: { coinAmount: 74553, coinSaving: '745' },
+                signActivityInfo: { signProgressDesc: '已连签2天' },
+              },
+            },
+          });
+        }
+        throw new Error(`Unexpected GET ${url}`);
+      },
+      async post(url, options) {
+        const parsed = new URL(url);
+        if (parsed.pathname === '/api/egern/sync') {
+          syncPayload = JSON.parse(options.body);
+          return makeEgernHttpResponse(200, { ok: true });
+        }
+        called.push({ method: 'POST', api: parsed.searchParams.get('api'), url, options });
+        assert.equal(parsed.searchParams.get('api'), 'mtop.taobao.pc.growth.taocoin.pcSign4Sync');
+        const t = parsed.searchParams.get('t');
+        const appKey = parsed.searchParams.get('appKey');
+        assert.equal(parsed.searchParams.get('sign'), buildMtopSign('tok999', t, appKey, '{}'));
+        assert.equal(options.body, 'data=%7B%7D');
+        return makeEgernHttpResponse(200, {
+          ret: ['SUCCESS::调用成功'],
+          data: { code: 200, data: true, message: 'OK' },
+        });
+      },
+    },
+  };
+
+  const res = await checkin(ctx, { manual: true, nowMs });
+  assert.equal(res.ok, true);
+  assert.equal(res.coinStatus, 'success');
+  assert.equal(res.coinAmount, 74553);
+  assert.equal(res.coinSaving, '745');
+  assert.equal(res.coinSignDesc, '已连签2天');
+  assert.match(res.message, /淘金币已签（74553金币）/);
+  assert.deepEqual(
+    called.map((c) => `${c.method}:${c.api}`),
+    [
+      'GET:mtop.taobao.irises.hbqd.majorpage',
+      'POST:mtop.taobao.pc.growth.taocoin.pcSign4Sync',
+      'GET:mtop.coingame.town.index.get.pc',
+    ],
+  );
+  assert.equal(storage.getJSON('taobao.hbqd.last_stats').coinAmount, 74553);
+  assert.equal(syncPayload?.data?.lastStats?.coinAmount, 74553);
+  assert.equal(syncPayload?.data?.lastSuccess?.coinStatus, 'success');
+
+  // 3) HTML status page displays 淘金币 row; widgets render cleanly across 7 families with zero flex/leaks
+  const htmlRes = await taobaoMain({
+    env: { MODE: 'http-status', TAOBAO_SYNC_CODE: 'egc_coin_sync' },
+    storage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/status', headers: { Accept: 'text/html' } },
+    respond: (p) => p,
+  });
+  assert.match(htmlRes.body, /<span class="k">淘金币<\/span><span class="v">74553 淘金币（约抵¥745） · 已连签2天<\/span>/);
+  assert.doesNotMatch(htmlRes.body, /coin-c2|coin-sg|tok999|egc_coin_sync/);
+
+  const assertNoFlex = (node) => {
+    assert.equal(node.flex, undefined);
+    if (Array.isArray(node.children)) node.children.forEach(assertNoFlex);
+  };
+  for (const family of [
+    'accessoryInline',
+    'accessoryCircular',
+    'accessoryRectangular',
+    'systemSmall',
+    'systemMedium',
+    'systemLarge',
+    'systemExtraLarge',
+  ]) {
+    const widget = await buildStatusWidget({ env: {}, storage, widgetFamily: family }, nowMs);
+    assertNoFlex(widget);
+    const json = JSON.stringify(widget);
+    assert.doesNotMatch(json, /coin-c2|coin-sg|tok999|egc_coin_sync/);
+    if (family === 'systemMedium' || family === 'systemLarge') {
+      assert.match(json, /74553/);
+    }
+  }
+});
+
+test('taocoin risk control or error degrades gracefully without failing 红包签到, and TAOBAO_COIN_ENABLED=false skips calls', async () => {
+  const nowMs = Date.parse('2026-12-21T09:20:00+08:00');
+  const baseStorage = {
+    'taobao.hbqd.cookies': { cookie2: 'c2', sgcookie: 'sg', _m_h5_tk: 'tk_999' },
+  };
+
+  const riskRes = await checkin({
+    env: {},
+    storage: createStorage(baseStorage),
+    notify() {},
+    http: {
+      async get(url) {
+        if (url.includes('majorpage')) return makeEgernHttpResponse(200, makeSuccessMajorpagePayload());
+        throw new Error('coin town network failure');
+      },
+      async post() {
+        return makeEgernHttpResponse(200, { ret: ['RGV587_ERROR::SM::哎哟喂,被挤爆啦'], data: {} });
+      },
+    },
+  }, { manual: true, nowMs });
+  assert.equal(riskRes.ok, true);
+  assert.equal(riskRes.coinStatus, 'risk_control');
+  assert.match(riskRes.message, /淘金币风控跳过/);
+
+  let coinCalled = false;
+  const disabledRes = await checkin({
+    env: { TAOBAO_COIN_ENABLED: 'false' },
+    storage: createStorage(baseStorage),
+    notify() {},
+    http: {
+      async get(url) {
+        if (url.includes('majorpage')) return makeEgernHttpResponse(200, makeSuccessMajorpagePayload());
+        coinCalled = true;
+        throw new Error('should skip taocoin');
+      },
+      async post() {
+        coinCalled = true;
+        throw new Error('should skip taocoin');
+      },
+    },
+  }, { manual: true, nowMs });
+  assert.equal(disabledRes.ok, true);
+  assert.equal(coinCalled, false);
 });

@@ -1744,3 +1744,55 @@ test('taocoin daily tasks run query -> clickGoodsAd -> trigger -> re-query -> aw
   assert.equal(skipRes.ok, true);
   assert.equal(taskCalled, false);
 });
+
+test('taobao-hbqd-checkin unified capture notifies on first capture and core cookie/pageParams updates, ignores _m_h5_tk noise/invalid/bursts', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = { env: {}, storage, notify: (n) => notices.push(n) };
+  const url = 'https://h5api.m.taobao.com/h5/mtop.taobao.irises.hbqd.majorpage/1.0/?data=%7B%22pageType%22%3A%22hbqd2025%22%2C%22spmb%22%3A%2229993575%22%7D';
+
+  // 1) 首次完整抓取
+  await captureRequest({
+    ...ctx,
+    request: { url, headers: { Cookie: 'cookie2=tb_c1; unb=100; sgcookie=sg1; _m_h5_tk=tok1_111' } },
+  });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取完成/);
+  assert.doesNotMatch(JSON.stringify(notices), /tb_c1|sg1|tok1_111/);
+
+  // 2) 重复访问（顺序变化 + _m_h5_tk 刷新 + 无关 Cookie）静默
+  await captureRequest({
+    ...ctx,
+    request: { url, headers: { Cookie: 'sgcookie=sg1; _m_h5_tk=tok2_222; unb=100; cookie2=tb_c1; cna=noise' } },
+  });
+  await captureResponseCookie({
+    ...ctx,
+    response: { headers: { 'set-cookie': '_m_h5_tk=tok3_333; Path=/' } },
+  });
+  assert.equal(notices.length, 1);
+
+  // 3) 短时间并发重复核心凭证更新最多通知 1 次
+  await Promise.all([
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: 'cookie2=tb_c2; unb=100; sgcookie=sg1' } } }),
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: 'unb=100; sgcookie=sg1; cookie2=tb_c2' } } }),
+  ]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.equal(storage.getJSON('taobao.hbqd.cookies')?.cookie2, 'tb_c2');
+  assert.doesNotMatch(JSON.stringify(notices), /tb_c2|sg1/);
+
+  // 4) 无效/无关 Cookie 不覆盖有效数据且不误报
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'cna=only_noise; t=123' } } });
+  assert.equal(storage.getJSON('taobao.hbqd.cookies')?.cookie2, 'tb_c2');
+  assert.equal(notices.length, 2);
+
+  // 5) pageParams 变更触发更新
+  const url2 = 'https://h5api.m.taobao.com/h5/mtop.taobao.irises.hbqd.majorpage/1.0/?data=%7B%22pageType%22%3A%22hbqd2026%22%2C%22spmb%22%3A%2229993575%22%7D';
+  await captureRequest({
+    ...ctx,
+    request: { url: url2, headers: { Cookie: 'cookie2=tb_c2; unb=100; sgcookie=sg1' } },
+  });
+  assert.equal(notices.length, 3);
+  assert.match(notices[2].title, /已更新/);
+  assert.equal(storage.getJSON('taobao.hbqd.page_params')?.pageType, 'hbqd2026');
+});

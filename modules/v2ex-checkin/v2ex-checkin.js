@@ -535,43 +535,135 @@ export async function runScheduledCheckin(ctx, options = {}) {
   return checkin(ctx, { manual: false, nowMs });
 }
 
+function stableStringify(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'object') return JSON.stringify(String(value).trim());
+  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  const parts = [];
+  for (const k of keys) {
+    const v = value[k];
+    if (v === undefined || v === null || v === '') continue;
+    const s = stableStringify(v);
+    if (s && s !== '""' && s !== '{}') parts.push(`${JSON.stringify(k)}:${s}`);
+  }
+  return `{${parts.join(',')}}`;
+}
+
+function captureFingerprint(meaningful) {
+  const text = stableStringify(meaningful);
+  if (!text || text === '{}') return '';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+function parseCaptureNoticeRecord(raw) {
+  if (!raw) return { state: '', fp: '', at: 0 };
+  if (typeof raw === 'object') {
+    return { state: String(raw.state || ''), fp: String(raw.fp || ''), at: Number(raw.at || 0) };
+  }
+  const text = String(raw).trim();
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object') {
+        return { state: String(parsed.state || ''), fp: String(parsed.fp || ''), at: Number(parsed.at || 0) };
+      }
+    } catch {}
+  }
+  return { state: text, fp: '', at: 0 };
+}
+
+function v2exCaptureSnapshot(jar) {
+  const safe = jar && typeof jar === 'object' ? jar : {};
+  const A2 = typeof safe.A2 === 'string' ? safe.A2.trim() : '';
+  const state = A2 ? 'complete' : 'none';
+  const fp = A2 ? captureFingerprint({ A2 }) : '';
+  return { state, fp };
+}
+
+const CAPTURE_NOTICE_RECENT = new WeakMap();
+
+async function emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, messages) {
+  if (nextSnap.state === 'none' || !nextSnap.fp) return;
+  const lastNotice = parseCaptureNoticeRecord(await storageGet(ctx, KEYS.captureNoticeState, ''));
+  if (prevSnap.state === nextSnap.state && prevSnap.fp === nextSnap.fp) {
+    if (lastNotice.state !== nextSnap.state || lastNotice.fp !== nextSnap.fp) {
+      await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: Date.now() }));
+    }
+    return;
+  }
+  if (lastNotice.state === nextSnap.state && lastNotice.fp === nextSnap.fp) return;
+  const nowMs = Date.now();
+  const noticeKey = `${nextSnap.state}:${nextSnap.fp}`;
+  const storeRef = ctx && typeof ctx.storage === 'object' && ctx.storage ? ctx.storage : null;
+  if (storeRef) {
+    const recent = CAPTURE_NOTICE_RECENT.get(storeRef);
+    if (recent && recent.key === noticeKey && nowMs - recent.at < 2000) return;
+    CAPTURE_NOTICE_RECENT.set(storeRef, { key: noticeKey, at: nowMs });
+  }
+  await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: nowMs }));
+  if (!settingEnabled(ctx, SETTINGS.captureNotify)) return;
+  if (prevSnap.state === 'none' && nextSnap.state === 'partial') {
+    safeNotify(ctx, messages.partial);
+  } else if (nextSnap.state === 'complete' && (prevSnap.state === 'none' || prevSnap.state === 'partial')) {
+    safeNotify(ctx, messages.complete);
+  } else if (prevSnap.state !== 'none' && prevSnap.state === nextSnap.state && prevSnap.fp !== nextSnap.fp) {
+    safeNotify(ctx, messages.updated);
+  }
+}
+
 export async function captureRequest(ctx) {
   if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
   const request = ctx?.request;
   if (!request || !/^https:\/\/www\.v2ex\.com\/(?!__egern\/)/i.test(String(request.url || ''))) return;
   const cookieHeaders = getHeader(request.headers, 'cookie') || [];
   if (cookieHeaders.length === 0) return;
-  const stored = await readJSON(ctx, KEYS.cookies, {});
-  const jar = stored && typeof stored === 'object' && !Array.isArray(stored) ? { ...stored } : {};
   const incoming = {};
   for (const h of cookieHeaders) parseCookieStringIntoJar(h, incoming);
-  if (!incoming.A2 && !jar.A2) return;
+  const incomingA2 = typeof incoming.A2 === 'string' ? incoming.A2.trim() : '';
+  if (!incomingA2) return;
+  const stored = await readJSON(ctx, KEYS.cookies, {});
+  const jar = stored && typeof stored === 'object' && !Array.isArray(stored) ? { ...stored } : {};
+  const prevSnap = v2exCaptureSnapshot(jar);
   let changed = false;
   for (const [k, v] of Object.entries(incoming)) {
-    if (v !== '' && jar[k] !== v) {
-      jar[k] = v;
+    const cleanVal = typeof v === 'string' ? v.trim() : v;
+    if (cleanVal !== '' && jar[k] !== cleanVal) {
+      jar[k] = cleanVal;
       changed = true;
     }
   }
+  const nextSnap = v2exCaptureSnapshot(jar);
+  const meaningfulChanged = prevSnap.state !== nextSnap.state || prevSnap.fp !== nextSnap.fp;
   if (changed) {
     await writeJSON(ctx, KEYS.cookies, jar);
-    await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
-    if (settingEnabled(ctx, SETTINGS.captureNotify)) {
-      const prev = await storageGet(ctx, KEYS.captureNoticeState, '');
-      const next = jar.A2 ? 'complete' : 'partial';
-      if (prev !== next) {
-        await storageSet(ctx, KEYS.captureNoticeState, next);
-        safeNotify(ctx, {
-          title: jar.A2 ? 'V2EX 登录态抓取完成' : 'V2EX 登录态抓取中',
-          body: jar.A2 ? '已捕获 A2 登录凭证，后续将自动执行每日签到。' : '尚未捕获到 A2，请在登录状态下访问一次 V2EX。',
-          sound: false,
-          duration: 6,
-        });
-      }
+    if (meaningfulChanged) {
+      await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
     }
-    if (jar.A2) {
-      await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
-    }
+  }
+  await emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, {
+    complete: {
+      title: 'V2EX 登录态抓取完成',
+      body: '已捕获 A2 登录凭证，后续将自动执行每日签到。',
+      sound: false,
+      duration: 6,
+    },
+    updated: {
+      title: 'V2EX 登录态已更新',
+      body: '检测到 A2 登录凭证变化，已自动更新本地存储。',
+      sound: false,
+      duration: 6,
+    },
+  });
+  if (meaningfulChanged && nextSnap.state === 'complete') {
+    await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
   }
 }
 

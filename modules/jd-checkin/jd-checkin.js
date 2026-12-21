@@ -528,26 +528,119 @@ async function buildEffectiveAuth(ctx) {
   };
 }
 
-async function notifyCaptureState(ctx) {
-  const auth = await buildEffectiveAuth(ctx);
-  if (!auth.hasPartialAuth) return;
+function stableStringify(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'object') return JSON.stringify(String(value).trim());
+  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  const parts = [];
+  for (const k of keys) {
+    const v = value[k];
+    if (v === undefined || v === null || v === '') continue;
+    const s = stableStringify(v);
+    if (s && s !== '""' && s !== '{}') parts.push(`${JSON.stringify(k)}:${s}`);
+  }
+  return `{${parts.join(',')}}`;
+}
 
-  const completeness = auth.isComplete ? 'complete' : 'partial';
-  await storageSet(ctx, KEYS.captureCompleteness, completeness);
+function captureFingerprint(meaningful) {
+  const text = stableStringify(meaningful);
+  if (!text || text === '{}') return '';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
 
+function parseCaptureNoticeRecord(raw) {
+  if (!raw) return { state: '', fp: '', at: 0 };
+  if (typeof raw === 'object') {
+    return { state: String(raw.state || ''), fp: String(raw.fp || ''), at: Number(raw.at || 0) };
+  }
+  const text = String(raw).trim();
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object') {
+        return { state: String(parsed.state || ''), fp: String(parsed.fp || ''), at: Number(parsed.at || 0) };
+      }
+    } catch {}
+  }
+  return { state: text, fp: '', at: 0 };
+}
+
+function jdCaptureSnapshot(jar) {
+  const safe = jar && typeof jar === 'object' ? jar : {};
+  const pt_key = typeof safe.pt_key === 'string' ? safe.pt_key.trim() : '';
+  const pt_pin = typeof safe.pt_pin === 'string' ? safe.pt_pin.trim() : '';
+  const state = (pt_key && pt_pin) ? 'complete' : ((pt_key || pt_pin) ? 'partial' : 'none');
+  const fp = state === 'none' ? '' : captureFingerprint({ pt_key, pt_pin });
+  return { state, fp };
+}
+
+const CAPTURE_NOTICE_RECENT = new WeakMap();
+
+async function emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, messages) {
+  if (nextSnap.state === 'none' || !nextSnap.fp) return;
+  const lastNotice = parseCaptureNoticeRecord(await storageGet(ctx, KEYS.captureNoticeState, ''));
+  if (prevSnap.state === nextSnap.state && prevSnap.fp === nextSnap.fp) {
+    if (lastNotice.state !== nextSnap.state || lastNotice.fp !== nextSnap.fp) {
+      await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: Date.now() }));
+    }
+    return;
+  }
+  if (lastNotice.state === nextSnap.state && lastNotice.fp === nextSnap.fp) return;
+  const nowMs = Date.now();
+  const noticeKey = `${nextSnap.state}:${nextSnap.fp}`;
+  const storeRef = ctx && typeof ctx.storage === 'object' && ctx.storage ? ctx.storage : null;
+  if (storeRef) {
+    const recent = CAPTURE_NOTICE_RECENT.get(storeRef);
+    if (recent && recent.key === noticeKey && nowMs - recent.at < 2000) return;
+    CAPTURE_NOTICE_RECENT.set(storeRef, { key: noticeKey, at: nowMs });
+  }
+  await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: nowMs }));
   if (!settingEnabled(ctx, SETTINGS.captureNotify)) return;
-  const prevState = await storageGet(ctx, KEYS.captureNoticeState, '');
-  if (prevState === completeness) return;
-  await storageSet(ctx, KEYS.captureNoticeState, completeness);
+  if (prevSnap.state === 'none' && nextSnap.state === 'partial') {
+    safeNotify(ctx, messages.partial);
+  } else if (nextSnap.state === 'complete' && (prevSnap.state === 'none' || prevSnap.state === 'partial')) {
+    safeNotify(ctx, messages.complete);
+  } else if (prevSnap.state !== 'none' && prevSnap.state === nextSnap.state && prevSnap.fp !== nextSnap.fp) {
+    safeNotify(ctx, messages.updated);
+  }
+}
 
-  safeNotify(ctx, {
-    title: auth.isComplete ? '京东登录态抓取完成' : '京东登录态抓取进行中',
-    body: auth.isComplete
-      ? '已捕获 pt_key 与 pt_pin，可自动执行每日签到。'
-      : '仅捕获到部分登录字段，请完整打开一次京东 App「领京豆 / 权益中心」页面以补齐 pt_key 与 pt_pin。',
-    sound: false,
-    duration: auth.isComplete ? 8 : 10,
+async function notifyCaptureState(ctx, prevSnap) {
+  const storedJar = await readJSON(ctx, KEYS.cookies, {});
+  const nextSnap = jdCaptureSnapshot(storedJar);
+  if (nextSnap.state === 'none') return nextSnap;
+
+  await storageSet(ctx, KEYS.captureCompleteness, nextSnap.state);
+  const safePrev = prevSnap || { state: 'none', fp: '' };
+  await emitUnifiedCaptureNotice(ctx, safePrev, nextSnap, {
+    partial: {
+      title: '京东登录态抓取进行中',
+      body: '仅捕获到部分登录字段，请完整打开一次京东 App「领京豆 / 权益中心」页面以补齐 pt_key 与 pt_pin。',
+      sound: false,
+      duration: 10,
+    },
+    complete: {
+      title: '京东登录态抓取完成',
+      body: '已捕获 pt_key 与 pt_pin，可自动执行每日签到。',
+      sound: false,
+      duration: 8,
+    },
+    updated: {
+      title: '京东登录态已更新',
+      body: '检测到 pt_key 或 pt_pin 变化，已自动更新本地存储。',
+      sound: false,
+      duration: 6,
+    },
   });
+  return nextSnap;
 }
 
 function parseJsonSafe(rawText) {
@@ -791,16 +884,18 @@ export async function captureRequest(ctx) {
   const hasKeyOrPin = Boolean(incoming.pt_key || incoming.pt_pin);
   const existing = await readJSON(ctx, KEYS.cookies, {});
   const existingJar = existing && typeof existing === 'object' ? { ...existing } : {};
+  const prevSnap = jdCaptureSnapshot(existingJar);
 
-  if (!hasKeyOrPin && Object.keys(existingJar).length === 0) {
+  if (!hasKeyOrPin) {
     return;
   }
 
   let changed = false;
   for (const [k, v] of Object.entries(incoming)) {
-    if ((k === 'pt_key' || k === 'pt_pin') && v) {
-      if (existingJar[k] !== v) {
-        existingJar[k] = v;
+    const cleanVal = typeof v === 'string' ? v.trim() : '';
+    if ((k === 'pt_key' || k === 'pt_pin') && cleanVal) {
+      if (existingJar[k] !== cleanVal) {
+        existingJar[k] = cleanVal;
         changed = true;
       }
     }
@@ -810,12 +905,10 @@ export async function captureRequest(ctx) {
     await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
   }
 
-  await notifyCaptureState(ctx);
-  if (changed) {
-    const auth = await buildEffectiveAuth(ctx);
-    if (auth.isComplete) {
-      await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
-    }
+  const nextSnap = await notifyCaptureState(ctx, prevSnap);
+  const meaningfulChanged = prevSnap.state !== nextSnap.state || prevSnap.fp !== nextSnap.fp;
+  if (changed && meaningfulChanged && nextSnap.state === 'complete') {
+    await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
   }
 }
 
@@ -826,15 +919,15 @@ export async function captureResponseCookie(ctx) {
   if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
   const response = ctx?.response;
   if (!response) return;
+  const prevJar = await readJSON(ctx, KEYS.cookies, {});
+  const prevSnap = jdCaptureSnapshot(prevJar);
   const prevUpdatedAt = await storageGet(ctx, KEYS.authUpdatedAt, '');
   await mergeSetCookies(ctx, getHeader(response.headers, 'set-cookie'));
   const nextUpdatedAt = await storageGet(ctx, KEYS.authUpdatedAt, '');
-  await notifyCaptureState(ctx);
-  if (nextUpdatedAt && nextUpdatedAt !== prevUpdatedAt) {
-    const auth = await buildEffectiveAuth(ctx);
-    if (auth.isComplete) {
-      await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
-    }
+  const nextSnap = await notifyCaptureState(ctx, prevSnap);
+  const meaningfulChanged = prevSnap.state !== nextSnap.state || prevSnap.fp !== nextSnap.fp;
+  if (nextUpdatedAt && nextUpdatedAt !== prevUpdatedAt && meaningfulChanged && nextSnap.state === 'complete') {
+    await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
   }
 }
 

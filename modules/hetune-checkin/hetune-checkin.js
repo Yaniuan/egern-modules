@@ -714,33 +714,119 @@ function safeNotify(ctx, options) {
   }
 }
 
-async function notifyCaptureState(ctx, completeOverride) {
+function stableStringify(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'object') return JSON.stringify(String(value).trim());
+  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  const parts = [];
+  for (const k of keys) {
+    const v = value[k];
+    if (v === undefined || v === null || v === '') continue;
+    const s = stableStringify(v);
+    if (s && s !== '""' && s !== '{}') parts.push(`${JSON.stringify(k)}:${s}`);
+  }
+  return `{${parts.join(',')}}`;
+}
+
+function captureFingerprint(meaningful) {
+  const text = stableStringify(meaningful);
+  if (!text || text === '{}') return '';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+function parseCaptureNoticeRecord(raw) {
+  if (!raw) return { state: '', fp: '', at: 0 };
+  if (typeof raw === 'object') {
+    return { state: String(raw.state || ''), fp: String(raw.fp || ''), at: Number(raw.at || 0) };
+  }
+  const text = String(raw).trim();
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object') {
+        return { state: String(parsed.state || ''), fp: String(parsed.fp || ''), at: Number(parsed.at || 0) };
+      }
+    } catch {}
+  }
+  return { state: text, fp: '', at: 0 };
+}
+
+function hetuneCaptureSnapshot(accessToken, refreshToken) {
+  const at = typeof accessToken === 'string' ? accessToken.trim() : '';
+  const rt = typeof refreshToken === 'string' ? refreshToken.trim() : '';
+  const state = (at && rt) ? 'complete' : ((at || rt) ? 'partial' : 'none');
+  const fp = state === 'none' ? '' : captureFingerprint({ accessToken: at, refreshToken: rt });
+  return { state, fp };
+}
+
+const CAPTURE_NOTICE_RECENT = new WeakMap();
+
+async function emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, messages) {
+  if (nextSnap.state === 'none' || !nextSnap.fp) return;
+  const lastNotice = parseCaptureNoticeRecord(await storageGet(ctx, KEYS.captureNoticeState, ''));
+  if (prevSnap.state === nextSnap.state && prevSnap.fp === nextSnap.fp) {
+    if (lastNotice.state !== nextSnap.state || lastNotice.fp !== nextSnap.fp) {
+      await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: Date.now() }));
+    }
+    return;
+  }
+  if (lastNotice.state === nextSnap.state && lastNotice.fp === nextSnap.fp) return;
+  const nowMs = Date.now();
+  const noticeKey = `${nextSnap.state}:${nextSnap.fp}`;
+  const storeRef = ctx && typeof ctx.storage === 'object' && ctx.storage ? ctx.storage : null;
+  if (storeRef) {
+    const recent = CAPTURE_NOTICE_RECENT.get(storeRef);
+    if (recent && recent.key === noticeKey && nowMs - recent.at < 2000) return;
+    CAPTURE_NOTICE_RECENT.set(storeRef, { key: noticeKey, at: nowMs });
+  }
+  await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: nowMs }));
   if (!settingEnabled(ctx, SETTINGS.captureNotify)) return;
+  if (prevSnap.state === 'none' && nextSnap.state === 'partial') {
+    safeNotify(ctx, messages.partial);
+  } else if (nextSnap.state === 'complete' && (prevSnap.state === 'none' || prevSnap.state === 'partial')) {
+    safeNotify(ctx, messages.complete);
+  } else if (prevSnap.state !== 'none' && prevSnap.state === nextSnap.state && prevSnap.fp !== nextSnap.fp) {
+    safeNotify(ctx, messages.updated);
+  }
+}
+
+async function notifyCaptureState(ctx, prevSnap) {
   const accessToken = await storageGet(ctx, KEYS.accessToken, '');
-  if (!accessToken) return;
-
   const refreshToken = await storageGet(ctx, KEYS.refreshToken, '');
-  const completeness = await storageGet(ctx, KEYS.captureCompleteness, '');
-  const complete =
-    typeof completeOverride === 'boolean'
-      ? completeOverride
-      : completeness === 'partial'
-        ? Boolean(refreshToken)
-        : Boolean(refreshToken);
+  const nextSnap = hetuneCaptureSnapshot(accessToken, refreshToken);
+  if (nextSnap.state === 'none') return nextSnap;
 
-  const state = complete ? 'complete' : 'partial';
-  const prevState = await storageGet(ctx, KEYS.captureNoticeState, '');
-  if (prevState === state) return;
-  await storageSet(ctx, KEYS.captureNoticeState, state);
-
-  safeNotify(ctx, {
-    title: complete ? '河图登录态抓取完成' : '河图登录态抓取进行中',
-    body: complete
-      ? '访问令牌和刷新令牌已成功捕获并保存。'
-      : '已捕获访问令牌；刷新令牌尚未捕获。请等待网站自动刷新登录态，或在 Egern MITM 生效时重新登录。',
-    sound: false,
-    duration: complete ? 8 : 10,
+  await storageSet(ctx, KEYS.captureCompleteness, nextSnap.state);
+  const safePrev = prevSnap || { state: 'none', fp: '' };
+  await emitUnifiedCaptureNotice(ctx, safePrev, nextSnap, {
+    partial: {
+      title: '河图登录态抓取进行中',
+      body: '已捕获访问令牌；刷新令牌尚未捕获。请等待网站自动刷新登录态，或在 Egern MITM 生效时重新登录。',
+      sound: false,
+      duration: 10,
+    },
+    complete: {
+      title: '河图登录态抓取完成',
+      body: '访问令牌和刷新令牌已成功捕获并保存。',
+      sound: false,
+      duration: 8,
+    },
+    updated: {
+      title: '河图登录态已更新',
+      body: '检测到登录凭证变化，已自动更新本地存储。',
+      sound: false,
+      duration: 6,
+    },
   });
+  return nextSnap;
 }
 
 function parseAccessToken(value) {
@@ -783,21 +869,24 @@ export async function captureRequest(ctx) {
   const request = ctx?.request;
   if (!request || !isHetuneURL(request.url)) return;
 
+  const prevAccessToken = await storageGet(ctx, KEYS.accessToken, '');
+  const prevRefreshToken = await storageGet(ctx, KEYS.refreshToken, '');
+  const prevSnap = hetuneCaptureSnapshot(prevAccessToken, prevRefreshToken);
+
   const accessToken = parseAccessToken(firstHeader(request.headers, 'authorization'));
   let changed = false;
-  if (accessToken) {
+  if (accessToken && accessToken !== prevAccessToken) {
     await storageSet(ctx, KEYS.accessToken, accessToken);
     await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
-    const refreshToken = await storageGet(ctx, KEYS.refreshToken, '');
-    await storageSet(ctx, KEYS.captureCompleteness, refreshToken ? 'complete' : 'partial');
     changed = true;
   }
 
-  if (await mergeCookieHeader(ctx, firstHeader(request.headers, 'cookie'))) {
+  const cookieChanged = await mergeCookieHeader(ctx, firstHeader(request.headers, 'cookie'));
+  if (cookieChanged) {
     changed = true;
   }
-  await notifyCaptureState(ctx);
-  if (changed && (await storageGet(ctx, KEYS.captureCompleteness, '')) === 'complete') {
+  const nextSnap = await notifyCaptureState(ctx, prevSnap);
+  if (changed && nextSnap.state === 'complete') {
     await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null));
   }
 }
@@ -809,13 +898,17 @@ export async function captureRefreshRequest(ctx) {
 
   const rawText = await readBodyTextSafe(request);
   const parsed = parseJsonSafe(rawText);
-  if (parsed && typeof parsed.refresh_token === 'string' && parsed.refresh_token.trim()) {
-    await storageSet(ctx, KEYS.refreshToken, parsed.refresh_token.trim());
-    await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
-    const accessToken = await storageGet(ctx, KEYS.accessToken, '');
-    if (accessToken) {
-      await storageSet(ctx, KEYS.captureCompleteness, 'complete');
-      await notifyCaptureState(ctx, true);
+  const incomingRefresh = parsed && typeof parsed.refresh_token === 'string' ? parsed.refresh_token.trim() : '';
+  if (incomingRefresh) {
+    const prevAccessToken = await storageGet(ctx, KEYS.accessToken, '');
+    const prevRefreshToken = await storageGet(ctx, KEYS.refreshToken, '');
+    const prevSnap = hetuneCaptureSnapshot(prevAccessToken, prevRefreshToken);
+    if (incomingRefresh !== prevRefreshToken) {
+      await storageSet(ctx, KEYS.refreshToken, incomingRefresh);
+      await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
+    }
+    const nextSnap = await notifyCaptureState(ctx, prevSnap);
+    if (incomingRefresh !== prevRefreshToken && nextSnap.state === 'complete') {
       await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null));
     }
   }
@@ -840,8 +933,6 @@ export async function captureAuthResponse(ctx) {
 
   const rawText = await readBodyTextSafe(response);
   const body = parseJsonSafe(rawText);
-  const requestURL = String(ctx?.request?.url || '');
-  const isRefresh = /\/api\/v1\/auth\/refresh(?:[?#]|$)/i.test(requestURL);
   const status = Number(response.status);
   const succeeded = status >= 200 && status < 300;
 
@@ -855,30 +946,22 @@ export async function captureAuthResponse(ctx) {
     return { body: rawText };
   }
 
+  const prevAccessToken = await storageGet(ctx, KEYS.accessToken, '');
+  const prevRefreshToken = await storageGet(ctx, KEYS.refreshToken, '');
+  const prevSnap = hetuneCaptureSnapshot(prevAccessToken, prevRefreshToken);
+
   const payload = unwrapPayload(body);
   const accessToken = typeof payload?.access_token === 'string' ? payload.access_token.trim() : '';
   const refreshToken = typeof payload?.refresh_token === 'string' ? payload.refresh_token.trim() : '';
-
   const savedTokens = await saveTokens(ctx, body);
 
-  if (!isRefresh && accessToken) {
-    if (refreshToken) {
-      await storageSet(ctx, KEYS.captureCompleteness, 'complete');
-      await storageSet(ctx, KEYS.captureNoticeState, '');
-      await notifyCaptureState(ctx, true);
-    } else {
-      await storageSet(ctx, KEYS.captureCompleteness, 'partial');
-      await notifyCaptureState(ctx, false);
-    }
-  } else if (isRefresh && accessToken) {
-    const savedRefresh = refreshToken || (await storageGet(ctx, KEYS.refreshToken, ''));
-    if (savedRefresh) {
-      await storageSet(ctx, KEYS.captureCompleteness, 'complete');
-      await notifyCaptureState(ctx, true);
-    }
+  let nextSnap = prevSnap;
+  if (accessToken || refreshToken) {
+    nextSnap = await notifyCaptureState(ctx, prevSnap);
   }
+  const meaningfulChanged = prevSnap.state !== nextSnap.state || prevSnap.fp !== nextSnap.fp;
 
-  if (savedTokens && (await storageGet(ctx, KEYS.captureCompleteness, '')) === 'complete') {
+  if ((savedTokens || meaningfulChanged) && nextSnap.state === 'complete') {
     await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null));
   }
 

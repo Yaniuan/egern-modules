@@ -66,3 +66,35 @@ test('v2ex-checkin captures A2, redeems once param, handles already-signed & exp
     assert.doesNotMatch(JSON.stringify(w), /secret_a2|egc_v2/);
   }
 });
+
+test('v2ex-checkin unified capture notifies on first capture and A2 updates, ignores noise/invalid/bursts', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = { env: {}, storage, notify: (n) => notices.push(n) };
+  const url = 'https://www.v2ex.com/';
+
+  // 1) 首次抓取
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'A2=v2_a1; PB3_SESSION=p1' } } });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取完成/);
+  assert.doesNotMatch(JSON.stringify(notices), /v2_a1/);
+
+  // 2) 重复抓取（无关 PB3_SESSION 和顺序变化）静默
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'PB3_SESSION=p2; A2=v2_a1; V2EX_TAB=tech' } } });
+  assert.equal(notices.length, 1);
+
+  // 3) 短时间并发重复更新只通知 1 次
+  await Promise.all([
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: 'A2=v2_a2; PB3_SESSION=p2' } } }),
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: 'PB3_SESSION=p3; A2=v2_a2' } } }),
+  ]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.equal(storage.getJSON('v2ex.cookies')?.A2, 'v2_a2');
+  assert.doesNotMatch(JSON.stringify(notices), /v2_a2/);
+
+  // 4) 无效/缺失 A2 不覆盖且不误报
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'PB3_SESSION=only_p; A2=' } } });
+  assert.equal(storage.getJSON('v2ex.cookies')?.A2, 'v2_a2');
+  assert.equal(notices.length, 2);
+});

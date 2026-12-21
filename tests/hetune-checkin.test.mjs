@@ -886,3 +886,51 @@ test('status separates credential validity (authExpired) from midnight rollover 
   const localExpWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: localExpStorage }, nowMs);
   assert.match(JSON.stringify(localExpWidget), /已失效/);
 });
+
+test('hetune-checkin unified capture notifies on first capture and token updates, ignores identical/invalid/bursts', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = { env: {}, storage, notify: (n) => notices.push(n) };
+  const authUrl = 'https://hetune.top/api/v1/auth/login';
+  const apiUrl = 'https://hetune.top/api/v1/user/profile';
+
+  // 1) 首次完整抓取
+  await captureAuthResponse({
+    ...ctx,
+    request: { url: authUrl },
+    response: { status: 200, text: async () => JSON.stringify({ code: 0, data: { access_token: 'ht_at_1', refresh_token: 'ht_rt_1', expires_in: 3600 } }) },
+  });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取完成/);
+  assert.doesNotMatch(JSON.stringify(notices), /ht_at_1|ht_rt_1/);
+
+  // 2) 重复访问（相同令牌、不同 Cookie/expires_in）静默
+  await captureRequest({ ...ctx, request: { url: apiUrl, headers: { Authorization: 'Bearer ht_at_1', Cookie: 'foo=bar; ts=123' } } });
+  await captureAuthResponse({
+    ...ctx,
+    request: { url: authUrl },
+    response: { status: 200, text: async () => JSON.stringify({ code: 0, data: { access_token: 'ht_at_1', refresh_token: 'ht_rt_1', expires_in: 7200 } }) },
+  });
+  assert.equal(notices.length, 1);
+
+  // 3) 短时间并发重复更新只通知 1 次
+  await Promise.all([
+    captureRefreshRequest({ ...ctx, request: { url: 'https://hetune.top/api/v1/auth/refresh', text: async () => JSON.stringify({ refresh_token: 'ht_rt_2' }) } }),
+    captureRefreshRequest({ ...ctx, request: { url: 'https://hetune.top/api/v1/auth/refresh', text: async () => JSON.stringify({ refresh_token: 'ht_rt_2' }) } }),
+  ]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.equal(storage.get('hetune.refresh_token'), 'ht_rt_2');
+  assert.doesNotMatch(JSON.stringify(notices), /ht_rt_2/);
+
+  // 4) 无效响应不覆盖已有有效数据且不误报
+  await captureAuthResponse({
+    ...ctx,
+    request: { url: authUrl },
+    response: { status: 401, text: async () => JSON.stringify({ code: 401, message: 'unauthorized' }) },
+  });
+  await captureRequest({ ...ctx, request: { url: apiUrl, headers: { Authorization: 'Bearer   ' } } });
+  assert.equal(storage.get('hetune.access_token'), 'ht_at_1');
+  assert.equal(storage.get('hetune.refresh_token'), 'ht_rt_2');
+  assert.equal(notices.length, 2);
+});

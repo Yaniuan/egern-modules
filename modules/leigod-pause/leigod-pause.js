@@ -394,18 +394,103 @@ async function resolveAccountToken(ctx) {
   return storageGet(ctx, KEYS.accountToken, '');
 }
 
+function stableStringify(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'object') return JSON.stringify(String(value).trim());
+  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  const parts = [];
+  for (const k of keys) {
+    const v = value[k];
+    if (v === undefined || v === null || v === '') continue;
+    const s = stableStringify(v);
+    if (s && s !== '""' && s !== '{}') parts.push(`${JSON.stringify(k)}:${s}`);
+  }
+  return `{${parts.join(',')}}`;
+}
+
+function captureFingerprint(meaningful) {
+  const text = stableStringify(meaningful);
+  if (!text || text === '{}') return '';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+function parseCaptureNoticeRecord(raw) {
+  if (!raw) return { state: '', fp: '', at: 0 };
+  if (typeof raw === 'object') {
+    return { state: String(raw.state || ''), fp: String(raw.fp || ''), at: Number(raw.at || 0) };
+  }
+  const text = String(raw).trim();
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object') {
+        return { state: String(parsed.state || ''), fp: String(parsed.fp || ''), at: Number(parsed.at || 0) };
+      }
+    } catch {}
+  }
+  return { state: text, fp: '', at: 0 };
+}
+
+function leigodCaptureSnapshot(token) {
+  const clean = typeof token === 'string' ? token.trim() : '';
+  const state = clean ? 'complete' : 'none';
+  const fp = clean ? captureFingerprint({ accountToken: clean }) : '';
+  return { state, fp };
+}
+
+const CAPTURE_NOTICE_RECENT = new WeakMap();
+
+async function emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, messages) {
+  if (nextSnap.state === 'none' || !nextSnap.fp) return;
+  const lastNotice = parseCaptureNoticeRecord(await storageGet(ctx, KEYS.captureNoticeState, ''));
+  if (prevSnap.state === nextSnap.state && prevSnap.fp === nextSnap.fp) {
+    if (lastNotice.state !== nextSnap.state || lastNotice.fp !== nextSnap.fp) {
+      await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: Date.now() }));
+    }
+    return;
+  }
+  if (lastNotice.state === nextSnap.state && lastNotice.fp === nextSnap.fp) return;
+  const nowMs = Date.now();
+  const noticeKey = `${nextSnap.state}:${nextSnap.fp}`;
+  const storeRef = ctx && typeof ctx.storage === 'object' && ctx.storage ? ctx.storage : null;
+  if (storeRef) {
+    const recent = CAPTURE_NOTICE_RECENT.get(storeRef);
+    if (recent && recent.key === noticeKey && nowMs - recent.at < 2000) return;
+    CAPTURE_NOTICE_RECENT.set(storeRef, { key: noticeKey, at: nowMs });
+  }
+  await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: nowMs }));
+  if (!settingEnabled(ctx, SETTINGS.captureNotify)) return;
+  if (prevSnap.state === 'none' && nextSnap.state === 'partial') {
+    safeNotify(ctx, messages.partial);
+  } else if (nextSnap.state === 'complete' && (prevSnap.state === 'none' || prevSnap.state === 'partial')) {
+    safeNotify(ctx, messages.complete);
+  } else if (prevSnap.state !== 'none' && prevSnap.state === nextSnap.state && prevSnap.fp !== nextSnap.fp) {
+    safeNotify(ctx, messages.updated);
+  }
+}
+
 async function saveCapturedToken(ctx, token) {
   const clean = String(token || '').trim();
   if (!clean) return;
   const prev = await storageGet(ctx, KEYS.accountToken, '');
+  const prevSnap = leigodCaptureSnapshot(prev);
+  const nextSnap = leigodCaptureSnapshot(clean);
   if (clean !== prev) {
     await storageSet(ctx, KEYS.accountToken, clean);
     await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
-    if (settingEnabled(ctx, SETTINGS.captureNotify) && !(await storageGet(ctx, KEYS.captureNoticeState, ''))) {
-      await storageSet(ctx, KEYS.captureNoticeState, 'complete');
-      safeNotify(ctx, { title: '雷神加速器凭证抓取完成', body: '已捕获 account_token，后续将定时检查并暂停计时。', sound: false, duration: 6 });
-    }
   }
+  await emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, {
+    complete: { title: '雷神加速器凭证抓取完成', body: '已捕获 account_token，后续将定时检查并暂停计时。', sound: false, duration: 6 },
+    updated: { title: '雷神加速器凭证已更新', body: '检测到 account_token 变化，已自动更新本地存储。', sound: false, duration: 6 },
+  });
 }
 
 export async function captureRequest(ctx) {

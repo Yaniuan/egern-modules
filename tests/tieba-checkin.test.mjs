@@ -59,3 +59,35 @@ test('tieba-checkin captures BDUSS, signs unsigned forums, handles 160002 & rend
     assert.doesNotMatch(JSON.stringify(w), /secret_bduss_val|egc_tb/);
   }
 });
+
+test('tieba-checkin unified capture notifies on first capture and BDUSS updates, ignores noise/invalid/bursts', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = { env: {}, storage, notify: (n) => notices.push(n) };
+  const url = 'https://tieba.baidu.com/f';
+
+  // 1) 首次抓取
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'BDUSS=tb_1; STOKEN=s1' } } });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取完成/);
+  assert.doesNotMatch(JSON.stringify(notices), /tb_1/);
+
+  // 2) 重复抓取（无关 Cookie 和顺序变化）静默
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'STOKEN=s2; BDUSS=tb_1; BAIDUID=noise' } } });
+  assert.equal(notices.length, 1);
+
+  // 3) 短时间并发重复更新只通知 1 次
+  await Promise.all([
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: 'BDUSS=tb_2' } } }),
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: 'BDUSS=tb_2; STOKEN=s3' } } }),
+  ]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.equal(storage.get('tieba.bduss'), 'tb_2');
+  assert.doesNotMatch(JSON.stringify(notices), /tb_2/);
+
+  // 4) 无效/缺失 BDUSS 不覆盖且不误报
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'STOKEN=only_s; BDUSS=' } } });
+  assert.equal(storage.get('tieba.bduss'), 'tb_2');
+  assert.equal(notices.length, 2);
+});

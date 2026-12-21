@@ -838,3 +838,42 @@ test('status separates credential validity (authExpired) from midnight rollover 
   assert.match(JSON.stringify(recoveredWidget), /完整/);
   assert.doesNotMatch(JSON.stringify(recoveredWidget), /已失效/);
 });
+
+test('jd-checkin unified capture notifies on first capture and pt_key/pt_pin updates, ignores noise/invalid/bursts', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = { env: {}, storage, notify: (n) => notices.push(n) };
+  const url = 'https://api.m.jd.com/client.action?functionId=signBeanAct';
+
+  // 1) 首次完整抓取
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'pt_key=jd_k1; pt_pin=jd_p1; __jda=noise1' } } });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取完成/);
+  assert.doesNotMatch(JSON.stringify(notices), /jd_k1|jd_p1/);
+
+  // 2) 重复抓取（顺序和无关 Cookie 变化）静默
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: '__jda=noise2; pt_pin=jd_p1; pt_key=jd_k1; foo=bar' } } });
+  assert.equal(notices.length, 1);
+
+  // 3) 短时间并发重复更新只通知 1 次
+  await Promise.all([
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: 'pt_key=jd_k2; pt_pin=jd_p1' } } }),
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: 'pt_pin=jd_p1; pt_key=jd_k2' } } }),
+  ]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.equal(storage.getJSON('jd.cookies')?.pt_key, 'jd_k2');
+  assert.doesNotMatch(JSON.stringify(notices), /jd_k2/);
+
+  // 4) 无效/空凭证不覆盖且不误报
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: '__jda=noise3; random=1' } } });
+  assert.equal(storage.getJSON('jd.cookies')?.pt_key, 'jd_k2');
+  assert.equal(storage.getJSON('jd.cookies')?.pt_pin, 'jd_p1');
+  assert.equal(notices.length, 2);
+
+  // 5) Set-Cookie 刷新 pt_key 触发更新
+  await captureResponseCookie({ ...ctx, response: { headers: { 'set-cookie': 'pt_key=jd_k3; Path=/' } } });
+  assert.equal(notices.length, 3);
+  assert.match(notices[2].title, /已更新/);
+  assert.equal(storage.getJSON('jd.cookies')?.pt_key, 'jd_k3');
+});

@@ -175,3 +175,42 @@ test('cloud189-checkin captures tokens, auto-refreshes accessToken, signs person
     }
   }
 });
+
+test('cloud189-checkin unified capture notifies on first capture and meaningful updates, ignores noise/invalid/bursts', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = { env: {}, storage, notify: (n) => notices.push(n) };
+  const reqUrl = 'https://cloud.189.cn/api/portal/listFiles.action';
+
+  // 1) 首次抓取
+  await captureRequest({ ...ctx, request: { url: `${reqUrl}?accessToken=at_1&rand=1` } });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取完成/);
+  assert.doesNotMatch(JSON.stringify(notices), /at_1/);
+
+  // 2) 重复抓取（仅无关参数 rand 变化）静默
+  await captureRequest({ ...ctx, request: { url: `${reqUrl}?accessToken=at_1&rand=999` } });
+  assert.equal(notices.length, 1);
+
+  // 3) 短时间并发重复请求只通知 1 次
+  await Promise.all([
+    captureResponse({ ...ctx, request: { url: reqUrl }, response: { text: async () => JSON.stringify({ accessToken: 'at_2', refreshToken: 'rt_2' }) } }),
+    captureResponse({ ...ctx, request: { url: reqUrl }, response: { text: async () => JSON.stringify({ accessToken: 'at_2', refreshToken: 'rt_2' }) } }),
+  ]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.equal(storage.get('cloud189.access_token'), 'at_2');
+  assert.doesNotMatch(JSON.stringify(notices), /at_2|rt_2/);
+
+  // 4) 无效/空响应不覆盖已有有效数据且不误报
+  await captureResponse({ ...ctx, request: { url: reqUrl }, response: { text: async () => JSON.stringify({ accessToken: '   ', refreshToken: '' }) } });
+  await captureResponse({ ...ctx, request: { url: reqUrl }, response: { text: async () => 'not-json' } });
+  assert.equal(storage.get('cloud189.access_token'), 'at_2');
+  assert.equal(notices.length, 2);
+
+  // 5) sessionKey 变更触发更新
+  await captureRequest({ ...ctx, request: { url: `${reqUrl}?sessionKey=sk_new_9` } });
+  assert.equal(notices.length, 3);
+  assert.match(notices[2].title, /已更新/);
+  assert.equal(storage.get('cloud189.session_key'), 'sk_new_9');
+});

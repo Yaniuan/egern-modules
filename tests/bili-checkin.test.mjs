@@ -70,3 +70,43 @@ test('bili-checkin captures cookies, executes watch/share/live/manga without spe
     assert.doesNotMatch(JSON.stringify(w), /secret_sess|secret_jct|egc_bili/);
   }
 });
+
+test('bili-checkin unified capture notifies on first capture and meaningful updates, ignores noise/invalid/bursts', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = { env: {}, storage, notify: (n) => notices.push(n) };
+  const url = 'https://api.bilibili.com/x/web-interface/nav';
+
+  // 1) 首次抓取
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'SESSDATA=s1; bili_jct=j1; buvid3=b1' } } });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取完成/);
+  assert.doesNotMatch(JSON.stringify(notices), /s1|j1/);
+
+  // 2) 重复抓取（顺序变化 + 无关 Cookie 变化）静默
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'buvid3=b2; bili_jct=j1; SESSDATA=s1; _uuid=rand999' } } });
+  assert.equal(notices.length, 1);
+
+  // 3) 短时间并发重复请求最多触发 1 次通知
+  await Promise.all([
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: 'SESSDATA=s2; bili_jct=j1' } } }),
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: 'SESSDATA=s2; bili_jct=j1' } } }),
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: 'bili_jct=j1; SESSDATA=s2' } } }),
+  ]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.equal(storage.getJSON('bili.cookies')?.SESSDATA, 's2');
+  assert.doesNotMatch(JSON.stringify(notices), /s2|j1/);
+
+  // 4) 无效/空凭证不覆盖已有数据，不误报
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'buvid3=b3; _uuid=noise' } } });
+  assert.equal(storage.getJSON('bili.cookies')?.SESSDATA, 's2');
+  assert.equal(storage.getJSON('bili.cookies')?.bili_jct, 'j1');
+  assert.equal(notices.length, 2);
+
+  // 5) 实际变更（bili_jct 更新）触发更新通知
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'SESSDATA=s2; bili_jct=j2' } } });
+  assert.equal(notices.length, 3);
+  assert.match(notices[2].title, /已更新/);
+  assert.equal(storage.getJSON('bili.cookies')?.bili_jct, 'j2');
+});

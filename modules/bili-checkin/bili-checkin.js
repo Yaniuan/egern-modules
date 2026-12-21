@@ -484,32 +484,129 @@ export async function runScheduledCheckin(ctx, options = {}) {
   return checkin(ctx, { manual: false, nowMs, sleepFn });
 }
 
+function stableStringify(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'object') return JSON.stringify(String(value).trim());
+  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  const parts = [];
+  for (const k of keys) {
+    const v = value[k];
+    if (v === undefined || v === null || v === '') continue;
+    const s = stableStringify(v);
+    if (s && s !== '""' && s !== '{}') parts.push(`${JSON.stringify(k)}:${s}`);
+  }
+  return `{${parts.join(',')}}`;
+}
+
+function captureFingerprint(meaningful) {
+  const text = stableStringify(meaningful);
+  if (!text || text === '{}') return '';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+function parseCaptureNoticeRecord(raw) {
+  if (!raw) return { state: '', fp: '', at: 0 };
+  if (typeof raw === 'object') {
+    return { state: String(raw.state || ''), fp: String(raw.fp || ''), at: Number(raw.at || 0) };
+  }
+  const text = String(raw).trim();
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object') {
+        return { state: String(parsed.state || ''), fp: String(parsed.fp || ''), at: Number(parsed.at || 0) };
+      }
+    } catch {}
+  }
+  return { state: text, fp: '', at: 0 };
+}
+
+function biliCaptureSnapshot(jar) {
+  const safe = jar && typeof jar === 'object' ? jar : {};
+  const SESSDATA = typeof safe.SESSDATA === 'string' ? safe.SESSDATA.trim() : '';
+  const bili_jct = typeof safe.bili_jct === 'string' ? safe.bili_jct.trim() : '';
+  const DedeUserID = typeof safe.DedeUserID === 'string' ? safe.DedeUserID.trim() : '';
+  const state = (SESSDATA && bili_jct) ? 'complete' : ((SESSDATA || bili_jct) ? 'partial' : 'none');
+  const fp = state === 'none' ? '' : captureFingerprint({ SESSDATA, bili_jct, DedeUserID });
+  return { state, fp };
+}
+
+const CAPTURE_NOTICE_RECENT = new WeakMap();
+
+async function emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, messages) {
+  if (nextSnap.state === 'none' || !nextSnap.fp) return;
+  const lastNotice = parseCaptureNoticeRecord(await storageGet(ctx, KEYS.captureNoticeState, ''));
+  if (prevSnap.state === nextSnap.state && prevSnap.fp === nextSnap.fp) {
+    if (lastNotice.state !== nextSnap.state || lastNotice.fp !== nextSnap.fp) {
+      await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: Date.now() }));
+    }
+    return;
+  }
+  if (lastNotice.state === nextSnap.state && lastNotice.fp === nextSnap.fp) return;
+  const nowMs = Date.now();
+  const noticeKey = `${nextSnap.state}:${nextSnap.fp}`;
+  const storeRef = ctx && typeof ctx.storage === 'object' && ctx.storage ? ctx.storage : null;
+  if (storeRef) {
+    const recent = CAPTURE_NOTICE_RECENT.get(storeRef);
+    if (recent && recent.key === noticeKey && nowMs - recent.at < 2000) return;
+    CAPTURE_NOTICE_RECENT.set(storeRef, { key: noticeKey, at: nowMs });
+  }
+  await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: nowMs }));
+  if (!settingEnabled(ctx, SETTINGS.captureNotify)) return;
+  if (prevSnap.state === 'none' && nextSnap.state === 'partial') {
+    safeNotify(ctx, messages.partial);
+  } else if (nextSnap.state === 'complete' && (prevSnap.state === 'none' || prevSnap.state === 'partial')) {
+    safeNotify(ctx, messages.complete);
+  } else if (prevSnap.state !== 'none' && prevSnap.state === nextSnap.state && prevSnap.fp !== nextSnap.fp) {
+    safeNotify(ctx, messages.updated);
+  }
+}
+
 export async function captureRequest(ctx) {
   if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
   const req = ctx?.request;
   if (!req || !/^https:\/\/(?:api\.bilibili\.com\/(?!__egern\/)|api\.live\.bilibili\.com\/|manga\.bilibili\.com\/)/i.test(String(req.url || ''))) return;
   const cookieHeaders = getHeader(req.headers, 'cookie') || [];
   if (cookieHeaders.length === 0) return;
-  const stored = await readJSON(ctx, KEYS.cookies, {}) || {};
   const incoming = {};
   for (const h of cookieHeaders) parseCookieStringIntoJar(h, incoming);
-  if (!incoming.SESSDATA && !incoming.bili_jct && !stored.SESSDATA) return;
+  const incomingHasAuth = Boolean(
+    (typeof incoming.SESSDATA === 'string' && incoming.SESSDATA.trim())
+    || (typeof incoming.bili_jct === 'string' && incoming.bili_jct.trim())
+    || (typeof incoming.DedeUserID === 'string' && incoming.DedeUserID.trim()),
+  );
+  if (!incomingHasAuth) return;
+  const storedRaw = await readJSON(ctx, KEYS.cookies, {}) || {};
+  const stored = { ...storedRaw };
+  const prevSnap = biliCaptureSnapshot(storedRaw);
   let changed = false;
   for (const [k, v] of Object.entries(incoming)) {
-    if (v !== '' && stored[k] !== v) { stored[k] = v; changed = true; }
+    const cleanVal = typeof v === 'string' ? v.trim() : v;
+    if (cleanVal !== '' && stored[k] !== cleanVal) { stored[k] = cleanVal; changed = true; }
   }
+  const nextSnap = biliCaptureSnapshot(stored);
+  const meaningfulChanged = prevSnap.state !== nextSnap.state || prevSnap.fp !== nextSnap.fp;
   if (changed) {
     await writeJSON(ctx, KEYS.cookies, stored);
-    await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
-    const completeness = (stored.SESSDATA && stored.bili_jct) ? 'complete' : 'partial';
-    if (settingEnabled(ctx, SETTINGS.captureNotify)) {
-      const prev = await storageGet(ctx, KEYS.captureNoticeState, '');
-      if (prev !== completeness) {
-        await storageSet(ctx, KEYS.captureNoticeState, completeness);
-        safeNotify(ctx, { title: completeness === 'complete' ? 'B站登录态抓取完成' : 'B站登录态抓取进行中', body: completeness === 'complete' ? '已捕获 SESSDATA 与 bili_jct，可自动完成每日任务。' : '请完整访问一次 B站以补齐 SESSDATA 与 bili_jct。', sound: false, duration: 6 });
-      }
+    if (meaningfulChanged) {
+      await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
     }
-    if (completeness === 'complete') await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
+  }
+  await emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, {
+    partial: { title: 'B站登录态抓取进行中', body: '请完整访问一次 B站以补齐 SESSDATA 与 bili_jct。', sound: false, duration: 6 },
+    complete: { title: 'B站登录态抓取完成', body: '已捕获 SESSDATA 与 bili_jct，可自动完成每日任务。', sound: false, duration: 6 },
+    updated: { title: 'B站登录态已更新', body: '检测到登录凭证变化，已自动更新本地存储。', sound: false, duration: 6 },
+  });
+  if (meaningfulChanged && nextSnap.state === 'complete') {
+    await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
   }
 }
 

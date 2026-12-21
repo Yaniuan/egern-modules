@@ -48,7 +48,7 @@ scriptings:
   - http_request:
       name: "微博超话 · 网页触发立即签到"
       match: "^https://api\\.weibo\\.cn/__egern/checkin(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "http-checkin"
@@ -56,7 +56,7 @@ scriptings:
   - http_request:
       name: "微博超话 · 网页查看状态"
       match: "^https://api\\.weibo\\.cn/__egern/status(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "http-status"
@@ -64,7 +64,7 @@ scriptings:
   - http_request:
       name: "微博超话 · 捕获登录请求"
       match: "^https://api\\.weibo\\.cn/(?!__egern/)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "capture-request"
@@ -72,28 +72,28 @@ scriptings:
   - schedule:
       name: "微博超话 · 每日签到"
       cron: "{{{CHECKIN_CRON}}}"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "checkin"
       timeout: 180
   - generic:
       name: "微博超话 · 登录态与签到状态"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "status"
       timeout: 10
   - generic:
       name: "微博超话 · 立即签到"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "checkin-manual"
       timeout: 180
   - generic:
       name: "微博超话 · 通知测试"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.js?v=20261222-2"
       update_interval: 300
       env:
         MODE: "notification-test"

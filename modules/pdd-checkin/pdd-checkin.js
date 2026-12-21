@@ -907,31 +907,126 @@ export async function runScheduledCheckin(ctx, options = {}) {
   return checkin(ctx, { manual: false, nowMs, sleepFn });
 }
 
-async function notifyCaptureState(ctx, tokenChanged = false) {
-  const auth = await buildEffectiveAuth(ctx);
-  if (!auth.hasPartialAuth) return;
+function stableStringify(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'object') return JSON.stringify(String(value).trim());
+  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  const parts = [];
+  for (const k of keys) {
+    const v = value[k];
+    if (v === undefined || v === null || v === '') continue;
+    const s = stableStringify(v);
+    if (s && s !== '""' && s !== '{}') parts.push(`${JSON.stringify(k)}:${s}`);
+  }
+  return `{${parts.join(',')}}`;
+}
 
-  const completeness = auth.isComplete ? 'complete' : 'partial';
+function captureFingerprint(meaningful) {
+  const text = stableStringify(meaningful);
+  if (!text || text === '{}') return '';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+function parseCaptureNoticeRecord(raw) {
+  if (!raw) return { state: '', fp: '', at: 0 };
+  if (typeof raw === 'object') {
+    return { state: String(raw.state || ''), fp: String(raw.fp || ''), at: Number(raw.at || 0) };
+  }
+  const text = String(raw).trim();
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object') {
+        return { state: String(parsed.state || ''), fp: String(parsed.fp || ''), at: Number(parsed.at || 0) };
+      }
+    } catch {}
+  }
+  return { state: text, fp: '', at: 0 };
+}
+
+function pddCaptureSnapshot(state) {
+  const safe = state && typeof state === 'object' ? state : {};
+  const cookies = safe.cookies && typeof safe.cookies === 'object' ? safe.cookies : {};
+  const token = String(safe.token || cookies.PDDAccessToken || '').trim();
+  const rawUid = String(safe.uid || cookies.pdd_user_id || '').trim();
+  const uid = rawUid && rawUid !== '0' ? rawUid : '';
+  const lightEncrypt = String(safe.lightEncrypt || '').trim();
+  const lightAccessFrom = String(safe.lightAccessFrom || '').trim();
+  const hasCore = Boolean(token || uid);
+  const completeness = (token && uid) ? 'complete' : (hasCore ? 'partial' : 'none');
+  const meaningful = hasCore ? { token, uid, lightEncrypt, lightAccessFrom } : {};
+  const fp = hasCore ? captureFingerprint(meaningful) : '';
+  return { state: completeness, fp };
+}
+
+const CAPTURE_NOTICE_RECENT = new WeakMap();
+
+async function emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, messages) {
+  if (nextSnap.state === 'none' || !nextSnap.fp) return;
+  const lastNotice = parseCaptureNoticeRecord(await storageGet(ctx, KEYS.captureNoticeState, ''));
+  if (prevSnap.state === nextSnap.state && prevSnap.fp === nextSnap.fp) {
+    if (lastNotice.state !== nextSnap.state || lastNotice.fp !== nextSnap.fp) {
+      await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: Date.now() }));
+    }
+    return;
+  }
+  if (lastNotice.state === nextSnap.state && lastNotice.fp === nextSnap.fp) return;
+  const nowMs = Date.now();
+  const noticeKey = `${nextSnap.state}:${nextSnap.fp}`;
+  const storeRef = ctx && typeof ctx.storage === 'object' && ctx.storage ? ctx.storage : null;
+  if (storeRef) {
+    const recent = CAPTURE_NOTICE_RECENT.get(storeRef);
+    if (recent && recent.key === noticeKey && nowMs - recent.at < 2000) return;
+    CAPTURE_NOTICE_RECENT.set(storeRef, { key: noticeKey, at: nowMs });
+  }
+  await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: nowMs }));
   if (!settingEnabled(ctx, SETTINGS.captureNotify)) return;
-  const prevState = await storageGet(ctx, KEYS.captureNoticeState, '');
-  if (prevState === completeness && !tokenChanged) return;
-  await storageSet(ctx, KEYS.captureNoticeState, completeness);
+  if (prevSnap.state === 'none' && nextSnap.state === 'partial') {
+    safeNotify(ctx, messages.partial);
+  } else if (nextSnap.state === 'complete' && (prevSnap.state === 'none' || prevSnap.state === 'partial')) {
+    safeNotify(ctx, messages.complete);
+  } else if (prevSnap.state !== 'none' && prevSnap.state === nextSnap.state && prevSnap.fp !== nextSnap.fp) {
+    safeNotify(ctx, messages.updated);
+  }
+}
 
-  const isUpdate = prevState === 'complete' && tokenChanged;
-  safeNotify(ctx, {
-    title: isUpdate
-      ? '拼多多登录态已更新'
-      : auth.isComplete
-        ? '拼多多登录态抓取完成'
-        : '拼多多登录态抓取进行中',
-    body: isUpdate
-      ? '已捕获新的 PDDAccessToken，后续将自动执行打卡与消费券点亮。'
-      : auth.isComplete
-        ? '已捕获 PDDAccessToken 与 pdd_user_id，请再打开一次百亿补贴消费券页以补齐点亮参数。'
-        : '仅捕获到部分登录字段，请完整打开拼多多「百亿补贴 → 会员打卡页」以补齐凭证。',
-    sound: false,
-    duration: auth.isComplete ? 6 : 8,
+async function notifyCaptureState(ctx, prevSnap, tokenChanged = false) {
+  const nextStateObj = await readLocalAuthState(ctx);
+  const nextSnap = pddCaptureSnapshot(nextStateObj);
+  if (nextSnap.state === 'none') return nextSnap;
+
+  const safePrev = prevSnap || { state: 'none', fp: '' };
+  await emitUnifiedCaptureNotice(ctx, safePrev, nextSnap, {
+    partial: {
+      title: '拼多多登录态抓取进行中',
+      body: '仅捕获到部分登录字段，请完整打开拼多多「百亿补贴 → 会员打卡页」以补齐凭证。',
+      sound: false,
+      duration: 8,
+    },
+    complete: {
+      title: '拼多多登录态抓取完成',
+      body: '已捕获 PDDAccessToken 与 pdd_user_id，请再打开一次百亿补贴消费券页以补齐点亮参数。',
+      sound: false,
+      duration: 6,
+    },
+    updated: {
+      title: '拼多多登录态已更新',
+      body: tokenChanged
+        ? '已捕获新的 PDDAccessToken，后续将自动执行打卡与消费券点亮。'
+        : '检测到登录凭证或消费券点亮参数变化，已自动更新本地存储。',
+      sound: false,
+      duration: 6,
+    },
   });
+  return nextSnap;
 }
 
 /**
@@ -946,6 +1041,7 @@ export async function captureRequest(ctx) {
   const headers = request.headers || {};
   const isApiHost = isApiHostURL(url);
   const state = await readLocalAuthState(ctx);
+  const prevSnap = pddCaptureSnapshot(state);
   const oldToken = state.token || '';
 
   let dirty = false;
@@ -979,7 +1075,10 @@ export async function captureRequest(ctx) {
     dirty = true;
   }
 
-  const hdrToken = firstHeader(headers, 'accesstoken');
+  const hdrToken = firstHeader(headers, 'accesstoken').trim();
+  const ckToken = !isApiHost && typeof incomingCookies.PDDAccessToken === 'string'
+    ? incomingCookies.PDDAccessToken.trim()
+    : '';
   let nextToken = oldToken;
   if (hdrToken) {
     if (hdrToken !== oldToken) {
@@ -990,6 +1089,11 @@ export async function captureRequest(ctx) {
       dirty = true;
       tokenChanged = true;
     }
+  } else if (ckToken && ckToken !== oldToken) {
+    nextToken = ckToken;
+    await storageSet(ctx, KEYS.token, ckToken);
+    dirty = true;
+    tokenChanged = true;
   } else if (!oldToken && webCookies.PDDAccessToken) {
     nextToken = webCookies.PDDAccessToken;
     await storageSet(ctx, KEYS.token, nextToken);
@@ -1067,11 +1171,13 @@ export async function captureRequest(ctx) {
     }
   }
 
+  const nextSnap = await notifyCaptureState(ctx, prevSnap, Boolean(nextToken && tokenChanged));
+  const meaningfulChanged = prevSnap.state !== nextSnap.state || prevSnap.fp !== nextSnap.fp;
   if (dirty) {
-    await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
-    await notifyCaptureState(ctx, Boolean(nextToken && tokenChanged));
-    const auth = await buildEffectiveAuth(ctx);
-    if (auth.isComplete) {
+    if (meaningfulChanged) {
+      await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
+    }
+    if (meaningfulChanged && nextSnap.state === 'complete') {
       await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
     }
   }

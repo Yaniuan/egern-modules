@@ -730,27 +730,120 @@ async function buildEffectiveAuth(ctx) {
   };
 }
 
-async function notifyCaptureState(ctx) {
-  const auth = await buildEffectiveAuth(ctx);
-  if (!auth.hasUserToken) return;
+function stableStringify(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'object') return JSON.stringify(String(value).trim());
+  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  const parts = [];
+  for (const k of keys) {
+    const v = value[k];
+    if (v === undefined || v === null || v === '') continue;
+    const s = stableStringify(v);
+    if (s && s !== '""' && s !== '{}') parts.push(`${JSON.stringify(k)}:${s}`);
+  }
+  return `{${parts.join(',')}}`;
+}
 
-  const complete = auth.hasDeviceToken;
-  const completeness = complete ? 'complete' : 'partial';
-  await storageSet(ctx, KEYS.captureCompleteness, completeness);
+function captureFingerprint(meaningful) {
+  const text = stableStringify(meaningful);
+  if (!text || text === '{}') return '';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
 
+function parseCaptureNoticeRecord(raw) {
+  if (!raw) return { state: '', fp: '', at: 0 };
+  if (typeof raw === 'object') {
+    return { state: String(raw.state || ''), fp: String(raw.fp || ''), at: Number(raw.at || 0) };
+  }
+  const text = String(raw).trim();
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object') {
+        return { state: String(parsed.state || ''), fp: String(parsed.fp || ''), at: Number(parsed.at || 0) };
+      }
+    } catch {}
+  }
+  return { state: text, fp: '', at: 0 };
+}
+
+function huazhuCaptureSnapshot(jar, deviceToken) {
+  const safeJar = jar && typeof jar === 'object' ? jar : {};
+  const userToken = typeof safeJar.userToken === 'string' ? safeJar.userToken.trim() : '';
+  const dt = typeof deviceToken === 'string' ? deviceToken.trim() : '';
+  const state = (userToken && dt) ? 'complete' : ((userToken || dt) ? 'partial' : 'none');
+  const fp = state === 'none' ? '' : captureFingerprint({ userToken, deviceToken: dt });
+  return { state, fp };
+}
+
+const CAPTURE_NOTICE_RECENT = new WeakMap();
+
+async function emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, messages) {
+  if (nextSnap.state === 'none' || !nextSnap.fp) return;
+  const lastNotice = parseCaptureNoticeRecord(await storageGet(ctx, KEYS.captureNoticeState, ''));
+  if (prevSnap.state === nextSnap.state && prevSnap.fp === nextSnap.fp) {
+    if (lastNotice.state !== nextSnap.state || lastNotice.fp !== nextSnap.fp) {
+      await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: Date.now() }));
+    }
+    return;
+  }
+  if (lastNotice.state === nextSnap.state && lastNotice.fp === nextSnap.fp) return;
+  const nowMs = Date.now();
+  const noticeKey = `${nextSnap.state}:${nextSnap.fp}`;
+  const storeRef = ctx && typeof ctx.storage === 'object' && ctx.storage ? ctx.storage : null;
+  if (storeRef) {
+    const recent = CAPTURE_NOTICE_RECENT.get(storeRef);
+    if (recent && recent.key === noticeKey && nowMs - recent.at < 2000) return;
+    CAPTURE_NOTICE_RECENT.set(storeRef, { key: noticeKey, at: nowMs });
+  }
+  await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: nowMs }));
   if (!settingEnabled(ctx, SETTINGS.captureNotify)) return;
-  const prevState = await storageGet(ctx, KEYS.captureNoticeState, '');
-  if (prevState === completeness) return;
-  await storageSet(ctx, KEYS.captureNoticeState, completeness);
+  if (prevSnap.state === 'none' && nextSnap.state === 'partial') {
+    safeNotify(ctx, messages.partial);
+  } else if (nextSnap.state === 'complete' && (prevSnap.state === 'none' || prevSnap.state === 'partial')) {
+    safeNotify(ctx, messages.complete);
+  } else if (prevSnap.state !== 'none' && prevSnap.state === nextSnap.state && prevSnap.fp !== nextSnap.fp) {
+    safeNotify(ctx, messages.updated);
+  }
+}
 
-  safeNotify(ctx, {
-    title: complete ? '华住会登录态抓取完成' : '华住会登录态抓取进行中',
-    body: complete
-      ? 'userToken 与设备指纹（deviceToken）均已捕获并保存。'
-      : '已捕获 userToken 登录态；请在华住会小程序签到页点击一次「签到」以捕获 deviceToken。',
-    sound: false,
-    duration: complete ? 8 : 10,
+async function notifyCaptureState(ctx, prevSnap) {
+  const storedJar = await readJSON(ctx, KEYS.cookies, {});
+  const storedDeviceToken = await storageGet(ctx, KEYS.deviceToken, '');
+  const nextSnap = huazhuCaptureSnapshot(storedJar, storedDeviceToken);
+  if (nextSnap.state === 'none') return nextSnap;
+
+  await storageSet(ctx, KEYS.captureCompleteness, nextSnap.state);
+  const safePrev = prevSnap || { state: 'none', fp: '' };
+  await emitUnifiedCaptureNotice(ctx, safePrev, nextSnap, {
+    partial: {
+      title: '华住会登录态抓取进行中',
+      body: '已捕获部分登录态；请在华住会小程序签到页点击一次「签到」以补齐 userToken 与 deviceToken。',
+      sound: false,
+      duration: 10,
+    },
+    complete: {
+      title: '华住会登录态抓取完成',
+      body: 'userToken 与设备指纹（deviceToken）均已捕获并保存。',
+      sound: false,
+      duration: 8,
+    },
+    updated: {
+      title: '华住会登录态已更新',
+      body: '检测到登录凭证或设备指纹变化，已自动更新本地存储。',
+      sound: false,
+      duration: 6,
+    },
   });
+  return nextSnap;
 }
 
 function parseJsonSafe(rawText) {
@@ -802,6 +895,10 @@ export async function captureRequest(ctx) {
   const request = ctx?.request;
   if (!request || !isHuazhuURL(request.url)) return;
 
+  const prevJar = await readJSON(ctx, KEYS.cookies, {});
+  const prevDeviceToken = await storageGet(ctx, KEYS.deviceToken, '');
+  const prevSnap = huazhuCaptureSnapshot(prevJar, prevDeviceToken);
+
   const cookieHeaders = getHeader(request.headers, 'cookie') || [];
   let changed = await mergeCookieHeaders(ctx, cookieHeaders);
 
@@ -815,18 +912,16 @@ export async function captureRequest(ctx) {
   }
 
   const deviceToken = extractDeviceTokenFromUrl(request.url);
-  if (deviceToken) {
+  if (deviceToken && deviceToken !== prevDeviceToken) {
     await storageSet(ctx, KEYS.deviceToken, deviceToken);
     await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
     changed = true;
   }
 
-  await notifyCaptureState(ctx);
-  if (changed) {
-    const auth = await buildEffectiveAuth(ctx);
-    if (auth.hasUserToken) {
-      await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
-    }
+  const nextSnap = await notifyCaptureState(ctx, prevSnap);
+  const meaningfulChanged = prevSnap.state !== nextSnap.state || prevSnap.fp !== nextSnap.fp;
+  if ((changed || meaningfulChanged) && meaningfulChanged && nextSnap.state !== 'none') {
+    await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
   }
 }
 
@@ -837,13 +932,15 @@ export async function captureResponseCookie(ctx) {
   if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
   const response = ctx?.response;
   if (!response) return;
+  const prevJar = await readJSON(ctx, KEYS.cookies, {});
+  const prevDeviceToken = await storageGet(ctx, KEYS.deviceToken, '');
+  const prevSnap = huazhuCaptureSnapshot(prevJar, prevDeviceToken);
+
   const changed = await mergeSetCookies(ctx, getHeader(response.headers, 'set-cookie'));
-  await notifyCaptureState(ctx);
-  if (changed) {
-    const auth = await buildEffectiveAuth(ctx);
-    if (auth.hasUserToken) {
-      await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
-    }
+  const nextSnap = await notifyCaptureState(ctx, prevSnap);
+  const meaningfulChanged = prevSnap.state !== nextSnap.state || prevSnap.fp !== nextSnap.fp;
+  if (changed && meaningfulChanged && nextSnap.state !== 'none') {
+    await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
   }
 }
 

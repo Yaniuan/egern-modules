@@ -86,7 +86,7 @@ test('pdd-checkin manifest follows repo conventions and pure JS rules', () => {
   for (const url of scriptUrls) {
     assert.equal(
       url,
-      'https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin/pdd-checkin.js?v=20261222-2',
+      'https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin/pdd-checkin.js?v=20261222-3',
     );
   }
 
@@ -183,8 +183,9 @@ test('captureRequest separates api/web cookies and captures ETag, token, uid, an
   assert.equal(storage.get('pdd.light_encrypt'), 'ENC_XYZ');
   assert.equal(storage.get('pdd.light_access_from'), 'coupon_tab');
   assert.ok(Number(storage.get('pdd.light_page_seen_at')) > 0);
-  // 同一完整状态不重复弹抓包通知
-  assert.equal(notifications.length, 1);
+  // 新增消费券点亮关键参数时触发一次更新提醒
+  assert.equal(notifications.length, 2);
+  assert.match(notifications[1].title, /已更新/);
 
   // 5) 忽略 __egern/ 虚拟路径
   await captureRequest({
@@ -613,4 +614,58 @@ test('status separates credential validity (authExpired) from midnight rollover 
   assert.equal(authRow.children[0].text, '登录凭证');
   assert.equal(authRow.children[2].text, '完整');
   assert.equal(authRow.children[2].textColor.light, '#15803D');
+});
+
+test('pdd-checkin unified capture notifies on first capture and meaningful updates, ignores noise/invalid/bursts', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = { env: {}, storage, notify: (n) => notices.push(n) };
+  const url = 'https://m.pinduoduo.net/proxy/api/api/brand-burberry/bybt_point/index?pdduid=10001';
+
+  // 1) 首次完整抓取
+  await captureRequest({
+    ...ctx,
+    request: {
+      url,
+      headers: {
+        cookie: 'pdd_user_id=10001; foo=1',
+        accesstoken: 'pdd_tok_1',
+        'anti-token': '0ao_anti_token_long_enough_11111',
+      },
+    },
+  });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取完成/);
+  assert.doesNotMatch(JSON.stringify(notices), /pdd_tok_1/);
+
+  // 2) 重复抓取（仅易变 anti-token / etag / 无关 Cookie 变化）静默
+  await captureRequest({
+    ...ctx,
+    request: {
+      url,
+      headers: {
+        cookie: 'foo=2; pdd_user_id=10001; bar=xyz',
+        accesstoken: 'pdd_tok_1',
+        etag: 'new_etag_999',
+        'anti-token': '0ao_anti_token_long_enough_22222',
+      },
+    },
+  });
+  assert.equal(notices.length, 1);
+
+  // 3) 短时间并发重复更新（含 Cookie 中 PDDAccessToken 轮换）只通知 1 次
+  await Promise.all([
+    captureRequest({ ...ctx, request: { url, headers: { cookie: 'PDDAccessToken=pdd_tok_2; pdd_user_id=10001' } } }),
+    captureRequest({ ...ctx, request: { url, headers: { cookie: 'pdd_user_id=10001; PDDAccessToken=pdd_tok_2' } } }),
+  ]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.equal(storage.get('pdd.token'), 'pdd_tok_2');
+  assert.doesNotMatch(JSON.stringify(notices), /pdd_tok_2/);
+
+  // 4) 无效/空凭证不覆盖已有数据且不误报
+  await captureRequest({ ...ctx, request: { url: 'https://m.pinduoduo.net/proxy/api/other?pdduid=0', headers: { cookie: 'noise=1', accesstoken: '   ' } } });
+  assert.equal(storage.get('pdd.token'), 'pdd_tok_2');
+  assert.equal(storage.get('pdd.uid'), '10001');
+  assert.equal(notices.length, 2);
 });

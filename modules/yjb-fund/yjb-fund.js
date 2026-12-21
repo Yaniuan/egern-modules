@@ -2455,12 +2455,21 @@ function safeNotify(ctx, options) {
   }
 }
 
+const CAPTURE_NOTICE_RECENT = new WeakMap();
+
 async function emitCaptureNotice(ctx, env, dedupeKey, title, body, sound = false) {
   if (!settingEnabled(env, 'YJB_CAPTURE_NOTIFY', true)) return;
   const prev = await readStorageJson(ctx, CAPTURE_NOTICE_KEY);
   if (prev && prev.key === dedupeKey) return;
+  const nowMs = Date.now();
+  const storeRef = ctx && typeof ctx.storage === 'object' && ctx.storage ? ctx.storage : null;
+  if (storeRef) {
+    const recent = CAPTURE_NOTICE_RECENT.get(storeRef);
+    if (recent && recent.key === dedupeKey && nowMs - recent.at < 2000) return;
+    CAPTURE_NOTICE_RECENT.set(storeRef, { key: dedupeKey, at: nowMs });
+  }
   try {
-    await writeStorageJsonStrict(ctx, CAPTURE_NOTICE_KEY, { key: dedupeKey, at: Date.now() });
+    await writeStorageJsonStrict(ctx, CAPTURE_NOTICE_KEY, { key: dedupeKey, at: nowMs });
   } catch (_) {
     // Even if dedupe persistence fails, avoid blocking notification.
   }
@@ -2741,12 +2750,13 @@ export async function captureRequest(ctx = {}) {
   const existing = await readStorageJson(ctx, AUTH_STORAGE_KEY);
   const tokenHash = md5(token);
   const nextAccountId = capturedAccountId || (existing && existing.accountId) || '';
-  const isNewOrRecovered = !existing
-    || existing.tokenHash !== tokenHash
-    || existing.status === 'invalid';
-  const accountUpdated = Boolean(capturedAccountId && (!existing || existing.accountId !== capturedAccountId));
+  const hasValidExisting = Boolean(existing && existing.status === 'valid');
+  const isSameMeaningful = hasValidExisting
+    && existing.tokenHash === tokenHash
+    && String(existing.accountId || '') === String(nextAccountId || '');
+  const isUpdated = hasValidExisting && !isSameMeaningful;
 
-  if (!isNewOrRecovered && !accountUpdated) {
+  if (isSameMeaningful) {
     return;
   }
 
@@ -2772,16 +2782,16 @@ export async function captureRequest(ctx = {}) {
     return;
   }
 
-  if (isNewOrRecovered) {
-    await emitCaptureNotice(
-      ctx,
-      env,
-      `ok:${tokenHash}`,
-      '养基宝登录态自动获取成功',
-      '已安全保存登录令牌（仅存本机），桌面小组件将自动读取持仓数据。',
-      false,
-    );
-  }
+  await emitCaptureNotice(
+    ctx,
+    env,
+    `ok:${tokenHash}:${nextAccountId}`,
+    isUpdated ? '养基宝登录态已更新' : '养基宝登录态自动获取成功',
+    isUpdated
+      ? '检测到登录令牌或账户信息变化，已自动更新本地存储（仅存本机）。'
+      : '已安全保存登录令牌（仅存本机），桌面小组件将自动读取持仓数据。',
+    false,
+  );
   await pushRemoteCache(ctx, await readCache(ctx), nextAuth);
 }
 
@@ -2824,6 +2834,15 @@ export async function captureAuthResponse(ctx = {}) {
   const existing = await readStorageJson(ctx, AUTH_STORAGE_KEY);
   const tokenHash = md5(token);
   const accountId = extractAccountIdFromAuthPayload(parsed) || (existing && existing.accountId) || '';
+  const hasValidExisting = Boolean(existing && existing.status === 'valid');
+  const isSameMeaningful = hasValidExisting
+    && existing.tokenHash === tokenHash
+    && String(existing.accountId || '') === String(accountId || '');
+  const isUpdated = hasValidExisting && !isSameMeaningful;
+
+  if (isSameMeaningful) {
+    return passthrough;
+  }
 
   const nextAuth = {
     token,
@@ -2850,9 +2869,11 @@ export async function captureAuthResponse(ctx = {}) {
   await emitCaptureNotice(
     ctx,
     env,
-    `ok:${tokenHash}`,
-    '养基宝登录态自动获取成功',
-    '已从登录响应安全保存令牌（仅存本机），桌面小组件将自动读取持仓数据。',
+    `ok:${tokenHash}:${accountId}`,
+    isUpdated ? '养基宝登录态已更新' : '养基宝登录态自动获取成功',
+    isUpdated
+      ? '检测到登录响应中的令牌或账户信息变化，已自动更新本地存储（仅存本机）。'
+      : '已从登录响应安全保存令牌（仅存本机），桌面小组件将自动读取持仓数据。',
     false,
   );
   await pushRemoteCache(ctx, await readCache(ctx), nextAuth);

@@ -172,3 +172,42 @@ test('netease-checkin captures MUSIC_U, falls back to minimal cookie, handles we
   assert.equal(netFail.status, 'network_error');
   assert.deepEqual(storage.getJSON('netease.last_success'), prevSuccess);
 });
+
+test('netease-checkin unified capture notifies on first capture and MUSIC_U/__csrf updates, ignores noise/invalid/bursts', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = { env: {}, storage, notify: (n) => notices.push(n) };
+  const url = 'https://music.163.com/weapi/point/dailyTask';
+
+  // 1) 首次抓取
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'MUSIC_U=mu_1; __csrf=cf_1; NMTID=noise1' } } });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取完成/);
+  assert.doesNotMatch(JSON.stringify(notices), /mu_1|cf_1/);
+
+  // 2) 重复抓取（Cookie 顺序变化 + 无关 NMTID 变化）静默
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'NMTID=noise2; __csrf=cf_1; MUSIC_U=mu_1; WEVNSM=1' } } });
+  assert.equal(notices.length, 1);
+
+  // 3) 短时间并发重复更新只通知 1 次
+  await Promise.all([
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: 'MUSIC_U=mu_2; __csrf=cf_1' } } }),
+    captureRequest({ ...ctx, request: { url, headers: { Cookie: '__csrf=cf_1; MUSIC_U=mu_2' } } }),
+  ]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.equal(storage.getJSON('netease.cookies')?.musicU, 'mu_2');
+  assert.doesNotMatch(JSON.stringify(notices), /mu_2|cf_1/);
+
+  // 4) 无效/空凭证不覆盖且不误报
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'NMTID=noise3; __csrf=cf_99' } } });
+  assert.equal(storage.getJSON('netease.cookies')?.musicU, 'mu_2');
+  assert.equal(storage.getJSON('netease.cookies')?.csrf, 'cf_1');
+  assert.equal(notices.length, 2);
+
+  // 5) __csrf 变化触发更新
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'MUSIC_U=mu_2; __csrf=cf_2' } } });
+  assert.equal(notices.length, 3);
+  assert.match(notices[2].title, /已更新/);
+  assert.equal(storage.getJSON('netease.cookies')?.csrf, 'cf_2');
+});

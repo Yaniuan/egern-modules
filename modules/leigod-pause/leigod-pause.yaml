@@ -54,7 +54,7 @@ scriptings:
   - http_request:
       name: "雷神加速器 · 网页触发暂停"
       match: "^https://webapi\\.leigod\\.com/__egern/pause(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-4"
       update_interval: 300
       env:
         MODE: "http-pause"
@@ -62,7 +62,7 @@ scriptings:
   - http_request:
       name: "雷神加速器 · 网页查看状态"
       match: "^https://webapi\\.leigod\\.com/__egern/status(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-4"
       update_interval: 300
       env:
         MODE: "http-status"
@@ -70,7 +70,7 @@ scriptings:
   - http_request:
       name: "雷神加速器 · 捕获请求凭证"
       match: "^https://(?:webapi\\.leigod\\.com/(?!__egern/)|www\\.leigod\\.com/)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-4"
       update_interval: 300
       env:
         MODE: "capture-request"
@@ -78,7 +78,7 @@ scriptings:
   - http_response:
       name: "雷神加速器 · 捕获响应凭证"
       match: "^https://(?:webapi\\.leigod\\.com/(?!__egern/)|www\\.leigod\\.com/)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-4"
       update_interval: 300
       env:
         MODE: "capture-response"
@@ -86,28 +86,28 @@ scriptings:
   - schedule:
       name: "雷神加速器 · 定时暂停"
       cron: "{{{CHECKIN_CRON}}}"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-4"
       update_interval: 300
       env:
         MODE: "pause"
       timeout: 30
   - generic:
       name: "雷神加速器 · 状态"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-4"
       update_interval: 300
       env:
         MODE: "status"
       timeout: 10
   - generic:
       name: "雷神加速器 · 立即暂停"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-4"
       update_interval: 300
       env:
         MODE: "pause-manual"
       timeout: 30
   - generic:
       name: "雷神加速器 · 通知测试"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.js?v=20261222-4"
       update_interval: 300
       env:
         MODE: "notification-test"

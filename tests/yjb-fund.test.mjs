@@ -1948,7 +1948,78 @@ async function testDavflareAuthCodeSync() {
   assert.equal(uploadCount, uploadsBeforeInvalid);
 }
 
+async function testUnifiedCaptureUpdateAndBurstDedup() {
+  const store = storage();
+  const notices = [];
+  const ctx = { env: { MODE: 'capture-request' }, storage: store, notify: (n) => notices.push(n) };
+  const t1 = 'yjb-token-first-111222333';
+  const t2 = 'yjb-token-second-444555666';
+
+  // 1) 首次抓取
+  await captureRequest({
+    ...ctx,
+    request: { url: 'https://app-api.yangjibao.com/position/v1/static/fund-accounts/101/funds', headers: { Authorization: `ios:${t1}` } },
+  });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /自动获取成功/);
+  assert.doesNotMatch(JSON.stringify(notices), /yjb-token-first-111222333/);
+
+  // 2) 重复相同 token + accountId 静默（请求头和登录响应均静默）
+  await captureRequest({
+    ...ctx,
+    request: { url: 'https://app-api.yangjibao.com/position/v1/static/fund-accounts/101/funds', headers: { Authorization: `ios:${t1}` } },
+  });
+  await captureAuthResponse({
+    env: { MODE: 'capture-auth-response' },
+    storage: store,
+    request: { url: 'https://app-api.yangjibao.com/users/v1/login' },
+    response: { status: 200, text: async () => JSON.stringify({ code: 200, data: { token: t1, account_id: '101' } }) },
+    notify: (n) => notices.push(n),
+  });
+  assert.equal(notices.length, 1);
+
+  // 3) 短时间并发重复更新只通知 1 次且标题为已更新
+  await Promise.all([
+    captureRequest({
+      ...ctx,
+      request: { url: 'https://app-api.yangjibao.com/position/v1/static/fund-accounts/101/funds', headers: { Authorization: `ios:${t2}` } },
+    }),
+    captureRequest({
+      ...ctx,
+      request: { url: 'https://app-api.yangjibao.com/position/v1/static/fund-accounts/101/funds', headers: { Authorization: `ios:${t2}` } },
+    }),
+  ]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.equal((await store.getJSON('yjb-fund-auth-v1')).token, t2);
+  assert.doesNotMatch(JSON.stringify(notices), /yjb-token-second-444555666/);
+
+  // 4) accountId 变更触发已更新
+  await captureAuthResponse({
+    env: { MODE: 'capture-auth-response' },
+    storage: store,
+    request: { url: 'https://app-api.yangjibao.com/users/v1/login' },
+    response: { status: 200, text: async () => JSON.stringify({ code: 200, data: { token: t2, account_id: '202' } }) },
+    notify: (n) => notices.push(n),
+  });
+  assert.equal(notices.length, 3);
+  assert.match(notices[2].title, /已更新/);
+  assert.equal((await store.getJSON('yjb-fund-auth-v1')).accountId, '202');
+
+  // 5) 无效登录响应不覆盖已有有效数据且不误报成功/更新
+  await captureAuthResponse({
+    env: { MODE: 'capture-auth-response' },
+    storage: store,
+    request: { url: 'https://app-api.yangjibao.com/users/v1/login' },
+    response: { status: 500, text: async () => JSON.stringify({ code: 500, message: 'err' }) },
+    notify: (n) => notices.push(n),
+  });
+  assert.equal((await store.getJSON('yjb-fund-auth-v1')).token, t2);
+  assert.match(notices[notices.length - 1].title, /失败/);
+}
+
 await testTypographyAndAlignmentAcrossFamilies();
 await testUnifiedCacheValidityAndRefetchFlow();
 await testDavflareAuthCodeSync();
-console.log('PASS: all 35 test suites passed (families, dot grouping, precision/rounding, 1001/401 isolation, cache isolation, per-request timeout, holiday/closure fallback, adaptive refresh, lifecycle scope, typography/alignment, unified cache/refetch, Davflare auth-code sync, DSL validity)');
+await testUnifiedCaptureUpdateAndBurstDedup();
+console.log('PASS: all 36 test suites passed (families, dot grouping, precision/rounding, 1001/401 isolation, cache isolation, per-request timeout, holiday/closure fallback, adaptive refresh, lifecycle scope, typography/alignment, unified cache/refetch, Davflare auth-code sync, unified capture update/burst dedup, DSL validity)');

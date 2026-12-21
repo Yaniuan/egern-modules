@@ -1030,26 +1030,138 @@ async function buildEffectiveAuth(ctx) {
   };
 }
 
-async function notifyCaptureState(ctx) {
-  const auth = await buildEffectiveAuth(ctx);
-  if (!auth.hasAnyCookie) return;
+function stableStringify(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'object') return JSON.stringify(String(value).trim());
+  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  const parts = [];
+  for (const k of keys) {
+    const v = value[k];
+    if (v === undefined || v === null || v === '') continue;
+    const s = stableStringify(v);
+    if (s && s !== '""' && s !== '{}') parts.push(`${JSON.stringify(k)}:${s}`);
+  }
+  return `{${parts.join(',')}}`;
+}
 
-  const completeness = auth.isComplete ? 'complete' : 'partial';
-  await storageSet(ctx, KEYS.captureCompleteness, completeness);
+function captureFingerprint(meaningful) {
+  const text = stableStringify(meaningful);
+  if (!text || text === '{}') return '';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
 
+function parseCaptureNoticeRecord(raw) {
+  if (!raw) return { state: '', fp: '', at: 0 };
+  if (typeof raw === 'object') {
+    return { state: String(raw.state || ''), fp: String(raw.fp || ''), at: Number(raw.at || 0) };
+  }
+  const text = String(raw).trim();
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object') {
+        return { state: String(parsed.state || ''), fp: String(parsed.fp || ''), at: Number(parsed.at || 0) };
+      }
+    } catch {}
+  }
+  return { state: text, fp: '', at: 0 };
+}
+
+function taobaoCaptureSnapshot(jar, pageParams) {
+  const safeJar = jar && typeof jar === 'object' ? jar : {};
+  const meta = evaluateJarAuth(safeJar);
+  const meaningful = {};
+  if (typeof safeJar.cookie2 === 'string' && safeJar.cookie2.trim()) {
+    meaningful.cookie2 = safeJar.cookie2.trim();
+  }
+  for (const key of COMPANION_COOKIE_KEYS) {
+    if (typeof safeJar[key] === 'string' && safeJar[key].trim()) {
+      meaningful[key] = safeJar[key].trim();
+    }
+  }
+  const safeParams = pageParams && typeof pageParams === 'object' ? pageParams : {};
+  const cleanParams = {};
+  for (const key of Object.keys(DEFAULT_PAGE_PARAMS)) {
+    const val = safeParams[key];
+    if (typeof val === 'string' && val.trim()) cleanParams[key] = val.trim();
+  }
+  const hasCoreCookie = Object.keys(meaningful).length > 0;
+  const state = meta.isComplete ? 'complete' : (hasCoreCookie ? 'partial' : 'none');
+  if (state !== 'none' && Object.keys(cleanParams).length > 0) {
+    meaningful.pageParams = cleanParams;
+  }
+  const fp = state === 'none' ? '' : captureFingerprint(meaningful);
+  return { state, fp, cookieCount: meta.cookieCount };
+}
+
+const CAPTURE_NOTICE_RECENT = new WeakMap();
+
+async function emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, messages) {
+  if (nextSnap.state === 'none' || !nextSnap.fp) return;
+  const lastNotice = parseCaptureNoticeRecord(await storageGet(ctx, KEYS.captureNoticeState, ''));
+  if (prevSnap.state === nextSnap.state && prevSnap.fp === nextSnap.fp) {
+    if (lastNotice.state !== nextSnap.state || lastNotice.fp !== nextSnap.fp) {
+      await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: Date.now() }));
+    }
+    return;
+  }
+  if (lastNotice.state === nextSnap.state && lastNotice.fp === nextSnap.fp) return;
+  const nowMs = Date.now();
+  const noticeKey = `${nextSnap.state}:${nextSnap.fp}`;
+  const storeRef = ctx && typeof ctx.storage === 'object' && ctx.storage ? ctx.storage : null;
+  if (storeRef) {
+    const recent = CAPTURE_NOTICE_RECENT.get(storeRef);
+    if (recent && recent.key === noticeKey && nowMs - recent.at < 2000) return;
+    CAPTURE_NOTICE_RECENT.set(storeRef, { key: noticeKey, at: nowMs });
+  }
+  await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: nowMs }));
   if (!settingEnabled(ctx, SETTINGS.captureNotify)) return;
-  const prevState = await storageGet(ctx, KEYS.captureNoticeState, '');
-  if (prevState === completeness) return;
-  await storageSet(ctx, KEYS.captureNoticeState, completeness);
+  if (prevSnap.state === 'none' && nextSnap.state === 'partial') {
+    safeNotify(ctx, messages.partial);
+  } else if (nextSnap.state === 'complete' && (prevSnap.state === 'none' || prevSnap.state === 'partial')) {
+    safeNotify(ctx, messages.complete);
+  } else if (prevSnap.state !== 'none' && prevSnap.state === nextSnap.state && prevSnap.fp !== nextSnap.fp) {
+    safeNotify(ctx, messages.updated);
+  }
+}
 
-  safeNotify(ctx, {
-    title: auth.isComplete ? '淘宝红包登录态抓取完成' : '淘宝红包登录态抓取进行中',
-    body: auth.isComplete
-      ? `已捕获完整会话 Cookie（共 ${auth.cookieCount} 项），可自动执行每日签到。`
-      : `已捕获 ${auth.cookieCount} 项 Cookie，但尚未凑齐完整会话字段（需要 cookie2 及辅助会话项），请完整进入一次淘宝红包签到页。`,
-    sound: false,
-    duration: auth.isComplete ? 8 : 10,
+async function notifyCaptureState(ctx, prevSnap) {
+  const storedJar = await readJSON(ctx, KEYS.cookies, {});
+  const storedPageParams = await readJSON(ctx, KEYS.pageParams, {});
+  const nextSnap = taobaoCaptureSnapshot(storedJar, storedPageParams);
+  if (nextSnap.state === 'none') return nextSnap;
+
+  await storageSet(ctx, KEYS.captureCompleteness, nextSnap.state);
+  const safePrev = prevSnap || { state: 'none', fp: '' };
+  await emitUnifiedCaptureNotice(ctx, safePrev, nextSnap, {
+    partial: {
+      title: '淘宝红包登录态抓取进行中',
+      body: `已捕获 ${nextSnap.cookieCount} 项 Cookie，但尚未凑齐完整会话字段（需要 cookie2 及辅助会话项），请完整进入一次淘宝红包签到页。`,
+      sound: false,
+      duration: 10,
+    },
+    complete: {
+      title: '淘宝红包登录态抓取完成',
+      body: `已捕获完整会话 Cookie（共 ${nextSnap.cookieCount} 项），可自动执行每日签到。`,
+      sound: false,
+      duration: 8,
+    },
+    updated: {
+      title: '淘宝红包登录态已更新',
+      body: '检测到核心会话 Cookie 或页面参数变化，已自动更新本地存储。',
+      sound: false,
+      duration: 6,
+    },
   });
+  return nextSnap;
 }
 
 function parseJsonSafe(rawText) {
@@ -1121,29 +1233,31 @@ export async function captureRequest(ctx) {
   const request = ctx?.request;
   if (!request || !isTaobaoHbqdURL(request.url)) return;
 
+  const prevJar = await readJSON(ctx, KEYS.cookies, {});
+  const prevPageParams = await readJSON(ctx, KEYS.pageParams, {});
+  const prevSnap = taobaoCaptureSnapshot(prevJar, prevPageParams);
+
   const cookieHeaders = getHeader(request.headers, 'cookie') || [];
   const cookieChanged = await mergeCookieHeaders(ctx, cookieHeaders);
 
   const pageParams = extractPageParamsFromUrl(request.url);
   if (pageParams) {
-    const prev = await readJSON(ctx, KEYS.pageParams, {});
+    const prev = prevPageParams && typeof prevPageParams === 'object' ? prevPageParams : {};
     await writeJSON(ctx, KEYS.pageParams, {
       ...DEFAULT_PAGE_PARAMS,
-      ...(prev && typeof prev === 'object' ? prev : {}),
+      ...prev,
       ...pageParams,
     });
   }
 
-  await notifyCaptureState(ctx);
-  if (cookieChanged || pageParams) {
-    const auth = await buildEffectiveAuth(ctx);
-    if (auth.isComplete) {
-      await pushRemoteCache(
-        ctx,
-        await readJSON(ctx, KEYS.lastSuccess, null),
-        await readJSON(ctx, KEYS.lastStats, null),
-      );
-    }
+  const nextSnap = await notifyCaptureState(ctx, prevSnap);
+  const meaningfulChanged = prevSnap.state !== nextSnap.state || prevSnap.fp !== nextSnap.fp;
+  if ((cookieChanged || pageParams) && meaningfulChanged && nextSnap.state === 'complete') {
+    await pushRemoteCache(
+      ctx,
+      await readJSON(ctx, KEYS.lastSuccess, null),
+      await readJSON(ctx, KEYS.lastStats, null),
+    );
   }
 }
 
@@ -1154,19 +1268,21 @@ export async function captureResponseCookie(ctx) {
   if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
   const response = ctx?.response;
   if (!response) return;
+  const prevJar = await readJSON(ctx, KEYS.cookies, {});
+  const prevPageParams = await readJSON(ctx, KEYS.pageParams, {});
+  const prevSnap = taobaoCaptureSnapshot(prevJar, prevPageParams);
+
   const prevUpdatedAt = await storageGet(ctx, KEYS.cookiesUpdatedAt, '');
   await mergeSetCookies(ctx, getHeader(response.headers, 'set-cookie'));
   const nextUpdatedAt = await storageGet(ctx, KEYS.cookiesUpdatedAt, '');
-  await notifyCaptureState(ctx);
-  if (nextUpdatedAt && nextUpdatedAt !== prevUpdatedAt) {
-    const auth = await buildEffectiveAuth(ctx);
-    if (auth.isComplete) {
-      await pushRemoteCache(
-        ctx,
-        await readJSON(ctx, KEYS.lastSuccess, null),
-        await readJSON(ctx, KEYS.lastStats, null),
-      );
-    }
+  const nextSnap = await notifyCaptureState(ctx, prevSnap);
+  const meaningfulChanged = prevSnap.state !== nextSnap.state || prevSnap.fp !== nextSnap.fp;
+  if (nextUpdatedAt && nextUpdatedAt !== prevUpdatedAt && meaningfulChanged && nextSnap.state === 'complete') {
+    await pushRemoteCache(
+      ctx,
+      await readJSON(ctx, KEYS.lastSuccess, null),
+      await readJSON(ctx, KEYS.lastStats, null),
+    );
   }
 }
 

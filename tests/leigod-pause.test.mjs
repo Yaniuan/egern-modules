@@ -174,3 +174,36 @@ test('leigod-pause captures token, handles noop/active->pause->verify/auth_expir
   assert.equal(failUploads[0].meta.hasAuth, false);
   assert.equal(failUploads[0].data.lastResult.status, 'missing_auth');
 });
+
+test('leigod-pause unified capture notifies on first capture and token updates, ignores identical/invalid/bursts', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = { env: {}, storage, notify: (n) => notices.push(n) };
+  const url = 'https://webapi.leigod.com/api/user/info';
+
+  // 1) 首次抓取
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'account_token=lg_tok_1; other=a' } } });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取完成/);
+  assert.doesNotMatch(JSON.stringify(notices), /lg_tok_1/);
+
+  // 2) 重复抓取（无关 Cookie 变化）静默
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'other=b; account_token=lg_tok_1' } } });
+  assert.equal(notices.length, 1);
+
+  // 3) 短时间并发重复更新只通知 1 次
+  await Promise.all([
+    captureResponse({ ...ctx, request: { url }, response: { text: async () => JSON.stringify({ data: { account_token: 'lg_tok_2' } }) } }),
+    captureResponse({ ...ctx, request: { url }, response: { text: async () => JSON.stringify({ data: { account_token: 'lg_tok_2' } }) } }),
+  ]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.equal(storage.get('leigod.account_token'), 'lg_tok_2');
+  assert.doesNotMatch(JSON.stringify(notices), /lg_tok_2/);
+
+  // 4) 无效/空值不覆盖且不误报
+  await captureResponse({ ...ctx, request: { url }, response: { text: async () => JSON.stringify({ data: { account_token: '   ' } }) } });
+  await captureRequest({ ...ctx, request: { url, headers: { Cookie: 'other=c' } } });
+  assert.equal(storage.get('leigod.account_token'), 'lg_tok_2');
+  assert.equal(notices.length, 2);
+});

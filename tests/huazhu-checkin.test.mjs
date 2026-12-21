@@ -1000,3 +1000,48 @@ test('status separates credential validity (authExpired) from midnight rollover 
   assert.match(JSON.stringify(recoveredWidget), /已捕获登录态/);
   assert.doesNotMatch(JSON.stringify(recoveredWidget), /已失效/);
 });
+
+test('huazhu-checkin unified capture notifies on first capture and credential updates, ignores noise/invalid/bursts', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = { env: {}, storage, notify: (n) => notices.push(n) };
+  const signUrl = 'https://appgw.huazhu.com/game/sign_in?deviceToken=hz_dt_1';
+
+  // 1) 首次完整抓取
+  await captureRequest({ ...ctx, request: { url: signUrl, headers: { Cookie: 'userToken=hz_ut_1; track=t1' } } });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取完成/);
+  assert.doesNotMatch(JSON.stringify(notices), /hz_ut_1|hz_dt_1/);
+
+  // 2) 重复抓取（Cookie 顺序变化、无关 Cookie/UA 变化）静默
+  await captureRequest({
+    ...ctx,
+    request: {
+      url: 'https://appgw.huazhu.com/game/sign_in?deviceToken=hz_dt_1&t=999',
+      headers: { Cookie: 'track=t2; userToken=hz_ut_1; extra=xyz', 'User-Agent': 'OtherUA/2.0' },
+    },
+  });
+  assert.equal(notices.length, 1);
+
+  // 3) 短时间并发重复更新最多通知 1 次
+  await Promise.all([
+    captureRequest({ ...ctx, request: { url: 'https://appgw.huazhu.com/game/sign_in?deviceToken=hz_dt_2', headers: { Cookie: 'userToken=hz_ut_1' } } }),
+    captureRequest({ ...ctx, request: { url: 'https://appgw.huazhu.com/game/sign_in?deviceToken=hz_dt_2', headers: { Cookie: 'userToken=hz_ut_1' } } }),
+  ]);
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.equal(storage.get('huazhu.device_token'), 'hz_dt_2');
+  assert.doesNotMatch(JSON.stringify(notices), /hz_dt_2/);
+
+  // 4) 无效/空凭证不覆盖已有有效数据且不误报
+  await captureRequest({ ...ctx, request: { url: 'https://appgw.huazhu.com/game/sign_in?deviceToken=', headers: { Cookie: 'track=only_noise' } } });
+  assert.equal(storage.getJSON('huazhu.cookies')?.userToken, 'hz_ut_1');
+  assert.equal(storage.get('huazhu.device_token'), 'hz_dt_2');
+  assert.equal(notices.length, 2);
+
+  // 5) Set-Cookie 更新 userToken 触发更新通知
+  await captureResponseCookie({ ...ctx, response: { headers: { 'set-cookie': 'userToken=hz_ut_2; Path=/' } } });
+  assert.equal(notices.length, 3);
+  assert.match(notices[2].title, /已更新/);
+  assert.equal(storage.getJSON('huazhu.cookies')?.userToken, 'hz_ut_2');
+});

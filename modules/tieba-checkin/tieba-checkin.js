@@ -466,20 +466,110 @@ export async function runScheduledCheckin(ctx, options = {}) {
   return checkin(ctx, { manual: false, nowMs, sleepFn });
 }
 
+function stableStringify(value) {
+  if (value === null || value === undefined) return '';
+  if (typeof value !== 'object') return JSON.stringify(String(value).trim());
+  if (Array.isArray(value)) return `[${value.map((v) => stableStringify(v)).join(',')}]`;
+  const keys = Object.keys(value).sort();
+  const parts = [];
+  for (const k of keys) {
+    const v = value[k];
+    if (v === undefined || v === null || v === '') continue;
+    const s = stableStringify(v);
+    if (s && s !== '""' && s !== '{}') parts.push(`${JSON.stringify(k)}:${s}`);
+  }
+  return `{${parts.join(',')}}`;
+}
+
+function captureFingerprint(meaningful) {
+  const text = stableStringify(meaningful);
+  if (!text || text === '{}') return '';
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((c + i) & 0xff), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+function parseCaptureNoticeRecord(raw) {
+  if (!raw) return { state: '', fp: '', at: 0 };
+  if (typeof raw === 'object') {
+    return { state: String(raw.state || ''), fp: String(raw.fp || ''), at: Number(raw.at || 0) };
+  }
+  const text = String(raw).trim();
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object') {
+        return { state: String(parsed.state || ''), fp: String(parsed.fp || ''), at: Number(parsed.at || 0) };
+      }
+    } catch {}
+  }
+  return { state: text, fp: '', at: 0 };
+}
+
+function tiebaCaptureSnapshot(bduss) {
+  const clean = typeof bduss === 'string' ? bduss.trim() : '';
+  const state = clean ? 'complete' : 'none';
+  const fp = clean ? captureFingerprint({ bduss: clean }) : '';
+  return { state, fp };
+}
+
+const CAPTURE_NOTICE_RECENT = new WeakMap();
+
+async function emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, messages) {
+  if (nextSnap.state === 'none' || !nextSnap.fp) return;
+  const lastNotice = parseCaptureNoticeRecord(await storageGet(ctx, KEYS.captureNoticeState, ''));
+  if (prevSnap.state === nextSnap.state && prevSnap.fp === nextSnap.fp) {
+    if (lastNotice.state !== nextSnap.state || lastNotice.fp !== nextSnap.fp) {
+      await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: Date.now() }));
+    }
+    return;
+  }
+  if (lastNotice.state === nextSnap.state && lastNotice.fp === nextSnap.fp) return;
+  const nowMs = Date.now();
+  const noticeKey = `${nextSnap.state}:${nextSnap.fp}`;
+  const storeRef = ctx && typeof ctx.storage === 'object' && ctx.storage ? ctx.storage : null;
+  if (storeRef) {
+    const recent = CAPTURE_NOTICE_RECENT.get(storeRef);
+    if (recent && recent.key === noticeKey && nowMs - recent.at < 2000) return;
+    CAPTURE_NOTICE_RECENT.set(storeRef, { key: noticeKey, at: nowMs });
+  }
+  await storageSet(ctx, KEYS.captureNoticeState, JSON.stringify({ state: nextSnap.state, fp: nextSnap.fp, at: nowMs }));
+  if (!settingEnabled(ctx, SETTINGS.captureNotify)) return;
+  if (prevSnap.state === 'none' && nextSnap.state === 'partial') {
+    safeNotify(ctx, messages.partial);
+  } else if (nextSnap.state === 'complete' && (prevSnap.state === 'none' || prevSnap.state === 'partial')) {
+    safeNotify(ctx, messages.complete);
+  } else if (prevSnap.state !== 'none' && prevSnap.state === nextSnap.state && prevSnap.fp !== nextSnap.fp) {
+    safeNotify(ctx, messages.updated);
+  }
+}
+
 export async function captureRequest(ctx) {
   if (!settingEnabled(ctx, SETTINGS.captureEnabled)) return;
   const req = ctx?.request;
   if (!req || !/^https:\/\/tieba\.baidu\.com\/(?!__egern\/)/i.test(String(req.url || ''))) return;
   const cookies = (getHeader(req.headers, 'cookie') || []).join('; ');
   const m = cookies.match(/(?:^|;\s*)BDUSS=([^;\s]+)/);
-  if (!m || !m[1]) return;
+  const incomingBduss = m && m[1] ? m[1].trim() : '';
+  if (!incomingBduss) return;
   const prev = await storageGet(ctx, KEYS.bduss, '');
-  if (prev !== m[1]) {
-    await storageSet(ctx, KEYS.bduss, m[1]);
+  const prevSnap = tiebaCaptureSnapshot(prev);
+  const nextSnap = tiebaCaptureSnapshot(incomingBduss);
+  const changed = prev !== incomingBduss;
+  if (changed) {
+    await storageSet(ctx, KEYS.bduss, incomingBduss);
     await storageSet(ctx, KEYS.authUpdatedAt, new Date().toISOString());
-    if (settingEnabled(ctx, SETTINGS.captureNotify) && !prev) {
-      safeNotify(ctx, { title: '百度贴吧登录态抓取完成', body: '已捕获 BDUSS，后续将自动执行关注贴吧每日签到。', sound: false, duration: 6 });
-    }
+  }
+  await emitUnifiedCaptureNotice(ctx, prevSnap, nextSnap, {
+    complete: { title: '百度贴吧登录态抓取完成', body: '已捕获 BDUSS，后续将自动执行关注贴吧每日签到。', sound: false, duration: 6 },
+    updated: { title: '百度贴吧登录态已更新', body: '检测到 BDUSS 变化，已自动更新本地存储。', sound: false, duration: 6 },
+  });
+  if (changed) {
     await pushRemoteCache(ctx, await readJSON(ctx, KEYS.lastSuccess, null), await readJSON(ctx, KEYS.lastStats, null));
   }
 }

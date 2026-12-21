@@ -84,7 +84,7 @@ scriptings:
   - http_request:
       name: yjb-fund-web-refresh
       match: ^https://app-api\.yangjibao\.com/__egern/refresh(?:[/?#]|$)
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261221-5
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261222-1
       update_interval: 86400
       env:
         MODE: http-refresh
@@ -92,7 +92,7 @@ scriptings:
   - http_request:
       name: yjb-fund-web-status
       match: ^https://app-api\.yangjibao\.com/__egern/status(?:[/?#]|$)
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261221-5
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261222-1
       update_interval: 86400
       env:
         MODE: http-status
@@ -100,7 +100,7 @@ scriptings:
   - http_request:
       name: yjb-fund-capture-request
       match: ^https://app-api\.yangjibao\.com/(?!__egern/)
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261221-5
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261222-1
       update_interval: 86400
       env:
         MODE: capture-request
@@ -108,7 +108,7 @@ scriptings:
   - http_response:
       name: yjb-fund-capture-auth
       match: ^https://app-api\.yangjibao\.com/.*(?:login|auth)
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261221-5
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261222-1
       update_interval: 86400
       body_required: true
       max_size: 65536
@@ -117,7 +117,7 @@ scriptings:
       timeout: 10
   - generic:
       name: yjb-fund
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261221-5
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.js?v=20261222-1
       update_interval: 86400
       timeout: 60
 

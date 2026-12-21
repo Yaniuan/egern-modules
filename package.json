@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "check": "node --check modules/checkin-hub/checkin-hub.js && node --check modules/exchange-rate/exchange-rate.js && node --check modules/hetune-checkin/hetune-checkin.js && node --check modules/huazhu-checkin/huazhu-checkin.js && node --check modules/jd-checkin/jd-checkin.js && node --check modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js && node --check modules/yjb-fund/yjb-fund.js",
-    "test": "node --test tests/checkin-hub.test.mjs tests/exchange-rate.test.mjs tests/hetune-checkin.test.mjs tests/huazhu-checkin.test.mjs tests/jd-checkin.test.mjs tests/taobao-hbqd-checkin.test.mjs && node tests/yjb-fund.test.mjs"
+    "check": "node --check modules/checkin-hub/checkin-hub.js && node --check modules/exchange-rate/exchange-rate.js && node --check modules/hetune-checkin/hetune-checkin.js && node --check modules/huazhu-checkin/huazhu-checkin.js && node --check modules/jd-checkin/jd-checkin.js && node --check modules/pdd-checkin/pdd-checkin.js && node --check modules/taobao-hbqd-checkin/taobao-hbqd-checkin.js && node --check modules/yjb-fund/yjb-fund.js",
+    "test": "node --test tests/checkin-hub.test.mjs tests/exchange-rate.test.mjs tests/hetune-checkin.test.mjs tests/huazhu-checkin.test.mjs tests/jd-checkin.test.mjs tests/pdd-checkin.test.mjs tests/taobao-hbqd-checkin.test.mjs && node tests/yjb-fund.test.mjs"
   }
 }

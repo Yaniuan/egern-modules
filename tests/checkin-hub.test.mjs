@@ -82,7 +82,7 @@ test('checkin-hub manifest follows repo conventions and is zero-MITM pure JS', (
   assert.doesNotMatch(jsText, /require\s*\(/);
 });
 
-test('local-only mode aggregates all 4 checkin modules with 0 HTTP calls, zero flex, and zero secret leaks', async () => {
+test('local-only mode aggregates all 5 checkin modules with 0 HTTP calls, zero flex, and zero secret leaks', async () => {
   const nowMs = Date.parse('2026-12-20T09:30:00+08:00');
   const todayIso = new Date(nowMs - 60_000).toISOString();
   const storage = createStorage({
@@ -94,6 +94,10 @@ test('local-only mode aggregates all 4 checkin modules with 0 HTTP calls, zero f
     'jd.cookies': { pt_key: 'secret-jd-key', pt_pin: 'secret-jd-pin' },
     'jd.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: '京豆 +5' },
     'jd.last_stats': { jingBeans: 350 },
+    'pdd.token': 'secret-pdd-tok',
+    'pdd.uid': '123456',
+    'pdd.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: '打卡成功' },
+    'pdd.last_stats': { point: 180, days: 4, lightCur: 2, lightTarget: 3 },
     'taobao.hbqd.cookies': { cookie2: 'secret-tb-c2', sgcookie: 'secret-tb-sg' },
     'taobao.hbqd.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: '今日签到成功' },
     'taobao.hbqd.last_stats': { amount: 39200, cashValue: '3.92' },
@@ -110,16 +114,16 @@ test('local-only mode aggregates all 4 checkin modules with 0 HTTP calls, zero f
   assert.equal(httpCalls, 0);
   assert.equal(snap.syncStatus, 'disabled');
   assert.equal(snap.allDone, true);
-  assert.equal(snap.checkedInCount, 4);
-  assert.equal(snap.totalCount, 4);
-  assert.equal(snap.validDataCount, 4);
+  assert.equal(snap.checkedInCount, 5);
+  assert.equal(snap.totalCount, 5);
+  assert.equal(snap.validDataCount, 5);
   assert.equal(snap.dataStatusLabel, '数据有效');
   assert.equal(snap.dataStatusTone, 'ok');
   for (const item of snap.items) {
     assert.equal(item.dataStatus, 'valid');
     assert.equal(item.dataStatusLabel, '有效');
   }
-  assert.equal(snap.badgeLabel, '4/4 已签');
+  assert.equal(snap.badgeLabel, '5/5 已签');
   assert.equal(snap.badgeTone, 'ok');
   assert.equal(computeHubRefreshAfter(nowMs, snap), new Date('2026-12-21T00:05:00+08:00').toISOString());
 
@@ -136,14 +140,16 @@ test('local-only mode aggregates all 4 checkin modules with 0 HTTP calls, zero f
     assert.equal(widget.type, 'widget');
     assertNoFlex(widget);
     const json = JSON.stringify(widget);
-    assert.doesNotMatch(json, /secret-hetune-tok|secret-hz-tok|secret-jd-key|secret-tb-c2/);
+    assert.doesNotMatch(json, /secret-hetune-tok|secret-hz-tok|secret-jd-key|secret-pdd-tok|secret-tb-c2/);
     if (family === 'systemMedium' || family === 'systemLarge') {
       assert.match(json, /河图/);
       assert.match(json, /华住会/);
       assert.match(json, /京东/);
+      assert.match(json, /拼多多/);
       assert.match(json, /淘宝红包/);
       assert.match(json, /39200元宝/);
       assert.match(json, /350京豆/);
+      assert.match(json, /180积分/);
       assert.match(json, /120积分/);
       assert.match(json, /\$0\.42/);
       assert.match(json, /数据有效/);
@@ -175,7 +181,7 @@ test('local-only mode aggregates all 4 checkin modules with 0 HTTP calls, zero f
   assert.equal(defaultOut.type, 'widget');
 });
 
-test('Davflare auth-code cross-device mode aggregates 4 modules onto isolated empty desktop without leaking secrets', async () => {
+test('Davflare auth-code cross-device mode aggregates 5 modules onto isolated empty desktop without leaking secrets', async () => {
   const nowMs = Date.parse('2026-12-20T09:40:00+08:00');
   const todayIso = new Date(nowMs - 120_000).toISOString();
   const syncCode = 'egc_hub_test_code_999';
@@ -195,6 +201,11 @@ test('Davflare auth-code cross-device mode aggregates 4 modules onto isolated em
       ok: true,
       meta: { hasAuth: true },
       data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '京豆 +6' }, lastStats: { jingBeans: 420 }, cookies: { pt_key: 'never-leak-jd' } },
+    },
+    'pdd-checkin': {
+      ok: true,
+      meta: { hasAuth: true },
+      data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '打卡成功' }, lastStats: { point: 260, days: 5 }, pddAuth: { token: 'never-leak-pdd' } },
     },
     'taobao-hbqd-checkin': {
       ok: true,
@@ -229,9 +240,9 @@ test('Davflare auth-code cross-device mode aggregates 4 modules onto isolated em
     http: mockHttp,
   }, nowMs);
 
-  assert.equal(fetchedModules.length, 4);
+  assert.equal(fetchedModules.length, 5);
   const json = JSON.stringify(widget);
-  assert.match(json, /4\/4 已签/);
+  assert.match(json, /5\/5 已签/);
   assert.match(json, /Davflare 已同步/);
   assert.doesNotMatch(json, /never-leak-|egc_hub_test_code_999/);
   assert.equal(widget.refreshAfter, new Date('2026-12-21T00:05:00+08:00').toISOString());
@@ -290,7 +301,7 @@ test('syncStatus distinguishes disabled, empty (404), error (500/network), unaut
 
 test('mixed states, subset filtering via CHECKIN_HUB_MODULES, and adaptive refreshAfter before/in/after window', async () => {
   assert.deepEqual(parseEnabledModules('jd-checkin, unknown-mod, taobao-hbqd-checkin'), ['jd-checkin', 'taobao-hbqd-checkin']);
-  assert.equal(parseEnabledModules('').length, 4);
+  assert.equal(parseEnabledModules('').length, 5);
 
   const nowMs = Date.parse('2026-12-20T09:00:00+08:00');
   const storage = createStorage({
@@ -348,6 +359,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       'hetune-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '到账 $0.20' }, hasAuth: true },
       'huazhu-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '已签' }, lastStats: { memberPoint: 100 }, hasAuth: true },
       'jd-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '京豆 +1' }, lastStats: { jingBeans: 50 }, hasAuth: true },
+      'pdd-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '已签' }, lastStats: { point: 90 }, hasAuth: true },
       'taobao-hbqd-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '已签' }, lastStats: { amount: 1000 }, hasAuth: true },
     },
   });
@@ -359,7 +371,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
   }, nowMs);
   assert.equal(getCount, 0);
   assert.equal(fullCachedSnap.syncStatus, 'synced');
-  assert.equal(fullCachedSnap.checkedInCount, 4);
+  assert.equal(fullCachedSnap.checkedInCount, 5);
 
   // 2) 部分模块命中今日有效 remote_cache、其余返回 404 时，仅拉取缺失模块且整体保持 synced
   const partialStorage = createStorage({
@@ -378,7 +390,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       },
     },
   }, nowMs);
-  assert.deepEqual(requested.sort(), ['huazhu-checkin', 'jd-checkin', 'taobao-hbqd-checkin']);
+  assert.deepEqual(requested.sort(), ['huazhu-checkin', 'jd-checkin', 'pdd-checkin', 'taobao-hbqd-checkin']);
   assert.equal(partialSnap.syncStatus, 'synced');
 
   // 3) null/空字符串统计不误显示为 0 或 null；远端回显的授权码会被脱敏
@@ -465,14 +477,15 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   }, nowMs);
   assert.equal(htmlRes.status, 200);
   assert.equal(htmlRes.headers['Content-Type'], 'text/html; charset=utf-8');
-  assert.match(htmlRes.body, /4\/4 已签/);
+  assert.match(htmlRes.body, /5\/5 已签/);
   assert.match(htmlRes.body, /Davflare 已同步/);
   assert.match(htmlRes.body, /2026-12-21 10:19:25/);
+  assert.match(htmlRes.body, /https:\/\/m\.pinduoduo\.net\/__egern\/checkin/);
   assert.match(htmlRes.body, /https:\/\/h5api\.m\.taobao\.com\/__egern\/checkin/);
   assert.doesNotMatch(htmlRes.body, /secret-ht-tok|never-leak-cookie|egc_hub_web_secret_888/);
-  assert.equal(getCount, 3);
+  assert.equal(getCount, 4);
 
-  // /refresh forces re-fetch of all 4 modules including locally valid hetune
+  // /refresh forces re-fetch of all 5 modules including locally valid hetune
   const jsonRefresh = await hubMain({
     env: { MODE: 'http-status', CHECKIN_HUB_SYNC_CODE: syncCode },
     storage,
@@ -482,7 +495,7 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   }, nowMs);
   assert.equal(jsonRefresh.headers['Content-Type'], 'application/json; charset=utf-8');
   const parsed = JSON.parse(jsonRefresh.body);
-  assert.equal(parsed.checkedInCount, 4);
+  assert.equal(parsed.checkedInCount, 5);
   assert.match(parsed.updatedDateTimeSeconds, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
-  assert.equal(getCount, 7);
+  assert.equal(getCount, 9);
 });

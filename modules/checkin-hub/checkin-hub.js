@@ -19,6 +19,7 @@ const DEFAULT_MODULES = [
   'hetune-checkin',
   'huazhu-checkin',
   'jd-checkin',
+  'pdd-checkin',
   'taobao-hbqd-checkin',
 ];
 
@@ -270,6 +271,37 @@ const MODULE_REGISTRY = {
       return shortenMessage(lastSuccess?.message);
     },
   },
+  'pdd-checkin': {
+    id: 'pdd-checkin',
+    name: '拼多多',
+    statusUrl: 'https://m.pinduoduo.net/__egern/status',
+    checkinUrl: 'https://m.pinduoduo.net/__egern/checkin',
+    keys: {
+      lastSuccess: 'pdd.last_success',
+      lastResult: 'pdd.last_result',
+      lastStats: 'pdd.last_stats',
+      dailyPlan: 'pdd.daily_plan',
+    },
+    async hasLocalAuth(ctx) {
+      const token = await storageGet(ctx, 'pdd.token', '');
+      const uid = await storageGet(ctx, 'pdd.uid', '');
+      return Boolean(token && uid && uid !== '0');
+    },
+    formatSummary(stats, lastSuccess) {
+      const point = toFiniteNumber(stats?.point);
+      const days = toFiniteNumber(stats?.days);
+      const cur = toFiniteNumber(stats?.lightCur);
+      const target = toFiniteNumber(stats?.lightTarget);
+      if (point !== null) {
+        const daysPart = days !== null ? ` · ${days}天` : '';
+        return `${point}积分${daysPart}`;
+      }
+      if (cur !== null && target !== null && target > 0) {
+        return `点亮${cur}/${target}`;
+      }
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
   'taobao-hbqd-checkin': {
     id: 'taobao-hbqd-checkin',
     name: '淘宝红包',
@@ -313,7 +345,7 @@ export function parseEnabledModules(raw) {
 function sanitizeCachedStats(stats) {
   if (!stats || typeof stats !== 'object' || Array.isArray(stats)) return null;
   const out = {};
-  for (const key of ['memberPoint', 'yearSignInCount', 'jingBeans', 'jingBeanValue', 'amount', 'cashValue', 'hongbaoValue']) {
+  for (const key of ['memberPoint', 'yearSignInCount', 'jingBeans', 'jingBeanValue', 'point', 'days', 'lightCur', 'lightTarget', 'amount', 'cashValue', 'hongbaoValue']) {
     if (stats[key] !== undefined && stats[key] !== null && stats[key] !== '') {
       out[key] = stats[key];
     }

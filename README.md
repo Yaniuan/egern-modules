@@ -29,11 +29,15 @@ egern-modules/
 │   │   ├── jd-checkin.yaml                # Egern 模块配置
 │   │   ├── jd-checkin.js                  # 抓包、京豆+权益中心双签到与状态脚本
 │   │   └── README.md                      # 详细中文说明
-│   ├── taobao-hbqd-checkin/               # 5. 淘宝红包每日签到
+│   ├── pdd-checkin/                       # 5. 拼多多每日签到
+│   │   ├── pdd-checkin.yaml               # Egern 模块配置
+│   │   ├── pdd-checkin.js                 # 抓包、百亿补贴会员打卡+消费券点亮与状态脚本
+│   │   └── README.md                      # 详细中文说明
+│   ├── taobao-hbqd-checkin/               # 6. 淘宝红包每日签到
 │   │   ├── taobao-hbqd-checkin.yaml       # Egern 模块配置
 │   │   ├── taobao-hbqd-checkin.js         # 抓包、H5 MTOP 签名、签到与状态脚本
 │   │   └── README.md                      # 详细中文说明
-│   └── yjb-fund/                          # 6. 养基宝持仓
+│   └── yjb-fund/                          # 7. 养基宝持仓
 │       ├── yjb-fund.yaml                  # Egern 模块配置
 │       ├── yjb-fund.js                    # Generic Widget 脚本
 │       ├── yjb-fund-local.yaml            # 本地配置合并示例
@@ -45,6 +49,7 @@ egern-modules/
     ├── hetune-checkin.test.mjs
     ├── huazhu-checkin.test.mjs
     ├── jd-checkin.test.mjs
+    ├── pdd-checkin.test.mjs
     ├── taobao-hbqd-checkin.test.mjs
     └── yjb-fund.test.mjs
 ```
@@ -53,7 +58,7 @@ egern-modules/
 >
 > **签到模块随机时间规范（方案 A，永久默认）**：所有现有及新增每日签到模块统一采用「时间窗口 + 每日随机目标时间 + 秒级抖动」策略：默认 `CHECKIN_CRON: "*/5 8-10 * * *"`，声明 `<PREFIX>_RANDOM_SCHEDULE`（默认 `true`）与 `<PREFIX>_RANDOM_WINDOW`（默认 `"08-11"`）；每日首次触发生成当天随机时间点并附带 `0–14` 秒随机抖动，今日已签或未到点时毫秒级跳过，同时在网页状态页与小组件展示「今日计划 HH:MM 签到」。小组件采用自适应刷新：**今日已签后当日不再刷新（次日 UTC+8 `00:05` 自动刷新恢复待签状态）**，随机窗口开始前等待至窗口开始后 5 分钟刷新，窗口内每 10 分钟刷新一次，窗口结束后仍未签则每 30 分钟刷新一次。
 >
-> **跨设备授权同步（Davflare，全模块可选）**：全部 7 个模块（含「每日签到总览」）均支持填写授权码（`CHECKIN_HUB_SYNC_CODE` / `HETUNE_SYNC_CODE` / `HUAZHU_SYNC_CODE` / `JD_SYNC_CODE` / `TAOBAO_SYNC_CODE` / `YJB_SYNC_CODE` / `SYNC_CODE`，对应 `*_SYNC_URL` / `SYNC_URL` 默认指向 `https://davflare.anixuan.org`）启用多设备数据同步。在自建 Davflare 的「Egern 同步」（`#/egern`）页面生成授权码后填入各设备即可；**留空或授权未通过时保持纯本地 `ctx.storage` 模式**。
+> **跨设备授权同步（Davflare，全模块可选）**：全部 8 个模块（含「每日签到总览」）均支持填写授权码（`CHECKIN_HUB_SYNC_CODE` / `HETUNE_SYNC_CODE` / `HUAZHU_SYNC_CODE` / `JD_SYNC_CODE` / `PDD_SYNC_CODE` / `TAOBAO_SYNC_CODE` / `YJB_SYNC_CODE` / `SYNC_CODE`，对应 `*_SYNC_URL` / `SYNC_URL` 默认指向 `https://davflare.anixuan.org`）启用多设备数据同步。在自建 Davflare 的「Egern 同步」（`#/egern`）页面生成授权码后填入各设备即可；**留空或授权未通过时保持纯本地 `ctx.storage` 模式**。
 
 ---
 
@@ -61,11 +66,12 @@ egern-modules/
 
 | 模块名称 | 标识 (`slug`) | 类型 | 功能简介 | 远程导入链接（在 Egern 中单独添加） | 详细文档 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **每日签到总览** | `checkin-hub` | 小组件 (`generic` + `widgets`) | 无需 MITM，只读汇总河图、华住会、京东、淘宝红包全部签到状态、计划时间与余额摘要，支持本地与 Davflare 授权码跨设备同步 | [`checkin-hub.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.yaml) | [查看文档](./modules/checkin-hub/README.md) |
+| **每日签到总览** | `checkin-hub` | 小组件 (`generic` + `widgets`) | 无需 MITM，只读汇总河图、华住会、京东、拼多多、淘宝红包全部签到状态、计划时间与余额摘要，支持本地与 Davflare 授权码跨设备同步 | [`checkin-hub.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.yaml) | [查看文档](./modules/checkin-hub/README.md) |
 | **实时汇率** | `exchange-rate` | 小组件 + 定时提醒 (`generic` + `schedule` + `widgets`) | 多免费免密钥数据源实时汇率看板，支持自适应尺寸/列数、等宽对齐、自定义基准货币、离线缓存回退与近 N 天新高/新低提醒 | [`exchange-rate.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.yaml) | [查看文档](./modules/exchange-rate/README.md) |
 | **河图每日签到** | `hetune-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获 `hetune.top` 登录 Cookie、Bearer 访问令牌与刷新令牌，并按 Cron 每日自动执行签到 | [`hetune-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-checkin/hetune-checkin.yaml) | [查看文档](./modules/hetune-checkin/README.md) |
 | **华住会每日签到** | `huazhu-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获华住会微信小程序 `appgw.huazhu.com` 的 `userToken` Cookie 与 `deviceToken`，支持预检、每日 Cron 自动签到、网页控制页与状态小组件 | [`huazhu-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/huazhu-checkin/huazhu-checkin.yaml) | [查看文档](./modules/huazhu-checkin/README.md) |
 | **京东每日签到** | `jd-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获京东 `api.m.jd.com` 的 `pt_key`/`pt_pin`，免 `h5st` 自动完成京豆 + 权益中心每日签到与余额查询，支持随机时间窗口、网页控制页与状态小组件 | [`jd-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/jd-checkin.yaml) | [查看文档](./modules/jd-checkin/README.md) |
+| **拼多多每日签到** | `pdd-checkin` | MITM + 定时签到 (`http_request` / `schedule` / `generic`) | 自动捕获拼多多 `PDDAccessToken`/`pdd_user_id`/`ETag` 与消费券入口参数，自动完成百亿补贴会员打卡与消费券点亮，支持随机时间窗口、网页控制页与状态小组件 | [`pdd-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin/pdd-checkin.yaml) | [查看文档](./modules/pdd-checkin/README.md) |
 | **淘宝红包每日签到** | `taobao-hbqd-checkin` | MITM + 定时签到 (`http_request` / `http_response` / `schedule` / `generic`) | 自动捕获淘宝红包签到完整 Cookie，通过纯 JS H5 MTOP MD5 签名与 `_m_h5_tk` 自动续签每日签到，提供网页控制页与状态小组件 | [`taobao-hbqd-checkin.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.yaml) | [查看文档](./modules/taobao-hbqd-checkin/README.md) |
 | **养基宝持仓** | `yjb-fund` | 小组件 (`generic` + `widgets`) | 在桌面/锁屏小组件展示养基宝全部可用基金持仓、当日涨幅金额与涨跌幅、开休市状态及 Token 鉴权状态 | [`yjb-fund.yaml`](https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.yaml) | [查看文档](./modules/yjb-fund/README.md) |
 
@@ -81,7 +87,7 @@ egern-modules/
 https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.yaml
 ```
 
-- 适用场景：一个桌面 / 锁屏小组件集中查看全部 4 个签到模块的今日状态（`4/4 已签` / `计划 HH:MM` / `异常`）与余额摘要。
+- 适用场景：一个桌面 / 锁屏小组件集中查看全部 5 个签到模块的今日状态（`5/5 已签` / `计划 HH:MM` / `异常`）与余额摘要。
 - 主要功能：无需 MITM，只读本机 `ctx.storage`，可选填入 `CHECKIN_HUB_SYNC_CODE` 从 Davflare 跨设备汇总；全部已签后当日不再刷新（次日 UTC+8 `00:05` 自动恢复）。
 - 完整参数见：[modules/checkin-hub/README.md](./modules/checkin-hub/README.md)
 
@@ -127,7 +133,17 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/
 - 主要功能：自动捕获 `pt_key` 与 `pt_pin`，免 `h5st` 调用 `bff_rightsCenter_interaction`（京豆签到）、`bff_rights_center_index_sign`（权益中心签到）与 `bff_rightsCenter_userInfo`（余额查询）；默认开启随机时间窗口签到（`*/5 8-10 * * *` + `08-11` 随机选点与 `0–14` 秒抖动）；提供 `https://api.m.jd.com/__egern/status` 与 `/checkin` 网页控制页及桌面状态小组件。
 - 使用步骤、环境变量与安全说明见：[modules/jd-checkin/README.md](./modules/jd-checkin/README.md)
 
-### 5. 淘宝红包每日签到 (`taobao-hbqd-checkin`)
+### 5. 拼多多每日签到 (`pdd-checkin`)
+
+```text
+https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin/pdd-checkin.yaml
+```
+
+- 适用场景：拼多多 App 百亿补贴会员打卡与消费券点亮每日自动任务（需开启并信任 `m.pinduoduo.net`、`api.pinduoduo.com` 与 `mobile.yangkeduo.com` 的 Egern MITM 证书）。
+- 主要功能：自动捕获 `PDDAccessToken`、`pdd_user_id`、`ETag`、可选 `anti-token` 及消费券入口参数（支持从 `brand_activity_subsidy.html` 自动刷新 `encrypt_access_from`）；默认开启随机时间窗口签到（`*/5 8-10 * * *` + `08-11` 随机选点与 `0–14` 秒抖动）；提供 `https://m.pinduoduo.net/__egern/status` 与 `/checkin` 网页控制页及桌面状态小组件。
+- 使用步骤、环境变量与安全说明见：[modules/pdd-checkin/README.md](./modules/pdd-checkin/README.md)
+
+### 6. 淘宝红包每日签到 (`taobao-hbqd-checkin`)
 
 ```text
 https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd-checkin/taobao-hbqd-checkin.yaml
@@ -137,7 +153,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd
 - 主要功能：自动合并捕获多段 HTTP/2 Cookie 与页面参数，内置纯 JS RFC 1321 MD5 实现通过 H5 MTOP 接口（`appKey=12574478`）自动刷新 `_m_h5_tk` 并完成 `mtop.taobao.irises.hbqd.majorpage/1.0/` 签到；默认开启随机时间窗口签到（`*/5 8-10 * * *` + `08-11` 随机选点与 `0–14` 秒抖动）；提供 `https://h5api.m.taobao.com/__egern/status` 与 `/checkin` 网页控制页及桌面状态小组件。
 - 使用步骤、环境变量与风控说明见：[modules/taobao-hbqd-checkin/README.md](./modules/taobao-hbqd-checkin/README.md)
 
-### 6. 养基宝持仓 (`yjb-fund`)
+### 7. 养基宝持仓 (`yjb-fund`)
 
 > 从原独立仓库 `Yaniuan/egern-yjb-widget` 迁移而来，保持独立模块结构。
 
@@ -156,7 +172,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yj
 需要 Node.js 20+（本仓库在 Node.js `v24.23.0` 验证）：
 
 ```bash
-npm run check                                 # 检查全部 7 个模块脚本语法
+npm run check                                 # 检查全部 8 个模块脚本语法
 npm test                                      # 运行全部模块单元测试、清单校验与在线冒烟测试
 node modules/yjb-fund/scripts/preview.mjs --check   # 校验养基宝 77 组 DSL 预览渲染
 ```

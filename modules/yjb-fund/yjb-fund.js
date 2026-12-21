@@ -2964,6 +2964,9 @@ function buildPublicSnapshot(data) {
     isExpired: Boolean(data.isExpired),
     refetchFailed: Boolean(data.refetchFailed),
     hasCache: Boolean(data.hasCache),
+    dataDate: Number.isFinite(data.lastSuccessAt)
+      ? new Date(data.lastSuccessAt + 8 * 3600 * 1000).toISOString().slice(0, 10)
+      : '--',
     updatedAt: data.updatedAt || '--',
     lastSuccessAt: Number.isFinite(data.lastSuccessAt) ? data.lastSuccessAt : null,
     expiresAt: Number.isFinite(data.expiresAt) ? data.expiresAt : null,
@@ -3047,6 +3050,7 @@ function renderWebPage(title, snapshot, actionMode = 'status') {
     ${banner}
     <div class="row"><span class="k">状态</span><span class="v">${escapeHtml(snapshot.statusLabel)}${isExpired ? '（已过期）' : ''}</span></div>
     <div class="row"><span class="k">数据来源</span><span class="v">${snapshot.fromCache ? '本地缓存' : (snapshot.hasCache ? '本次抓取' : '无数据')}</span></div>
+    <div class="row"><span class="k">数据日期</span><span class="v mono">${escapeHtml(snapshot.dataDate || '--')}</span></div>
     <div class="row"><span class="k">上次更新时间</span><span class="v mono">${escapeHtml(snapshot.updatedAt)}</span></div>
     <div class="row"><span class="k">有效期至</span><span class="v mono">${escapeHtml(snapshot.expiresAtText)}</span></div>
     <div class="row"><span class="k">当日汇总</span><span class="v mono">${escapeHtml(snapshot.summaryAmount ?? '--')}</span></div>

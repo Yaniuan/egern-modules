@@ -1342,6 +1342,7 @@ function renderHtmlPage(title, statusData, actionResult = null) {
     <h1>${escapeHtml(title)}</h1>
     ${banner}
     <div class="row"><span class="k">数据状态</span><span class="v ${statusData.badgeTone}">${escapeHtml(statusData.validityLabel)}</span></div>
+    <div class="row"><span class="k">数据日期</span><span class="v">${escapeHtml(statusData.lastSuccess?.date || '暂无')}</span></div>
     <div class="row"><span class="k">登录态</span><span class="v ${toneClass}">${escapeHtml(statusData.authStatus)}</span></div>
     <div class="row"><span class="k">京豆余额</span><span class="v">${escapeHtml(statusData.balanceSummary)}</span></div>
     <div class="row"><span class="k">签到计划</span><span class="v">${escapeHtml(planText)}</span></div>

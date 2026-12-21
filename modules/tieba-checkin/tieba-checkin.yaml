@@ -1,0 +1,103 @@
+name: "百度贴吧签到"
+description: "捕获百度贴吧 BDUSS 登录态，按随机时间窗口自动批量签到全部关注贴吧"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/tieba-checkin/README.md"
+icon: "bubble.left.and.text.bubble.right"
+compat_arguments:
+  CHECKIN_CRON: "*/5 8-10 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–10:55 每 5 分钟轻检一次，配合随机时间窗口每天随机选点执行一次。"
+env_schema:
+  TIEBA_CAPTURE:
+    name: "自动抓取登录信息"
+    default_value: "true"
+    options: ["true", "false"]
+  TIEBA_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    default_value: "true"
+    options: ["true", "false"]
+  TIEBA_CHECKIN_ENABLED:
+    name: "每日自动签到"
+    default_value: "true"
+    options: ["true", "false"]
+  TIEBA_CHECKIN_NOTIFY:
+    name: "签到结果通知"
+    default_value: "true"
+    options: ["true", "false"]
+  TIEBA_RANDOM_SCHEDULE:
+    name: "随机时间签到"
+    default_value: "true"
+    options: ["true", "false"]
+  TIEBA_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    default_value: "08-11"
+  TIEBA_BDUSS:
+    name: "备用贴吧 BDUSS（可选）"
+    description: "仅在本机 Env 填写 BDUSS 值或包含 BDUSS=... 的完整 Cookie。"
+  TIEBA_POLICY:
+    name: "请求策略组（可选）"
+  TIEBA_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+  TIEBA_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    default_value: "https://davflare.anixuan.org"
+mitm:
+  hostnames:
+    - "tieba.baidu.com"
+scriptings:
+  - http_request:
+      name: "贴吧 · 网页触发立即签到"
+      match: "^https://tieba\\.baidu\\.com/__egern/checkin(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/tieba-checkin/tieba-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 120
+  - http_request:
+      name: "贴吧 · 网页查看状态"
+      match: "^https://tieba\\.baidu\\.com/__egern/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/tieba-checkin/tieba-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "贴吧 · 捕获登录请求"
+      match: "^https://tieba\\.baidu\\.com/(?!__egern/)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/tieba-checkin/tieba-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      timeout: 10
+  - schedule:
+      name: "贴吧 · 每日签到"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/tieba-checkin/tieba-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "checkin"
+      timeout: 120
+  - generic:
+      name: "贴吧 · 登录态与签到状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/tieba-checkin/tieba-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "贴吧 · 立即签到"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/tieba-checkin/tieba-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "checkin-manual"
+      timeout: 120
+  - generic:
+      name: "贴吧 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/tieba-checkin/tieba-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "贴吧签到状态"
+    script_name: "贴吧 · 登录态与签到状态"

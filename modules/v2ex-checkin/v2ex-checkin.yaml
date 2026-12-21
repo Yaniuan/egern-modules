@@ -1,0 +1,106 @@
+name: "V2EX每日签到"
+description: "捕获 V2EX A2 登录态 Cookie，按随机时间窗口自动完成每日登录铜币领取"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/v2ex-checkin/README.md"
+icon: "v.circle"
+compat_arguments:
+  CHECKIN_CRON: "*/5 8-10 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–10:55 每 5 分钟轻检一次，配合随机时间窗口每天随机选点执行一次。"
+env_schema:
+  V2EX_CAPTURE:
+    name: "自动抓取登录信息"
+    description: "访问 v2ex.com 时自动捕获 A2 等 Cookie。"
+    default_value: "true"
+    options: ["true", "false"]
+  V2EX_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    default_value: "true"
+    options: ["true", "false"]
+  V2EX_CHECKIN_ENABLED:
+    name: "每日自动签到"
+    default_value: "true"
+    options: ["true", "false"]
+  V2EX_CHECKIN_NOTIFY:
+    name: "签到结果通知"
+    default_value: "true"
+    options: ["true", "false"]
+  V2EX_RANDOM_SCHEDULE:
+    name: "随机时间签到"
+    default_value: "true"
+    options: ["true", "false"]
+  V2EX_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    default_value: "08-11"
+  V2EX_COOKIE:
+    name: "备用 V2EX Cookie（可选）"
+    description: "仅在本机 Env 填写完整 Cookie（含 A2）。"
+  V2EX_POLICY:
+    name: "请求策略组（可选）"
+    description: "填写访问 www.v2ex.com 所使用的 Egern 策略组名称；留空使用默认策略。"
+  V2EX_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+    description: "填写 Davflare「Egern 同步」授权码以启用跨设备同步；留空仅本地使用。"
+  V2EX_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    default_value: "https://davflare.anixuan.org"
+mitm:
+  hostnames:
+    - "www.v2ex.com"
+scriptings:
+  - http_request:
+      name: "V2EX · 网页触发立即签到"
+      match: "^https://www\\.v2ex\\.com/__egern/checkin(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 30
+  - http_request:
+      name: "V2EX · 网页查看状态"
+      match: "^https://www\\.v2ex\\.com/__egern/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "V2EX · 捕获登录请求"
+      match: "^https://www\\.v2ex\\.com/(?!__egern/)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      timeout: 10
+  - schedule:
+      name: "V2EX · 每日签到"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "checkin"
+      timeout: 30
+  - generic:
+      name: "V2EX · 登录态与签到状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "V2EX · 立即签到"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "checkin-manual"
+      timeout: 30
+  - generic:
+      name: "V2EX · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "V2EX签到状态"
+    script_name: "V2EX · 登录态与签到状态"

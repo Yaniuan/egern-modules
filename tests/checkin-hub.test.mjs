@@ -82,7 +82,7 @@ test('checkin-hub manifest follows repo conventions and is zero-MITM pure JS', (
   assert.doesNotMatch(jsText, /require\s*\(/);
 });
 
-test('local-only mode aggregates all 5 checkin modules with 0 HTTP calls, zero flex, and zero secret leaks', async () => {
+test('local-only mode aggregates all 10 checkin modules with 0 HTTP calls, zero flex, and zero secret leaks', async () => {
   const nowMs = Date.parse('2026-12-20T09:30:00+08:00');
   const todayIso = new Date(nowMs - 60_000).toISOString();
   const storage = createStorage({
@@ -101,6 +101,21 @@ test('local-only mode aggregates all 5 checkin modules with 0 HTTP calls, zero f
     'taobao.hbqd.cookies': { cookie2: 'secret-tb-c2', sgcookie: 'secret-tb-sg' },
     'taobao.hbqd.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: '今日签到成功' },
     'taobao.hbqd.last_stats': { amount: 39200, cashValue: '3.92' },
+    'bili.cookies': { SESSDATA: 'secret-bili-s', bili_jct: 'secret-bili-j' },
+    'bili.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: 'Lv6' },
+    'bili.last_stats': { level: 6, money: 500 },
+    'tieba.bduss': 'secret-tieba-b',
+    'tieba.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: 'ok' },
+    'tieba.last_stats': { total: 5, signed: 2, already: 3 },
+    'v2ex.cookies': { A2: 'secret-v2-a2' },
+    'v2ex.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: 'ok' },
+    'v2ex.last_stats': { days: 10 },
+    'weibo.params': { gsid: 'secret-wb-g' },
+    'weibo.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: 'ok' },
+    'weibo.last_stats': { total: 4, signed: 1, already: 3 },
+    'cloud189.access_token': 'secret-c189-at',
+    'cloud189.last_success': { at: todayIso, date: '2026-12-20', ok: true, message: '个人 +120M' },
+    'cloud189.last_stats': { bonusMb: 120, usedBytes: 1024, totalBytes: 100 * 1024 * 1024 * 1024 },
   });
 
   let httpCalls = 0;
@@ -114,16 +129,16 @@ test('local-only mode aggregates all 5 checkin modules with 0 HTTP calls, zero f
   assert.equal(httpCalls, 0);
   assert.equal(snap.syncStatus, 'disabled');
   assert.equal(snap.allDone, true);
-  assert.equal(snap.checkedInCount, 5);
-  assert.equal(snap.totalCount, 5);
-  assert.equal(snap.validDataCount, 5);
-  assert.equal(snap.dataStatusLabel, '数据有效');
+  assert.equal(snap.checkedInCount, 10);
+  assert.equal(snap.totalCount, 10);
+  assert.equal(snap.validDataCount, 10);
+  assert.equal(snap.dataStatusLabel, '凭据有效');
   assert.equal(snap.dataStatusTone, 'ok');
   for (const item of snap.items) {
     assert.equal(item.dataStatus, 'valid');
     assert.equal(item.dataStatusLabel, '有效');
   }
-  assert.equal(snap.badgeLabel, '5/5 已签');
+  assert.equal(snap.badgeLabel, '10/10 已签');
   assert.equal(snap.badgeTone, 'ok');
   assert.equal(computeHubRefreshAfter(nowMs, snap), new Date('2026-12-21T00:05:00+08:00').toISOString());
 
@@ -140,19 +155,21 @@ test('local-only mode aggregates all 5 checkin modules with 0 HTTP calls, zero f
     assert.equal(widget.type, 'widget');
     assertNoFlex(widget);
     const json = JSON.stringify(widget);
-    assert.doesNotMatch(json, /secret-hetune-tok|secret-hz-tok|secret-jd-key|secret-pdd-tok|secret-tb-c2/);
+    assert.doesNotMatch(json, /secret-hetune-tok|secret-hz-tok|secret-jd-key|secret-pdd-tok|secret-tb-c2|secret-c189-at/);
     if (family === 'systemMedium' || family === 'systemLarge') {
       assert.match(json, /河图/);
       assert.match(json, /华住会/);
       assert.match(json, /京东/);
       assert.match(json, /拼多多/);
       assert.match(json, /淘宝红包/);
+      assert.match(json, /天翼云盘/);
+      assert.match(json, /\+120M/);
       assert.match(json, /39200元宝/);
       assert.match(json, /350京豆/);
       assert.match(json, /180积分/);
       assert.match(json, /120积分/);
       assert.match(json, /\$0\.42/);
-      assert.match(json, /数据有效/);
+      assert.match(json, /凭据有效/);
       // 校验固定列宽对齐（名称 / 数据状态 / 签到状态列宽在所有行完全一致）
       const rows = widget.children[1].children;
       const expectedWidths = family === 'systemLarge' ? [62, 52, 58] : [54, 42, 48];
@@ -212,6 +229,11 @@ test('Davflare auth-code cross-device mode aggregates 5 modules onto isolated em
       meta: { hasAuth: true },
       data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '今日签到成功' }, lastStats: { amount: 40000, cashValue: '4.00' }, cookies: { cookie2: 'never-leak-tb' } },
     },
+    'bili-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, lastStats: { level: 6, money: 500 } } },
+    'tieba-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, lastStats: { total: 5, signed: 5 } } },
+    'v2ex-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, lastStats: { days: 10 } } },
+    'weibo-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, lastStats: { total: 3, signed: 3 } } },
+    'cloud189-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '个人 +100M' }, lastStats: { bonusMb: 100, usedBytes: 0, totalBytes: 2 * 1024 ** 4 }, tokens: { accessToken: 'never-leak-c189' } } },
   };
 
   let fetchedModules = [];
@@ -240,9 +262,9 @@ test('Davflare auth-code cross-device mode aggregates 5 modules onto isolated em
     http: mockHttp,
   }, nowMs);
 
-  assert.equal(fetchedModules.length, 5);
+  assert.equal(fetchedModules.length, 10);
   const json = JSON.stringify(widget);
-  assert.match(json, /5\/5 已签/);
+  assert.match(json, /10\/10 已签/);
   assert.match(json, /Davflare 已同步/);
   assert.doesNotMatch(json, /never-leak-|egc_hub_test_code_999/);
   assert.equal(widget.refreshAfter, new Date('2026-12-21T00:05:00+08:00').toISOString());
@@ -301,7 +323,7 @@ test('syncStatus distinguishes disabled, empty (404), error (500/network), unaut
 
 test('mixed states, subset filtering via CHECKIN_HUB_MODULES, and adaptive refreshAfter before/in/after window', async () => {
   assert.deepEqual(parseEnabledModules('jd-checkin, unknown-mod, taobao-hbqd-checkin'), ['jd-checkin', 'taobao-hbqd-checkin']);
-  assert.equal(parseEnabledModules('').length, 5);
+  assert.equal(parseEnabledModules('').length, 10);
 
   const nowMs = Date.parse('2026-12-20T09:00:00+08:00');
   const storage = createStorage({
@@ -319,27 +341,67 @@ test('mixed states, subset filtering via CHECKIN_HUB_MODULES, and adaptive refre
   assert.equal(snap.checkedInCount, 0);
   assert.equal(snap.failedCount, 1);
   assert.equal(snap.badgeTone, 'error');
-  assert.equal(snap.dataStatusLabel, '数据异常');
-  assert.equal(snap.items[0].dataStatusLabel, '待抓取');
+  assert.equal(snap.dataStatusLabel, '凭据有效');
+  assert.equal(snap.items[0].dataStatusLabel, '有效');
   assert.equal(snap.items[0].shortStatus, '09:45');
-  assert.equal(snap.items[1].dataStatusLabel, '待抓取');
-  assert.equal(snap.items[1].dataStatusCompact, '失败');
+  assert.equal(snap.items[1].dataStatusLabel, '有效');
+  assert.equal(snap.items[1].dataStatusCompact, '有效');
   assert.equal(snap.items[1].shortStatus, '异常');
 
-  // 校验过期状态展示
-  const expiredSnap = await loadHubSnapshot({
+  // 跨日后 Cookie 仍有效：凭据列保持绿色“有效”，签到列显示“待签”
+  const rolloverSnap = await loadHubSnapshot({
     env: { CHECKIN_HUB_MODULES: 'jd-checkin' },
     storage: createStorage({
       'jd.cookies': { pt_key: 'k', pt_pin: 'p' },
       'jd.last_success': { at: new Date(nowMs - 24 * 3600 * 1000).toISOString(), date: '2026-12-19', ok: true, message: '昨日成功' },
     }),
   }, nowMs);
-  assert.equal(expiredSnap.dataStatusLabel, '昨日数据 · 待签');
-  assert.equal(expiredSnap.items[0].dataStatus, 'expired');
-  assert.equal(expiredSnap.items[0].dataStatusLabel, '昨日数据');
-  assert.equal(expiredSnap.items[0].dataStatusCompact, '昨日');
-  assert.equal(expiredSnap.items[0].shortStatus, '待签');
-  assert.notEqual(expiredSnap.items[0].dataStatusLabel, expiredSnap.items[0].shortStatus);
+  assert.equal(rolloverSnap.dataStatusLabel, '凭据有效');
+  assert.equal(rolloverSnap.dataStatusTone, 'ok');
+  assert.equal(rolloverSnap.items[0].dataStatus, 'valid');
+  assert.equal(rolloverSnap.items[0].dataStatusLabel, '有效');
+  assert.equal(rolloverSnap.items[0].dataStatusCompact, '有效');
+  assert.equal(rolloverSnap.items[0].authExpired, false);
+  assert.equal(rolloverSnap.items[0].shortStatus, '待签');
+
+  // 凭据真实失效（auth_expired）：显示“凭据失效 / 已失效”
+  const expiredAuthSnap = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin' },
+    storage: createStorage({
+      'jd.cookies': { pt_key: 'k', pt_pin: 'p' },
+      'jd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-20', ok: false, status: 'auth_expired', message: '登录态已过期' },
+    }),
+  }, nowMs);
+  assert.equal(expiredAuthSnap.dataStatusLabel, '凭据失效');
+  assert.equal(expiredAuthSnap.dataStatusTone, 'error');
+  assert.equal(expiredAuthSnap.items[0].dataStatus, 'expired');
+  assert.equal(expiredAuthSnap.items[0].dataStatusLabel, '已失效');
+  assert.equal(expiredAuthSnap.items[0].shortStatus, '已失效');
+  assert.equal(expiredAuthSnap.items[0].authExpired, true);
+
+  // 重新抓到 Cookie（auth_updated_at 新于失败时间）：恢复为“有效”
+  const recoveredSnap = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin' },
+    storage: createStorage({
+      'jd.cookies': { pt_key: 'k-new', pt_pin: 'p' },
+      'jd.auth_updated_at': new Date(nowMs).toISOString(),
+      'jd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-20', ok: false, status: 'auth_expired', message: '登录态已过期' },
+    }),
+  }, nowMs);
+  assert.equal(recoveredSnap.dataStatusLabel, '凭据有效');
+  assert.equal(recoveredSnap.items[0].dataStatusLabel, '有效');
+  assert.equal(recoveredSnap.items[0].authExpired, false);
+  assert.equal(recoveredSnap.items[0].shortStatus, '异常');
+
+  // 未捕获凭据：显示“未捕获”
+  const missingSnap = await loadHubSnapshot({
+    env: { CHECKIN_HUB_MODULES: 'jd-checkin' },
+    storage: createStorage(),
+  }, nowMs);
+  assert.equal(missingSnap.dataStatusLabel, '未捕获');
+  assert.equal(missingSnap.items[0].dataStatus, 'missing');
+  assert.equal(missingSnap.items[0].dataStatusLabel, '未捕获');
+  assert.equal(missingSnap.items[0].shortStatus, '未登录');
 
   assert.equal(computeHubRefreshAfter(Date.parse('2026-12-20T01:00:00+08:00'), snap), new Date('2026-12-20T08:05:00+08:00').toISOString());
   assert.equal(computeHubRefreshAfter(nowMs, snap), new Date('2026-12-20T09:10:00+08:00').toISOString());
@@ -363,6 +425,11 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       'jd-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '京豆 +1' }, lastStats: { jingBeans: 50 }, hasAuth: true },
       'pdd-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '已签' }, lastStats: { point: 90 }, hasAuth: true },
       'taobao-hbqd-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '已签' }, lastStats: { amount: 1000 }, hasAuth: true },
+      'bili-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
+      'tieba-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
+      'v2ex-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
+      'weibo-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
+      'cloud189-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
     },
   });
   let getCount = 0;
@@ -373,7 +440,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
   }, nowMs);
   assert.equal(getCount, 0);
   assert.equal(fullCachedSnap.syncStatus, 'synced');
-  assert.equal(fullCachedSnap.checkedInCount, 5);
+  assert.equal(fullCachedSnap.checkedInCount, 10);
 
   // 2) 部分模块命中今日有效 remote_cache、其余返回 404 时，仅拉取缺失模块且整体保持 synced
   const partialStorage = createStorage({
@@ -392,7 +459,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       },
     },
   }, nowMs);
-  assert.deepEqual(requested.sort(), ['huazhu-checkin', 'jd-checkin', 'pdd-checkin', 'taobao-hbqd-checkin']);
+  assert.deepEqual(requested.sort(), ['bili-checkin', 'cloud189-checkin', 'huazhu-checkin', 'jd-checkin', 'pdd-checkin', 'taobao-hbqd-checkin', 'tieba-checkin', 'v2ex-checkin', 'weibo-checkin']);
   assert.equal(partialSnap.syncStatus, 'synced');
 
   // 3) null/空字符串统计不误显示为 0 或 null；远端回显的授权码会被脱敏
@@ -479,15 +546,16 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   }, nowMs);
   assert.equal(htmlRes.status, 200);
   assert.equal(htmlRes.headers['Content-Type'], 'text/html; charset=utf-8');
-  assert.match(htmlRes.body, /5\/5 已签/);
+  assert.match(htmlRes.body, /10\/10 已签/);
   assert.match(htmlRes.body, /Davflare 已同步/);
   assert.match(htmlRes.body, /2026-12-21 10:19:25/);
   assert.match(htmlRes.body, /https:\/\/m\.pinduoduo\.net\/__egern\/checkin/);
   assert.match(htmlRes.body, /https:\/\/h5api\.m\.taobao\.com\/__egern\/checkin/);
+  assert.match(htmlRes.body, /https:\/\/cloud\.189\.cn\/__egern\/checkin/);
   assert.doesNotMatch(htmlRes.body, /secret-ht-tok|never-leak-cookie|egc_hub_web_secret_888/);
-  assert.equal(getCount, 4);
+  assert.equal(getCount, 9);
 
-  // /refresh forces re-fetch of all 5 modules including locally valid hetune
+  // /refresh forces re-fetch of all 10 modules including locally valid hetune
   const savedDateNow = Date.now;
   let jsonRefresh;
   Date.now = () => nowMs;
@@ -504,7 +572,7 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   }
   assert.equal(jsonRefresh.headers['Content-Type'], 'application/json; charset=utf-8');
   const parsed = JSON.parse(jsonRefresh.body);
-  assert.equal(parsed.checkedInCount, 5);
+  assert.equal(parsed.checkedInCount, 10);
   assert.match(parsed.updatedDateTimeSeconds, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
-  assert.equal(getCount, 9);
+  assert.equal(getCount, 19);
 });

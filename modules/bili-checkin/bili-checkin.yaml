@@ -1,0 +1,109 @@
+name: "B站每日任务"
+description: "捕获 B站 Cookie，按随机时间窗口自动完成观看/分享/直播签到/漫画签到/银瓜子换硬币（可选投币）"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/bili-checkin/README.md"
+icon: "play.tv"
+compat_arguments:
+  CHECKIN_CRON: "*/5 8-10 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–10:55 每 5 分钟轻检一次，配合随机时间窗口每天随机选点执行一次。"
+env_schema:
+  BILI_CAPTURE:
+    name: "自动抓取登录信息"
+    default_value: "true"
+    options: ["true", "false"]
+  BILI_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    default_value: "true"
+    options: ["true", "false"]
+  BILI_CHECKIN_ENABLED:
+    name: "每日自动任务"
+    default_value: "true"
+    options: ["true", "false"]
+  BILI_CHECKIN_NOTIFY:
+    name: "任务结果通知"
+    default_value: "true"
+    options: ["true", "false"]
+  BILI_COIN_NUM:
+    name: "每日投币数量（0-5）"
+    description: "默认 0（不自动消费硬币）；填 1–5 可自动投币获取经验。"
+    default_value: "0"
+  BILI_RANDOM_SCHEDULE:
+    name: "随机时间执行"
+    default_value: "true"
+    options: ["true", "false"]
+  BILI_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    default_value: "08-11"
+  BILI_COOKIE:
+    name: "备用 B站 Cookie（可选）"
+    description: "填写含 SESSDATA 与 bili_jct 的完整 Cookie（仅本机 Env）。"
+  BILI_POLICY:
+    name: "请求策略组（可选）"
+  BILI_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+  BILI_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    default_value: "https://davflare.anixuan.org"
+mitm:
+  hostnames:
+    - "api.bilibili.com"
+    - "api.live.bilibili.com"
+    - "manga.bilibili.com"
+scriptings:
+  - http_request:
+      name: "B站 · 网页触发立即执行"
+      match: "^https://api\\.bilibili\\.com/__egern/checkin(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 60
+  - http_request:
+      name: "B站 · 网页查看状态"
+      match: "^https://api\\.bilibili\\.com/__egern/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "B站 · 捕获登录请求"
+      match: "^https://(?:api\\.bilibili\\.com/(?!__egern/)|api\\.live\\.bilibili\\.com/|manga\\.bilibili\\.com/)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      timeout: 10
+  - schedule:
+      name: "B站 · 每日任务"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "checkin"
+      timeout: 60
+  - generic:
+      name: "B站 · 登录态与签到状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "B站 · 立即执行"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "checkin-manual"
+      timeout: 60
+  - generic:
+      name: "B站 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/bili-checkin/bili-checkin.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "B站签到状态"
+    script_name: "B站 · 登录态与签到状态"

@@ -1,0 +1,177 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import cloud189Main, {
+  captureRequest,
+  captureResponse,
+  checkin,
+  runScheduledCheckin,
+  buildStatusWidget,
+  inspectDailyCacheValidity,
+} from '../modules/cloud189-checkin/cloud189-checkin.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const createStorage = (init = {}) => {
+  const m = new Map(Object.entries(init));
+  return {
+    get: (k) => (m.has(k) ? m.get(k) : null),
+    set: (k, v) => m.set(k, v),
+    getJSON: (k) => (m.has(k) ? (typeof m.get(k) === 'string' ? JSON.parse(m.get(k)) : structuredClone(m.get(k))) : null),
+    setJSON: (k, v) => m.set(k, structuredClone(v)),
+  };
+};
+const assertNoFlex = (n) => {
+  assert.equal(n.flex, undefined);
+  if (Array.isArray(n.children)) n.children.forEach(assertNoFlex);
+};
+
+test('cloud189-checkin manifest follows repo conventions and is pure ESM JS', () => {
+  const yaml = fs.readFileSync(path.join(REPO_ROOT, 'modules/cloud189-checkin/cloud189-checkin.yaml'), 'utf8');
+  const js = fs.readFileSync(path.join(REPO_ROOT, 'modules/cloud189-checkin/cloud189-checkin.js'), 'utf8');
+  assert.match(yaml, /^name:\s*"?天翼云盘自动签到"?$/m);
+  assert.match(yaml, /^author:\s*"?Yaniuan"?$/m);
+  assert.match(yaml, /CHECKIN_CRON:\s*"\*\/5 8-10 \* \* \*"/);
+  assert.match(yaml, /CLOUD189_RANDOM_SCHEDULE:/);
+  assert.match(yaml, /CLOUD189_RANDOM_WINDOW:/);
+  assert.match(yaml, /CLOUD189_SYNC_CODE:/);
+  assert.match(yaml, /cloud\.189\.cn/);
+  assert.match(yaml, /api\.cloud\.189\.cn/);
+  assert.match(yaml, /open\.e\.189\.cn/);
+  assert.equal([...yaml.matchAll(/script_url:/g)].length, 8);
+  assert.doesNotMatch(js, /from\s+['"]node:|require\s*\(/);
+});
+
+test('cloud189-checkin captures tokens, auto-refreshes accessToken, signs personal+family, renders 7-family widgets & HTML without leaking secrets', async () => {
+  const storage = createStorage();
+  await captureRequest({
+    env: {},
+    storage,
+    request: { url: 'https://api.cloud.189.cn/getSessionForPC.action?accessToken=expired_at_secret' },
+  });
+  await captureResponse({
+    env: {},
+    storage,
+    request: { url: 'https://open.e.189.cn/api/oauth2/refreshToken.do' },
+    response: { text: async () => JSON.stringify({ refreshToken: 'rt_secret_123' }) },
+  });
+  assert.equal(storage.get('cloud189.access_token'), 'expired_at_secret');
+  assert.equal(storage.get('cloud189.refresh_token'), 'rt_secret_123');
+
+  const nowMs = Date.parse('2026-12-22T09:15:30+08:00');
+  const calls = [];
+  const mockHttp = {
+    async get(url) {
+      calls.push(`GET ${url}`);
+      if (url.includes('getSessionForPC.action')) {
+        if (url.includes('accessToken=fresh_at_secret')) {
+          return { status: 200, text: async () => JSON.stringify({ sessionKey: 'sk_secret_456' }) };
+        }
+        return { status: 200, text: async () => JSON.stringify({ res_code: 'InvalidAccessToken', res_message: 'expired' }) };
+      }
+      if (url.includes('getUserSizeInfo.action')) {
+        return { status: 200, text: async () => JSON.stringify({ userSizeInfo: { fileSize: 10 * 1024 ** 3, totalSize: 2 * 1024 ** 4 } }) };
+      }
+      if (url.includes('userSign.action')) {
+        return { status: 200, text: async () => JSON.stringify({ isSign: false, netdiskBonus: 120 }) };
+      }
+      if (url.includes('getFamilyList.action')) {
+        return { status: 200, text: async () => JSON.stringify({ familyInfoResp: [{ familyId: 'fam_1', remarkName: '我的家庭' }] }) };
+      }
+      if (url.includes('exeFamilyUserSign.action')) {
+        return { status: 200, text: async () => JSON.stringify({ signStatus: false, bonusSpace: 50 }) };
+      }
+      return { status: 404, text: async () => '{}' };
+    },
+    async post(url, opts) {
+      calls.push(`POST ${url}`);
+      if (url.includes('refreshToken.do')) {
+        assert.match(opts.body, /refreshToken=rt_secret_123/);
+        return { status: 200, text: async () => JSON.stringify({ accessToken: 'fresh_at_secret', refreshToken: 'rt_secret_new' }) };
+      }
+      return { status: 200, text: async () => '{}' };
+    },
+  };
+
+  const res = await checkin(
+    { env: { CLOUD189_FAMILIES: '我的家庭' }, storage, http: mockHttp },
+    { manual: true, nowMs, sleepFn: async () => {} },
+  );
+  assert.equal(res.ok, true);
+  assert.equal(res.bonusMb, 170);
+  assert.equal(storage.get('cloud189.access_token'), 'fresh_at_secret');
+  assert.equal(storage.get('cloud189.refresh_token'), 'rt_secret_new');
+  assert.equal(storage.get('cloud189.session_key'), 'sk_secret_456');
+  assert.match(res.message, /个人 \+120M/);
+  assert.match(res.message, /家庭 \+50M/);
+  assert.ok(calls.some((c) => c.includes('refreshToken.do')));
+  assert.ok(calls.some((c) => c.includes('exeFamilyUserSign.action')));
+
+  // Already signed path
+  const alreadyHttp = {
+    async get(url) {
+      if (url.includes('getSessionForPC.action')) return { status: 200, text: async () => JSON.stringify({ sessionKey: 'sk_secret_456' }) };
+      if (url.includes('getUserSizeInfo.action')) return { status: 200, text: async () => JSON.stringify({ userSizeInfo: { fileSize: 10 * 1024 ** 3, totalSize: 2 * 1024 ** 4 } }) };
+      if (url.includes('userSign.action')) return { status: 200, text: async () => JSON.stringify({ isSign: true }) };
+      return { status: 200, text: async () => '{}' };
+    },
+  };
+  const already = await checkin({ env: {}, storage, http: alreadyHttp }, { manual: true, nowMs, sleepFn: async () => {} });
+  assert.equal(already.ok, true);
+  assert.equal(already.status, 'already');
+
+  // Cache validity + scheduled skip
+  assert.equal(inspectDailyCacheValidity({ ok: true, date: 'invalid' }, null, nowMs).isValid, false);
+  const skip = await runScheduledCheckin({ env: {}, storage }, { nowMs });
+  assert.equal(skip.skipped, true);
+  assert.equal(skip.reason, 'already_checked_in');
+
+  // Virtual HTML & JSON status pages
+  const savedNow = Date.now;
+  Date.now = () => nowMs;
+  try {
+    const html = await cloud189Main({
+      env: { MODE: 'http-status' },
+      storage,
+      request: { url: 'https://cloud.189.cn/__egern/status', headers: { Accept: 'text/html' } },
+      respond: (p) => p,
+    });
+    assert.equal(html.status, 200);
+    assert.match(html.body, /数据日期/);
+    assert.match(html.body, /2026-12-22 09:15:30/);
+    assert.doesNotMatch(html.body, /fresh_at_secret|rt_secret_new|sk_secret_456/);
+
+    const jsonRes = await cloud189Main({
+      env: { MODE: 'http-status' },
+      storage,
+      request: { url: 'https://cloud.189.cn/__egern/status?format=json', headers: {} },
+      respond: (p) => p,
+    });
+    assert.equal(jsonRes.headers['Content-Type'], 'application/json; charset=utf-8');
+    assert.doesNotMatch(jsonRes.body, /fresh_at_secret|rt_secret_new|sk_secret_456/);
+  } finally {
+    Date.now = savedNow;
+  }
+
+  // 7-family widgets: zero flex, Davflare badge, zero secret leaks
+  for (const fam of [
+    'accessoryInline',
+    'accessoryCircular',
+    'accessoryRectangular',
+    'systemSmall',
+    'systemMedium',
+    'systemLarge',
+    'systemExtraLarge',
+  ]) {
+    const w = await buildStatusWidget({ env: { CLOUD189_SYNC_CODE: 'egc_c189_secret' }, storage, widgetFamily: fam }, nowMs);
+    assert.equal(w.type, 'widget');
+    assertNoFlex(w);
+    const json = JSON.stringify(w);
+    assert.doesNotMatch(json, /fresh_at_secret|rt_secret_new|sk_secret_456|egc_c189_secret/);
+    if (fam.startsWith('system')) {
+      assert.match(json, /Davflare/);
+    }
+  }
+});

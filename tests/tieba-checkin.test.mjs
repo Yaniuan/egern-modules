@@ -1,0 +1,61 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import tiebaMain, { md5Hex, tiebaAppSign, captureRequest, checkin, buildStatusWidget } from '../modules/tieba-checkin/tieba-checkin.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const createStorage = (init = {}) => {
+  const m = new Map(Object.entries(init));
+  return { get: (k) => m.get(k) ?? null, set: (k, v) => m.set(k, v), getJSON: (k) => (m.has(k) ? (typeof m.get(k) === 'string' ? JSON.parse(m.get(k)) : structuredClone(m.get(k))) : null), setJSON: (k, v) => m.set(k, structuredClone(v)) };
+};
+const assertNoFlex = (n) => { assert.equal(n.flex, undefined); if (Array.isArray(n.children)) n.children.forEach(assertNoFlex); };
+
+test('tieba-checkin manifest and pure JS MD5 app sign match Node crypto', () => {
+  const yaml = fs.readFileSync(path.join(REPO_ROOT, 'modules/tieba-checkin/tieba-checkin.yaml'), 'utf8');
+  assert.match(yaml, /tieba\.baidu\.com/);
+  assert.equal([...yaml.matchAll(/script_url:/g)].length, 7);
+  assert.equal(md5Hex('贴吧测试'), crypto.createHash('md5').update('贴吧测试').digest('hex'));
+  const params = { kw: '测试吧', fid: '123', tbs: 't1' };
+  const expected = crypto.createHash('md5').update('fid=123kw=测试吧tbs=t1tiebaclient!!!').digest('hex').toUpperCase();
+  assert.equal(tiebaAppSign(params), expected);
+});
+
+test('tieba-checkin captures BDUSS, signs unsigned forums, handles 160002 & renders widgets/HTML without leaks', async () => {
+  const storage = createStorage();
+  await captureRequest({ env: {}, storage, request: { url: 'https://tieba.baidu.com/f', headers: { Cookie: 'BDUSS=secret_bduss_val; STOKEN=s' } } });
+  assert.equal(storage.get('tieba.bduss'), 'secret_bduss_val');
+
+  const nowMs = Date.parse('2026-12-22T09:10:00+08:00');
+  let signCalls = 0;
+  const res = await checkin({
+    env: {}, storage,
+    http: {
+      async get(url) {
+        if (url.includes('/dc/common/tbs')) return { status: 200, text: async () => JSON.stringify({ is_login: 1, tbs: 'tbs_ok' }) };
+        return { status: 200, text: async () => JSON.stringify({ data: { like_forum: [{ forum_id: 1, forum_name: 'bar1', is_sign: 1 }, { forum_id: 2, forum_name: 'bar2', is_sign: 0 }, { forum_id: 3, forum_name: 'bar3', is_sign: 0 }] } }) };
+      },
+      async post() {
+        signCalls += 1;
+        return { status: 200, text: async () => JSON.stringify({ error_code: signCalls === 1 ? '0' : '160002' }) };
+      },
+    },
+  }, { manual: true, nowMs, sleepFn: async () => {} });
+  assert.equal(res.ok, true);
+  assert.equal(signCalls, 2);
+  assert.equal(res.total, 3);
+  assert.equal(res.signed, 1);
+  assert.equal(res.already, 2);
+
+  const html = await tiebaMain({ env: { MODE: 'http-status' }, storage, request: { url: 'https://tieba.baidu.com/__egern/status', headers: { Accept: 'text/html' } }, respond: (p) => p });
+  assert.match(html.body, /2026-12-22 09:10:00/);
+  assert.doesNotMatch(html.body, /secret_bduss_val/);
+
+  for (const fam of ['accessoryInline', 'accessoryCircular', 'accessoryRectangular', 'systemSmall', 'systemMedium', 'systemLarge', 'systemExtraLarge']) {
+    const w = await buildStatusWidget({ env: { TIEBA_SYNC_CODE: 'egc_tb' }, storage, widgetFamily: fam }, nowMs);
+    assertNoFlex(w);
+    assert.doesNotMatch(JSON.stringify(w), /secret_bduss_val|egc_tb/);
+  }
+});

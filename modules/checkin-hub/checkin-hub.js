@@ -21,6 +21,11 @@ const DEFAULT_MODULES = [
   'jd-checkin',
   'pdd-checkin',
   'taobao-hbqd-checkin',
+  'bili-checkin',
+  'tieba-checkin',
+  'v2ex-checkin',
+  'weibo-checkin',
+  'cloud189-checkin',
 ];
 
 function formatUtc8(ms) {
@@ -213,11 +218,21 @@ const MODULE_REGISTRY = {
       lastResult: 'hetune.last_result',
       lastStats: null,
       dailyPlan: 'hetune.daily_plan',
+      authUpdatedAt: 'hetune.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       const access = await storageGet(ctx, 'hetune.access_token', '');
       const refresh = await storageGet(ctx, 'hetune.refresh_token', '');
       return Boolean(access || refresh);
+    },
+    async isLocalAuthExpired(ctx, nowMs) {
+      const [access, refresh, expiresRaw] = await Promise.all([
+        storageGet(ctx, 'hetune.access_token', ''),
+        storageGet(ctx, 'hetune.refresh_token', ''),
+        storageGet(ctx, 'hetune.token_expires_at', ''),
+      ]);
+      const expiresAt = Number(expiresRaw);
+      return Boolean(!refresh && access && Number.isFinite(expiresAt) && expiresAt > 0 && nowMs >= expiresAt);
     },
     formatSummary(_stats, lastSuccess) {
       return shortenMessage(lastSuccess?.message);
@@ -233,6 +248,7 @@ const MODULE_REGISTRY = {
       lastResult: 'huazhu.last_result',
       lastStats: 'huazhu.last_stats',
       dailyPlan: 'huazhu.daily_plan',
+      authUpdatedAt: 'huazhu.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       const jar = await readJSON(ctx, 'huazhu.cookies', {});
@@ -258,6 +274,7 @@ const MODULE_REGISTRY = {
       lastResult: 'jd.last_result',
       lastStats: 'jd.last_stats',
       dailyPlan: 'jd.daily_plan',
+      authUpdatedAt: 'jd.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       const jar = await readJSON(ctx, 'jd.cookies', {});
@@ -281,6 +298,7 @@ const MODULE_REGISTRY = {
       lastResult: 'pdd.last_result',
       lastStats: 'pdd.last_stats',
       dailyPlan: 'pdd.daily_plan',
+      authUpdatedAt: 'pdd.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       const token = await storageGet(ctx, 'pdd.token', '');
@@ -312,6 +330,7 @@ const MODULE_REGISTRY = {
       lastResult: 'taobao.hbqd.last_result',
       lastStats: 'taobao.hbqd.last_stats',
       dailyPlan: 'taobao.hbqd.daily_plan',
+      authUpdatedAt: 'taobao.hbqd.cookies_updated_at',
     },
     async hasLocalAuth(ctx) {
       const jar = await readJSON(ctx, 'taobao.hbqd.cookies', {});
@@ -322,6 +341,136 @@ const MODULE_REGISTRY = {
       if (amount !== null) {
         const cashPart = stats.cashValue ? ` / ¥${stats.cashValue}` : '';
         return `${amount}元宝${cashPart}`;
+      }
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'bili-checkin': {
+    id: 'bili-checkin',
+    name: 'B站',
+    statusUrl: 'https://api.bilibili.com/__egern/status',
+    checkinUrl: 'https://api.bilibili.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'bili.last_success',
+      lastResult: 'bili.last_result',
+      lastStats: 'bili.last_stats',
+      dailyPlan: 'bili.daily_plan',
+      authUpdatedAt: 'bili.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      const jar = await readJSON(ctx, 'bili.cookies', {});
+      return Boolean(jar && jar.SESSDATA && jar.bili_jct);
+    },
+    formatSummary(stats, lastSuccess) {
+      const level = toFiniteNumber(stats?.level);
+      const money = toFiniteNumber(stats?.money);
+      if (level !== null || money !== null) {
+        return [level !== null ? `Lv${level}` : '', money !== null ? `${money}币` : ''].filter(Boolean).join('·');
+      }
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'tieba-checkin': {
+    id: 'tieba-checkin',
+    name: '贴吧',
+    statusUrl: 'https://tieba.baidu.com/__egern/status',
+    checkinUrl: 'https://tieba.baidu.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'tieba.last_success',
+      lastResult: 'tieba.last_result',
+      lastStats: 'tieba.last_stats',
+      dailyPlan: 'tieba.daily_plan',
+      authUpdatedAt: 'tieba.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      const bduss = await storageGet(ctx, 'tieba.bduss', '');
+      return Boolean(bduss);
+    },
+    formatSummary(stats, lastSuccess) {
+      const total = toFiniteNumber(stats?.total);
+      if (total !== null) {
+        const done = (toFiniteNumber(stats?.signed) || 0) + (toFiniteNumber(stats?.already) || 0);
+        return `${done}/${total}吧`;
+      }
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'v2ex-checkin': {
+    id: 'v2ex-checkin',
+    name: 'V2EX',
+    statusUrl: 'https://www.v2ex.com/__egern/status',
+    checkinUrl: 'https://www.v2ex.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'v2ex.last_success',
+      lastResult: 'v2ex.last_result',
+      lastStats: 'v2ex.last_stats',
+      dailyPlan: 'v2ex.daily_plan',
+      authUpdatedAt: 'v2ex.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      const jar = await readJSON(ctx, 'v2ex.cookies', {});
+      return Boolean(jar && jar.A2);
+    },
+    formatSummary(stats, lastSuccess) {
+      const days = toFiniteNumber(stats?.days);
+      if (days !== null) return `连签${days}天`;
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'weibo-checkin': {
+    id: 'weibo-checkin',
+    name: '微博超话',
+    statusUrl: 'https://api.weibo.cn/__egern/status',
+    checkinUrl: 'https://api.weibo.cn/__egern/checkin',
+    keys: {
+      lastSuccess: 'weibo.last_success',
+      lastResult: 'weibo.last_result',
+      lastStats: 'weibo.last_stats',
+      dailyPlan: 'weibo.daily_plan',
+      authUpdatedAt: 'weibo.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      const params = await readJSON(ctx, 'weibo.params', {});
+      return Boolean(params && params.gsid);
+    },
+    formatSummary(stats, lastSuccess) {
+      const total = toFiniteNumber(stats?.total);
+      if (total !== null) {
+        const done = (toFiniteNumber(stats?.signed) || 0) + (toFiniteNumber(stats?.already) || 0);
+        return `${done}/${total}超话`;
+      }
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'cloud189-checkin': {
+    id: 'cloud189-checkin',
+    name: '天翼云盘',
+    statusUrl: 'https://cloud.189.cn/__egern/status',
+    checkinUrl: 'https://cloud.189.cn/__egern/checkin',
+    keys: {
+      lastSuccess: 'cloud189.last_success',
+      lastResult: 'cloud189.last_result',
+      lastStats: 'cloud189.last_stats',
+      dailyPlan: 'cloud189.daily_plan',
+      authUpdatedAt: 'cloud189.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      const [accessToken, refreshToken, sessionKey] = await Promise.all([
+        storageGet(ctx, 'cloud189.access_token', ''),
+        storageGet(ctx, 'cloud189.refresh_token', ''),
+        storageGet(ctx, 'cloud189.session_key', ''),
+      ]);
+      return Boolean(accessToken || refreshToken || sessionKey);
+    },
+    formatSummary(stats, lastSuccess) {
+      const bonusMb = toFiniteNumber(stats?.bonusMb);
+      if (bonusMb !== null && bonusMb > 0) {
+        return `+${bonusMb}M`;
+      }
+      const totalBytes = toFiniteNumber(stats?.totalBytes);
+      if (totalBytes !== null && totalBytes > 0) {
+        const gb = totalBytes / 1024 / 1024 / 1024;
+        return gb >= 1024 ? `${(gb / 1024).toFixed(1)}TB` : `${gb.toFixed(0)}GB`;
       }
       return shortenMessage(lastSuccess?.message);
     },
@@ -345,7 +494,7 @@ export function parseEnabledModules(raw) {
 function sanitizeCachedStats(stats) {
   if (!stats || typeof stats !== 'object' || Array.isArray(stats)) return null;
   const out = {};
-  for (const key of ['memberPoint', 'yearSignInCount', 'jingBeans', 'jingBeanValue', 'point', 'days', 'lightCur', 'lightTarget', 'amount', 'cashValue', 'hongbaoValue']) {
+  for (const key of ['memberPoint', 'yearSignInCount', 'jingBeans', 'jingBeanValue', 'point', 'days', 'lightCur', 'lightTarget', 'amount', 'cashValue', 'hongbaoValue', 'coinAmount', 'level', 'money', 'total', 'signed', 'already', 'bonusMb', 'usedBytes', 'totalBytes']) {
     if (stats[key] !== undefined && stats[key] !== null && stats[key] !== '') {
       out[key] = stats[key];
     }
@@ -417,6 +566,24 @@ async function fetchRemoteModuleSummary(ctx, syncConfig, moduleId) {
   }
 }
 
+function isCredentialExpired(lastResult, effectiveSuccess, authUpdatedAtMs, localAuthExpired = false) {
+  if (localAuthExpired) return true;
+  if (!lastResult || lastResult.ok !== false) return false;
+  const status = String(lastResult.status || '').trim();
+  const msg = String(lastResult.message || '');
+  const looksAuthError =
+    status === 'auth_expired' ||
+    status === 'expired' ||
+    /登录.*过期|登录.*失效|Cookie.*失效|请重新.*登录|令牌.*过期/i.test(msg);
+  if (!looksAuthError) return false;
+  const failAtMs = Date.parse(lastResult.at || '');
+  if (!Number.isFinite(failAtMs)) return true;
+  const successMs = getRecordTimestampMs(effectiveSuccess) || 0;
+  const authMs = Number.isFinite(authUpdatedAtMs) ? authUpdatedAtMs : 0;
+  const latestGoodMs = Math.max(successMs, authMs);
+  return latestGoodMs === 0 || failAtMs >= latestGoodMs;
+}
+
 function mergeItemState(spec, local, remoteCached, nowMs) {
   const localSuccess = normalizeUsableSuccessRecord(local.lastSuccess);
   const remoteSuccess = normalizeUsableSuccessRecord(remoteCached?.lastSuccess);
@@ -427,6 +594,12 @@ function mergeItemState(spec, local, remoteCached, nowMs) {
     ? (remoteCached?.lastStats || local.lastStats)
     : (local.lastStats || remoteCached?.lastStats || null);
   const effectiveHasAuth = Boolean(local.hasAuth || remoteCached?.hasAuth);
+  const authExpired = effectiveHasAuth && isCredentialExpired(
+    local.lastResult,
+    effectiveSuccess,
+    local.authUpdatedAtMs,
+    local.localAuthExpired,
+  );
   const validity = inspectDailyCacheValidity(effectiveSuccess, local.lastResult, nowMs);
   const todayDate = validity.todayDate;
   const plannedTime = !validity.checkedInToday && local.dailyPlan?.date === todayDate && local.dailyPlan?.targetTime
@@ -434,29 +607,24 @@ function mergeItemState(spec, local, remoteCached, nowMs) {
     : null;
 
   let dataStatus = 'missing';
-  let dataStatusLabel = '待抓取';
-  let dataStatusCompact = '待抓';
-  let dataStatusTone = 'warn';
-  if (validity.isValid) {
+  let dataStatusLabel = '未捕获';
+  let dataStatusCompact = '未抓';
+  let dataStatusTone = 'error';
+  if (!effectiveHasAuth) {
+    dataStatus = 'missing';
+    dataStatusLabel = '未捕获';
+    dataStatusCompact = '未抓';
+    dataStatusTone = 'error';
+  } else if (authExpired) {
+    dataStatus = 'expired';
+    dataStatusLabel = '已失效';
+    dataStatusCompact = '失效';
+    dataStatusTone = 'error';
+  } else {
     dataStatus = 'valid';
     dataStatusLabel = '有效';
     dataStatusCompact = '有效';
     dataStatusTone = 'ok';
-  } else if (validity.refetchFailed) {
-    dataStatus = 'expired_refetch_failed';
-    dataStatusLabel = '重抓失败';
-    dataStatusCompact = '失败';
-    dataStatusTone = 'error';
-  } else if (validity.isExpired) {
-    dataStatus = 'expired';
-    dataStatusLabel = '昨日数据';
-    dataStatusCompact = '昨日';
-    dataStatusTone = 'warn';
-  } else if (validity.todayFailed) {
-    dataStatus = 'missing';
-    dataStatusLabel = '待抓取';
-    dataStatusCompact = '失败';
-    dataStatusTone = 'error';
   }
 
   let tone = 'warn';
@@ -464,18 +632,18 @@ function mergeItemState(spec, local, remoteCached, nowMs) {
   if (validity.checkedInToday) {
     tone = 'ok';
     shortStatus = '已签';
+  } else if (authExpired) {
+    tone = 'error';
+    shortStatus = '已失效';
+  } else if (!effectiveHasAuth) {
+    tone = 'error';
+    shortStatus = '未登录';
   } else if (validity.refetchFailed) {
     tone = 'error';
     shortStatus = '失败';
   } else if (validity.todayFailed) {
     tone = 'error';
     shortStatus = '异常';
-  } else if (!effectiveHasAuth) {
-    tone = 'error';
-    shortStatus = '未登录';
-  } else if (validity.isExpired) {
-    tone = 'warn';
-    shortStatus = plannedTime || '待签';
   }
 
   const timeShort = Number.isFinite(validity.successAtMs)
@@ -490,6 +658,7 @@ function mergeItemState(spec, local, remoteCached, nowMs) {
     tone,
     checkedInToday: validity.checkedInToday,
     isExpired: validity.isExpired,
+    authExpired,
     todayFailed: validity.todayFailed || validity.refetchFailed,
     hasAuth: effectiveHasAuth,
     dataStatus,
@@ -518,16 +687,24 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
 
   const localStates = await Promise.all(enabledIds.map(async (id) => {
     const spec = MODULE_REGISTRY[id];
-    const [lastSuccess, lastResult, lastStats, dailyPlan, hasAuth] = await Promise.all([
+    const [lastSuccess, lastResult, lastStats, dailyPlan, hasAuth, authUpdatedAtRaw, localAuthExpired] = await Promise.all([
       readJSON(ctx, spec.keys.lastSuccess, null),
       readJSON(ctx, spec.keys.lastResult, null),
       spec.keys.lastStats ? readJSON(ctx, spec.keys.lastStats, null) : Promise.resolve(null),
       readJSON(ctx, spec.keys.dailyPlan, null),
       spec.hasLocalAuth(ctx),
+      spec.keys.authUpdatedAt ? storageGet(ctx, spec.keys.authUpdatedAt, '') : Promise.resolve(''),
+      typeof spec.isLocalAuthExpired === 'function' ? spec.isLocalAuthExpired(ctx, nowMs) : Promise.resolve(false),
     ]);
+    const authUpdatedAtMs = authUpdatedAtRaw ? Date.parse(authUpdatedAtRaw) : NaN;
     const localValidity = inspectDailyCacheValidity(lastSuccess, lastResult, nowMs);
     const remoteValidToday = inspectDailyCacheValidity(remoteCache[id]?.lastSuccess, null, nowMs).isValid;
-    return { id, spec, remoteValidToday, local: { lastSuccess, lastResult, lastStats, dailyPlan, hasAuth, localValidity } };
+    return {
+      id,
+      spec,
+      remoteValidToday,
+      local: { lastSuccess, lastResult, lastStats, dailyPlan, hasAuth, authUpdatedAtMs, localAuthExpired, localValidity },
+    };
   }));
 
   const anyRemoteValidToday = localStates.some((entry) => entry.remoteValidToday);
@@ -590,25 +767,20 @@ export async function loadHubSnapshot(ctx = {}, nowMs = Date.now(), options = {}
   const pendingCount = totalCount - checkedInCount;
   const allDone = totalCount > 0 && checkedInCount === totalCount;
   const validDataCount = items.filter((item) => item.dataStatus === 'valid').length;
-  const expiredDataCount = items.filter(
-    (item) => item.dataStatus === 'expired' || item.dataStatus === 'expired_refetch_failed',
-  ).length;
+  const expiredDataCount = items.filter((item) => item.dataStatus === 'expired').length;
   const missingDataCount = items.filter((item) => item.dataStatus === 'missing').length;
 
-  let dataStatusLabel = '待抓取';
-  let dataStatusTone = 'warn';
+  let dataStatusLabel = '未捕获';
+  let dataStatusTone = 'error';
   if (totalCount > 0 && validDataCount === totalCount) {
-    dataStatusLabel = '数据有效';
+    dataStatusLabel = '凭据有效';
     dataStatusTone = 'ok';
-  } else if (failedCount > 0 || items.some((item) => item.dataStatus === 'expired_refetch_failed')) {
-    dataStatusLabel = '数据异常';
-    dataStatusTone = 'error';
   } else if (expiredDataCount > 0) {
-    dataStatusLabel = validDataCount > 0 ? '部分待签' : '昨日数据 · 待签';
-    dataStatusTone = 'warn';
-  } else if (validDataCount > 0) {
-    dataStatusLabel = '部分有效';
-    dataStatusTone = 'warn';
+    dataStatusLabel = validDataCount > 0 ? '部分失效' : '凭据失效';
+    dataStatusTone = 'error';
+  } else if (missingDataCount > 0) {
+    dataStatusLabel = validDataCount > 0 ? '部分未捕获' : '未捕获';
+    dataStatusTone = 'error';
   }
 
   let badgeLabel = `${checkedInCount}/${totalCount} 已签`;
@@ -1038,7 +1210,7 @@ function renderHubHtmlPage(snap) {
       <h1>${escapeHtml(snap.title)}</h1>
       <span class="pill ${escapeHtml(snap.badgeTone)}">${escapeHtml(snap.badgeLabel)}</span>
     </div>
-    <div class="summary-row"><span>数据状态</span><span class="pill ${escapeHtml(snap.dataStatusTone)}">${escapeHtml(snap.dataStatusLabel)}</span></div>
+    <div class="summary-row"><span>凭据状态</span><span class="pill ${escapeHtml(snap.dataStatusTone)}">${escapeHtml(snap.dataStatusLabel)}</span></div>
     <div class="summary-row"><span>同步状态</span><span>${escapeHtml(syncText)}</span></div>
     <div class="summary-row"><span>页面刷新</span><span class="mono">${escapeHtml(snap.updatedDateTimeSeconds || '--')}</span></div>
     <div class="items">${cardsHtml}</div>

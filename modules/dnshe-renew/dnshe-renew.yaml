@@ -1,0 +1,85 @@
+name: "DNSHE域名自动续期"
+description: "免 MITM 自动检查 DNSHE 免费域名到期时间，临期域名自动续期，支持随机时间窗口与 Davflare 同步"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/dnshe-renew/README.md"
+icon: "globe"
+compat_arguments:
+  CHECKIN_CRON: "*/5 8-10 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–10:55 每 5 分钟轻检一次，配合随机时间窗口每天随机选点执行一次。"
+env_schema:
+  DNSHE_CHECKIN_ENABLED:
+    name: "每日自动检查续期"
+    default_value: "true"
+    options: ["true", "false"]
+  DNSHE_CHECKIN_NOTIFY:
+    name: "续期结果通知"
+    default_value: "true"
+    options: ["true", "false"]
+  DNSHE_RANDOM_SCHEDULE:
+    name: "随机时间执行"
+    default_value: "true"
+    options: ["true", "false"]
+  DNSHE_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    default_value: "08-11"
+  DNSHE_API_AUTH:
+    name: "DNSHE API 凭据"
+    description: "格式：API Key&API Secret（或分号分隔）。仅在本机 Env 填写。"
+  DNSHE_API_KEY:
+    name: "备用 API Key（可选）"
+  DNSHE_API_SECRET:
+    name: "备用 API Secret（可选）"
+  DNSHE_RENEW_DAYS:
+    name: "提前续期天数阈值"
+    default_value: "30"
+  DNSHE_DOMAIN_FILTER:
+    name: "仅检查指定域名（可选）"
+  DNSHE_POLICY:
+    name: "请求策略组（可选）"
+  DNSHE_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+  DNSHE_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    default_value: "https://davflare.anixuan.org"
+scriptings:
+  - http_request:
+      name: "DNSHE · 状态页与手动续期"
+      match: "^http://dnshe-renew\\.egern/(?:status|renew)(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/dnshe-renew/dnshe-renew.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 30
+  - schedule:
+      name: "DNSHE · 每日检查续期"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/dnshe-renew/dnshe-renew.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "checkin"
+      timeout: 30
+  - generic:
+      name: "DNSHE · 域名续期状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/dnshe-renew/dnshe-renew.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "DNSHE · 立即检查续期"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/dnshe-renew/dnshe-renew.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "checkin-manual"
+      timeout: 30
+  - generic:
+      name: "DNSHE · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/dnshe-renew/dnshe-renew.js?v=20261222-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "DNSHE续期状态"
+    script_name: "DNSHE · 域名续期状态"

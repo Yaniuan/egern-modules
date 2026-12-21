@@ -135,6 +135,7 @@ test('taobao-hbqd-checkin manifest follows repo naming, MITM, scripting, and wid
     'TAOBAO_CAPTURE_NOTIFY',
     'TAOBAO_CHECKIN_ENABLED',
     'TAOBAO_COIN_ENABLED',
+    'TAOBAO_COIN_TASKS_ENABLED',
     'TAOBAO_CHECKIN_NOTIFY',
     'TAOBAO_RANDOM_SCHEDULE',
     'TAOBAO_RANDOM_WINDOW',
@@ -1344,7 +1345,11 @@ test('taocoin integration signs in, fetches balance, persists stats & sync paylo
   const called = [];
   let syncPayload = null;
   const ctx = {
-    env: { TAOBAO_SYNC_CODE: 'egc_coin_sync', TAOBAO_SYNC_URL: 'https://davflare.anixuan.org' },
+    env: {
+      TAOBAO_SYNC_CODE: 'egc_coin_sync',
+      TAOBAO_SYNC_URL: 'https://davflare.anixuan.org',
+      TAOBAO_COIN_TASKS_ENABLED: 'false',
+    },
     storage,
     notify() {},
     http: {
@@ -1506,4 +1511,236 @@ test('status separates credential validity (authExpired) from midnight rollover 
   const recoveredWidget = await buildStatusWidget({ env: {}, widgetFamily: 'systemMedium', storage: recoveredStorage }, nowMs);
   assert.match(JSON.stringify(recoveredWidget), /完整（2 项）/);
   assert.doesNotMatch(JSON.stringify(recoveredWidget), /已失效/);
+});
+
+test('taocoin daily tasks run query -> clickGoodsAd -> trigger -> re-query -> award -> balance, degrade gracefully on risk control, and obey TAOBAO_COIN_TASKS_ENABLED', async () => {
+  const nowMs = Date.parse('2026-12-22T09:15:00+08:00');
+  const storage = createStorage();
+
+  // Capture recognizes pentaprism and pc.growth URLs
+  await captureRequest({
+    env: {},
+    storage,
+    notify() {},
+    request: {
+      url: 'https://h5api.m.taobao.com/h5/mtop.taobao.pentaprism.scene.query/1.0/',
+      headers: { Cookie: 'cookie2=task-c2; sgcookie=task-sg; _m_h5_tk=taskTk_1797900000000' },
+    },
+  });
+  assert.equal(storage.getJSON('taobao.hbqd.cookies').cookie2, 'task-c2');
+
+  const called = [];
+  let queryCount = 0;
+  let syncPayload = null;
+  const ctx = {
+    env: {
+      TAOBAO_SYNC_CODE: 'egc_task_sync',
+      TAOBAO_SYNC_URL: 'https://davflare.anixuan.org',
+      TAOBAO_COIN_ENABLED: 'true',
+      TAOBAO_COIN_TASKS_ENABLED: 'true',
+    },
+    storage,
+    notify() {},
+    http: {
+      async get(url, options) {
+        const parsed = new URL(url);
+        const api = parsed.searchParams.get('api');
+        if (parsed.hostname === 'huodong.taobao.com') {
+          called.push({ method: 'VISIT', api: parsed.hostname });
+          return makeEgernHttpResponse(200, '<html>ok</html>');
+        }
+        called.push({ method: 'GET', api, url, options });
+        if (api === 'mtop.taobao.irises.hbqd.majorpage') {
+          return makeEgernHttpResponse(200, makeSuccessMajorpagePayload());
+        }
+        const t = parsed.searchParams.get('t');
+        const appKey = parsed.searchParams.get('appKey');
+        const data = parsed.searchParams.get('data');
+        assert.equal(parsed.searchParams.get('sign'), buildMtopSign('taskTk', t, appKey, data));
+
+        if (api === 'mtop.taobao.pentaprism.scene.query') {
+          queryCount += 1;
+          assert.equal(parsed.searchParams.get('isSec'), '1');
+          assert.equal(parsed.searchParams.get('secType'), '2');
+          assert.equal(options.headers.Referer, 'https://huodong.taobao.com/');
+          const dataObj = JSON.parse(data);
+          assert.equal(dataObj.sceneId, '8676');
+          if (queryCount === 1) {
+            return makeEgernHttpResponse(200, {
+              ret: ['SUCCESS::调用成功'],
+              data: {
+                finishCount: 0,
+                totalCount: 2,
+                model: [
+                  {
+                    id: '101',
+                    assets: { title: '逛心仪商品' },
+                    processDesc: JSON.stringify({ type: 'click' }),
+                    progress: { status: 'INIT', needTimes: 1, times: 0 },
+                    taskParams: JSON.stringify({ sceneId: '8676', deliveryId: 'del-101', implId: 'impl-101' }),
+                  },
+                  {
+                    id: '102',
+                    assets: { title: '浏览活动页', actionUrl: 'https://huodong.taobao.com/demo' },
+                    progress: { status: 'ACCEPTED', needTimes: 1, times: 0 },
+                    subList: [{ taskParams: { sceneId: '8676', deliveryId: 'del-102', implId: 'impl-102', activityId: 'act-102' } }],
+                  },
+                ],
+              },
+            });
+          }
+          return makeEgernHttpResponse(200, {
+            ret: ['SUCCESS::调用成功'],
+            data: {
+              finishCount: 0,
+              totalCount: 2,
+              model: [
+                {
+                  id: '101',
+                  assets: { title: '逛心仪商品', acceptBtn: '领奖励' },
+                  progress: { status: 'AWARDING' },
+                  taskParams: { sceneId: '8676', deliveryId: 'del-101', implId: 'impl-101', activityId: 'act-101', awardIndex: '1' },
+                },
+                {
+                  id: '102',
+                  assets: { title: '浏览活动页', acceptBtn: '领取' },
+                  progress: { status: 'AWARD' },
+                  taskParams: { sceneId: '8676', deliveryId: 'del-102', implId: 'impl-102', activityId: 'act-102', awardIndex: '2' },
+                },
+              ],
+            },
+          });
+        }
+        if (api === 'mtop.taobao.pc.growth.clickGoodsAd') {
+          const d = JSON.parse(data);
+          assert.equal(d.deliveryId, 'del-101');
+          assert.equal(d.implId, 'impl-101');
+          return makeEgernHttpResponse(200, { ret: ['SUCCESS::调用成功'], data: {} });
+        }
+        if (api === 'mtop.taobao.pentaprism.scene.trigger') {
+          const d = JSON.parse(data);
+          assert.equal(d.deliveryId, 'del-102');
+          assert.equal(d.implId, 'impl-102');
+          return makeEgernHttpResponse(200, { ret: ['SUCCESS::调用成功'], data: {} });
+        }
+        if (api === 'mtop.taobao.pentaprism.scene.award') {
+          const d = JSON.parse(data);
+          const reward = d.deliveryId === 'del-101' ? 50 : 70;
+          return makeEgernHttpResponse(200, {
+            ret: ['SUCCESS::调用成功'],
+            data: { model: { rewardInfo: { coinAmount: reward } } },
+          });
+        }
+        if (api === 'mtop.coingame.town.index.get.pc') {
+          return makeEgernHttpResponse(200, {
+            ret: ['SUCCESS::调用成功'],
+            data: {
+              model: {
+                userInfo: { coinAmount: 74673, coinSaving: '746' },
+                signActivityInfo: { signProgressDesc: '已连签3天' },
+              },
+            },
+          });
+        }
+        throw new Error(`Unexpected GET ${url}`);
+      },
+      async post(url, options) {
+        const parsed = new URL(url);
+        if (parsed.pathname === '/api/egern/sync') {
+          syncPayload = JSON.parse(options.body);
+          return makeEgernHttpResponse(200, { ok: true });
+        }
+        called.push({ method: 'POST', api: parsed.searchParams.get('api') });
+        return makeEgernHttpResponse(200, {
+          ret: ['SUCCESS::调用成功'],
+          data: { code: 200, data: true, message: 'OK' },
+        });
+      },
+    },
+  };
+
+  const res = await checkin(ctx, { manual: true, nowMs, sleepFn: async () => {} });
+  assert.equal(res.ok, true);
+  assert.equal(res.coinStatus, 'success');
+  assert.equal(res.coinTaskDone, 2);
+  assert.equal(res.coinTaskTotal, 2);
+  assert.equal(res.coinTaskReward, 120);
+  assert.match(res.message, /任务 \+120金币（2\/2）/);
+  assert.deepEqual(
+    called.map((c) => `${c.method}:${c.api}`),
+    [
+      'GET:mtop.taobao.irises.hbqd.majorpage',
+      'POST:mtop.taobao.pc.growth.taocoin.pcSign4Sync',
+      'GET:mtop.taobao.pentaprism.scene.query',
+      'GET:mtop.taobao.pc.growth.clickGoodsAd',
+      'VISIT:huodong.taobao.com',
+      'GET:mtop.taobao.pentaprism.scene.trigger',
+      'GET:mtop.taobao.pentaprism.scene.query',
+      'GET:mtop.taobao.pentaprism.scene.award',
+      'GET:mtop.taobao.pentaprism.scene.award',
+      'GET:mtop.coingame.town.index.get.pc',
+    ],
+  );
+  assert.equal(storage.getJSON('taobao.hbqd.last_stats').coinTaskDone, 2);
+  assert.equal(storage.getJSON('taobao.hbqd.last_stats').coinTaskReward, 120);
+  assert.equal(syncPayload?.data?.lastStats?.coinTaskDone, 2);
+  assert.equal(syncPayload?.data?.lastStats?.coinTaskReward, 120);
+
+  const htmlRes = await taobaoMain({
+    env: { MODE: 'http-status', TAOBAO_SYNC_CODE: 'egc_task_sync' },
+    storage,
+    request: { url: 'https://h5api.m.taobao.com/__egern/status', headers: { Accept: 'text/html' } },
+    respond: (p) => p,
+  });
+  assert.match(htmlRes.body, /任务 2\/2/);
+  assert.doesNotMatch(htmlRes.body, /task-c2|task-sg|taskTk|egc_task_sync/);
+
+  // Risk control on scene.query degrades gracefully without failing hbqd or taocoin sign
+  const riskRes = await checkin({
+    env: { TAOBAO_COIN_ENABLED: 'true', TAOBAO_COIN_TASKS_ENABLED: 'true' },
+    storage: createStorage({
+      'taobao.hbqd.cookies': { cookie2: 'c2', sgcookie: 'sg', _m_h5_tk: 'tk_999' },
+    }),
+    notify() {},
+    http: {
+      async get(url) {
+        if (url.includes('majorpage')) return makeEgernHttpResponse(200, makeSuccessMajorpagePayload());
+        if (url.includes('pentaprism.scene.query')) {
+          return makeEgernHttpResponse(200, { ret: ['RGV587_ERROR::SM::风控拦截'], data: {} });
+        }
+        return makeEgernHttpResponse(200, { ret: ['SUCCESS::调用成功'], data: { model: { userInfo: { coinAmount: 100 } } } });
+      },
+      async post() {
+        return makeEgernHttpResponse(200, { ret: ['SUCCESS::调用成功'], data: { code: 200, data: true } });
+      },
+    },
+  }, { manual: true, nowMs, sleepFn: async () => {} });
+  assert.equal(riskRes.ok, true);
+  assert.equal(riskRes.coinStatus, 'success');
+  assert.match(riskRes.message, /任务风控跳过/);
+
+  // TAOBAO_COIN_TASKS_ENABLED=false skips all task endpoints
+  let taskCalled = false;
+  const skipRes = await checkin({
+    env: { TAOBAO_COIN_ENABLED: 'true', TAOBAO_COIN_TASKS_ENABLED: 'false' },
+    storage: createStorage({
+      'taobao.hbqd.cookies': { cookie2: 'c2', sgcookie: 'sg', _m_h5_tk: 'tk_999' },
+    }),
+    notify() {},
+    http: {
+      async get(url) {
+        if (url.includes('pentaprism') || url.includes('clickGoodsAd')) {
+          taskCalled = true;
+          throw new Error('should not call task endpoint');
+        }
+        if (url.includes('majorpage')) return makeEgernHttpResponse(200, makeSuccessMajorpagePayload());
+        return makeEgernHttpResponse(200, { ret: ['SUCCESS::调用成功'], data: { model: { userInfo: { coinAmount: 100 } } } });
+      },
+      async post() {
+        return makeEgernHttpResponse(200, { ret: ['SUCCESS::调用成功'], data: { code: 200, data: true } });
+      },
+    },
+  }, { manual: true, nowMs, sleepFn: async () => {} });
+  assert.equal(skipRes.ok, true);
+  assert.equal(taskCalled, false);
 });

@@ -654,7 +654,7 @@ export async function runScheduledCheckin(ctx, options = {}) {
     }
   }
 
-  return checkin(ctx, { manual: false, nowMs });
+  return checkin(ctx, { manual: false, nowMs, sleepFn });
 }
 
 const MD5_S = [

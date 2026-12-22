@@ -37,6 +37,16 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub
 | `CHECKIN_HUB_SYNC_URL` | 否 | `https://davflare.anixuan.org` | Davflare 服务基础地址；仅在填写 `CHECKIN_HUB_SYNC_CODE` 后生效。 |
 | `CHECKIN_HUB_RANDOM_WINDOW` | 否 | `08-11` | 未全部签到时的自适应刷新参考窗口（UTC+8 小时）。 |
 
+> **内部变量 `MODE`**：由 YAML 按脚本绑定自动注入（`http-status`、`status`），无需也不要手动配置；本模块无 `compat_arguments`（无 `CHECKIN_CRON`）。
+
+## 数据获取与触发条件（免 MITM）
+
+- **无需 MITM、无需手动抓包**：本模块不声明任何 `mitm.hostnames`，不捕获任何账号凭据。
+- **实际匹配规则**：仅拦截本地虚拟地址 `^http://checkin-hub\.egern/(?:status|refresh)(?:[/?#]|$)` 用于展示网页总览与强刷缓存。
+- **触发方式**：
+  - 添加桌面/锁屏小组件 **「综合任务总览」**，由 iOS WidgetKit 按 `refreshAfter` 自动刷新（纯本地模式 0 网络请求；同步模式按随机窗口前/中/后自适应间隔拉取）。
+  - 浏览器访问 `http://checkin-hub.egern/status` 读取缓存或 `http://checkin-hub.egern/refresh` 忽略缓存立即向 Davflare 重新拉取全部候选模块脱敏快照。
+
 ## 小组件尺寸适配（零 `flex`）
 
 - **Medium / Large / ExtraLarge**：按「每日签到」「工具与自动化」「行情与资产」三区展示各自卡片与独立角标。

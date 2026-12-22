@@ -39,20 +39,44 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/
 
 > **重要前提**：Egern 的 `schedule` 定时脚本与 `__egern/*` 虚拟控制页均依赖 **Egern VPN 与 MITM 处于运行状态**。
 
-## 模块环境变量说明（`env_schema`）
+## 模块参数与环境变量说明
 
-| 参数名 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `JD_CAPTURE` | `true` | 访问 `api.m.jd.com` 时自动捕获 `pt_key` / `pt_pin`；关闭后保留已保存凭据但不再覆盖更新。 |
-| `JD_CAPTURE_NOTIFY` | `true` | 登录态抓取完成或状态变化时发送系统通知。 |
-| `JD_CHECKIN_ENABLED` | `true` | 控制每日 `schedule` 自动任务是否执行（不影响手动访问 `/__egern/checkin`）。 |
-| `JD_CHECKIN_NOTIFY` | `true` | 每日自动签到成功、已签或异常时发送系统通知。 |
-| `JD_RANDOM_SCHEDULE` | `true` | 开启后每天在时间窗口内随机选点执行一次签到（附带 `0–14` 秒微抖动），已签或未到点毫秒级跳过；关闭后按 `CHECKIN_CRON` 每次直接执行。 |
-| `JD_RANDOM_WINDOW` | `08-11` | 随机时间窗口（UTC+8 小时范围 `开始-结束`，如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
-| `JD_COOKIE` | *(留空)* | 可选备用 Cookie（格式 `pt_key=...; pt_pin=...`）；仅保存在本机模块 Env，作兜底覆盖。 |
-| `JD_POLICY` | *(留空)* | 可选，指定请求 `api.m.jd.com` 使用的 Egern 策略组名称；留空使用默认策略。 |
-| `JD_SYNC_CODE` | *(留空)* | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备同步；留空时仅在本地使用，不连接 Davflare。 |
-| `JD_SYNC_URL` | `https://davflare.anixuan.org` | 可选，Davflare 同步服务基础地址；仅在填写 `JD_SYNC_CODE` 后生效。 |
+### 模块参数（`compat_arguments`）
+
+| 参数名 | 必填 | 默认值 | 格式 / 要求 | 说明 |
+| :--- | :---: | :--- | :--- | :--- |
+| `CHECKIN_CRON` | 否 | `*/5 8-10 * * *` | 标准 5 字段 Cron | 默认每天 `08:00–10:55` 每 5 分钟轻检一次；关闭随机调度时改为固定时间执行。 |
+
+### 环境变量（`env_schema`）
+
+| 参数名 | 必填 | 默认值 | 可选值 / 格式 | 说明与获取方式 |
+| :--- | :---: | :--- | :--- | :--- |
+| `JD_CAPTURE` | 否 | `true` | `true` / `false` | 访问 `api.m.jd.com` 时自动捕获 `pt_key` / `pt_pin`；关闭后保留已保存凭据但不再更新。 |
+| `JD_CAPTURE_NOTIFY` | 否 | `true` | `true` / `false` | 首次抓取或关键字段变化时的通知开关；关闭后静默保存。 |
+| `JD_CHECKIN_ENABLED` | 否 | `true` | `true` / `false` | 控制每日 `schedule` 自动任务是否执行（不影响手动访问 `/__egern/checkin`）。 |
+| `JD_CHECKIN_NOTIFY` | 否 | `true` | `true` / `false` | 每日自动签到成功、已签或异常时发送系统通知。 |
+| `JD_RANDOM_SCHEDULE` | 否 | `true` | `true` / `false` | 开启后每天在时间窗口内随机选点执行一次签到（附带 `0–14` 秒微抖动），已签或未到点毫秒级跳过；关闭后按 `CHECKIN_CRON` 每次直接执行。 |
+| `JD_RANDOM_WINDOW` | 否 | `08-11` | `开始-结束`（UTC+8 小时） | 随机时间窗口（如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
+| `JD_COOKIE` | 条件必填 | *(留空)* | `pt_key=...; pt_pin=...` | 可选备用 Cookie（仅本机 Env）；自动抓包不可用时填写。 |
+| `JD_POLICY` | 否 | *(留空)* | Egern 策略组名 | 可选，指定请求 `api.m.jd.com` 使用的 Egern 策略组名称；留空使用默认策略。 |
+| `JD_SYNC_CODE` | 否 | *(留空)* | Davflare 授权码 | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备同步；留空时仅在本地使用，不连接 Davflare。 |
+| `JD_SYNC_URL` | 否 | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | 可选，Davflare 同步服务基础地址；仅在填写 `JD_SYNC_CODE` 后生效。 |
+
+> **内部变量 `MODE`**：由 YAML 按脚本绑定自动注入（`capture-request`、`capture-response-cookie`、`http-checkin`、`http-status`、`checkin`、`status`、`checkin-manual`、`notification-test`），无需也不要手动配置。
+
+## 数据抓取规则与通知机制
+
+- **触发页面与操作**：在 Egern VPN 与 MITM 运行期间，打开 **京东 App → 领京豆 / 权益中心** 页面触发 `api.m.jd.com` 请求。
+- **MITM 声明域名**：`api.m.jd.com`。
+- **实际匹配规则（YAML 与脚本一致）**：
+  - 请求抓包（`capture-request`）：`^https://api\.m\.jd\.com/(?!__egern/)`（从请求头 `Cookie` 仅提取 `pt_key`、`pt_pin`）。
+  - 响应 Cookie 同步（`capture-response-cookie`）：`^https://api\.m\.jd\.com/(?!__egern/)`（合并响应 `Set-Cookie`，支持过期移除）。
+- **提取字段与用途**：保存 `jd.cookies`（`pt_key`、`pt_pin`），用于京豆签到、权益中心签到与京豆余额查询。
+- **统一抓取与通知行为**：
+  - **每次访问都会重新抓取并比对**，不会因为本地已有缓存而跳过。
+  - **参与变化比对的关键字段**：`cookies.pt_key`、`cookies.pt_pin`（忽略 Cookie 顺序以及 `__jda` 等无关字段和时间戳）。
+  - 首次捕获完整 `pt_key` + `pt_pin` → 弹窗「京东登录态抓取完成」（仅有其一时为「抓取进行中」）；关键字段未变 → **静默不弹窗**；任意字段变化 → 更新存储并弹窗「京东登录态已更新」；未包含 `pt_key`/`pt_pin` → 忽略，不覆盖已有有效数据、不误报。
+  - 同一页面短时间并发触发多次匹配请求时，内置 2 秒 `WeakMap` 去重守卫，最多弹窗 1 次。
 
 ## 协议与安全说明
 
@@ -64,7 +88,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/jd-checkin/
 
 ## 本地存储、总览关联与验证
 
-- **本地存储键**：`jd.cookies`、`jd.auth_updated_at`、`jd.last_success`、`jd.last_result`、`jd.last_stats`、`jd.daily_plan`。
+- **本地存储键**：`jd.cookies`、`jd.auth_updated_at`、`jd.last_result`、`jd.last_success`、`jd.last_stats`、`jd.daily_plan`、`jd.capture_notice_state`、`jd.capture_completeness`、`jd.sync_status`、`jd.last_synced_sig`。
 - **凭据与同步区别**：`JD_COOKIE`（`pt_key=...; pt_pin=...`）为京东登录态；`JD_SYNC_CODE` 为 Davflare `#/egern` 授权码。
 - **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示京豆余额与凭据有效性。
 - **验证步骤**：访问 `https://api.m.jd.com/__egern/checkin` → 查看京豆余额与秒级 `数据日期` → 如填了 `JD_SYNC_CODE`，在 Davflare `#/egern` 确认 `jd-checkin` 后刷新 `http://checkin-hub.egern/refresh`。

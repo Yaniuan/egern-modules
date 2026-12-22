@@ -38,20 +38,46 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-chec
 
 > **重要前提**：Egern 的 `schedule` 定时脚本与 `__egern/*` 本地触发页都依赖 **Egern VPN 与 MITM 处于运行状态**。若设备在设定时间点关闭了 Egern，系统不会在后台触发定时签到；可以在开启 Egern 后用 Safari 打开 `https://hetune.top/__egern/checkin` 补签。
 
-## 模块环境变量说明（`env_schema`）
+## 模块参数与环境变量说明
 
-| 参数名 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `HETUNE_CAPTURE` | `true` | 访问河图时自动捕获 Cookie 和登录令牌；关闭后保留已保存凭据但不再更新。 |
-| `HETUNE_CAPTURE_NOTIFY` | `true` | 捕获到登录态变化时弹出系统通知。 |
-| `HETUNE_CHECKIN_ENABLED` | `true` | 控制每日 `schedule` 定时任务是否执行（不影响手动运行「河图 · 立即签到」）。 |
-| `HETUNE_CHECKIN_NOTIFY` | `true` | 每日定时签到成功或失败时弹出通知。 |
-| `HETUNE_RANDOM_SCHEDULE` | `true` | 开启后每天在时间窗口内随机选点执行一次签到（附带 `0–14` 秒微抖动），已签或未到点毫秒级跳过；关闭后按 `CHECKIN_CRON` 每次直接执行。 |
-| `HETUNE_RANDOM_WINDOW` | `08-11` | 随机时间窗口（UTC+8 小时范围 `开始-结束`，如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
-| `HETUNE_REFRESH_TOKEN` | *(留空)* | 可选备用 `refresh_token`，仅保存在本机模块 Env；本地未通过 MITM 捕获到刷新令牌时自动使用该值续签。 |
-| `HETUNE_POLICY` | *(留空)* | 可选，指定请求 `hetune.top` 所用的 Egern 策略组名称；留空则使用默认策略。 |
-| `HETUNE_SYNC_CODE` | *(留空)* | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备同步；留空时仅在本地使用，不连接 Davflare。 |
-| `HETUNE_SYNC_URL` | `https://davflare.anixuan.org` | 可选，Davflare 同步服务基础地址；仅在填写 `HETUNE_SYNC_CODE` 后生效。 |
+### 模块参数（`compat_arguments`）
+
+| 参数名 | 必填 | 默认值 | 格式 / 要求 | 说明 |
+| :--- | :---: | :--- | :--- | :--- |
+| `CHECKIN_CRON` | 否 | `*/5 8-10 * * *` | 标准 5 字段 Cron | 默认每天 `08:00–10:55` 每 5 分钟轻检一次；关闭随机调度时改为固定时间执行。 |
+
+### 环境变量（`env_schema`）
+
+| 参数名 | 必填 | 默认值 | 可选值 / 格式 | 说明与获取方式 |
+| :--- | :---: | :--- | :--- | :--- |
+| `HETUNE_CAPTURE` | 否 | `true` | `true` / `false` | 访问河图时自动捕获 Cookie 和登录令牌；关闭后保留已保存凭据但不再更新。 |
+| `HETUNE_CAPTURE_NOTIFY` | 否 | `true` | `true` / `false` | 首次捕获或令牌变化时的通知开关；关闭后静默保存。 |
+| `HETUNE_CHECKIN_ENABLED` | 否 | `true` | `true` / `false` | 控制每日 `schedule` 定时任务是否执行（不影响手动访问 `/__egern/checkin`）。 |
+| `HETUNE_CHECKIN_NOTIFY` | 否 | `true` | `true` / `false` | 每日定时签到成功或失败时弹出通知。 |
+| `HETUNE_RANDOM_SCHEDULE` | 否 | `true` | `true` / `false` | 开启后每天在时间窗口内随机选点执行一次签到（附带 `0–14` 秒微抖动），已签或未到点毫秒级跳过；关闭后按 `CHECKIN_CRON` 每次直接执行。 |
+| `HETUNE_RANDOM_WINDOW` | 否 | `08-11` | `开始-结束`（UTC+8 小时） | 随机时间窗口（如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
+| `HETUNE_REFRESH_TOKEN` | 条件必填 | *(留空)* | 字符串 | 可选备用 `refresh_token`（可从浏览器 `localStorage.refresh_token` 获取）；仅保存在本机模块 Env，未通过 MITM 捕获到刷新令牌时用于自动续签。 |
+| `HETUNE_POLICY` | 否 | *(留空)* | Egern 策略组名 | 可选，指定请求 `hetune.top` 所用的 Egern 策略组名称；留空则使用默认策略。 |
+| `HETUNE_SYNC_CODE` | 否 | *(留空)* | Davflare 授权码 | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备同步；留空时仅在本地使用，不连接 Davflare。 |
+| `HETUNE_SYNC_URL` | 否 | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | 可选，Davflare 同步服务基础地址；仅在填写 `HETUNE_SYNC_CODE` 后生效。 |
+
+> **内部变量 `MODE`**：由 YAML 按脚本绑定自动注入（`capture-request`、`capture-refresh-request`、`capture-response-cookie`、`capture-auth-response`、`http-checkin`、`http-status`、`checkin`、`status`、`checkin-manual`、`notification-test`），无需也不要手动配置。
+
+## 数据抓取规则与通知机制
+
+- **触发页面与操作**：在 Egern VPN 与 MITM 运行期间，打开 `https://hetune.top` 登录或访问会员页（等待自动触发 `/api/v1/auth/refresh` 或登录接口）。
+- **MITM 声明域名**：`hetune.top`。
+- **实际匹配规则（YAML 与脚本一致）**：
+  - 请求抓包（`capture-request`）：`^https://hetune\.top/(?!api/v1/auth/refresh(?:\?|$)|__egern/)`（提取 `Authorization: Bearer ...` 与 `Cookie`）。
+  - 刷新请求抓包（`capture-refresh-request`）：`^https://hetune\.top/api/v1/auth/refresh$`（提取 JSON 请求体中的 `refresh_token`，原样透传）。
+  - 响应 Cookie 合并（`capture-response-cookie`）：`^https://hetune\.top/(?!api/v1/auth/|__egern/)`（静默合并 `Set-Cookie`，不弹抓取通知）。
+  - 鉴权响应抓包（`capture-auth-response`）：`^https://hetune\.top/api/v1/auth/`（从 HTTP `2xx` 且 `code === 0` 的 JSON 响应提取 `access_token`、`refresh_token` 与 `expires_in`，原样透传）。
+- **提取字段与用途**：保存 `hetune.access_token`、`hetune.refresh_token`、`hetune.token_expires_at`、`hetune.cookies`，用于每日签到及过期自动调用 `POST /api/v1/auth/refresh` 续签。
+- **统一抓取与通知行为**：
+  - **每次访问都会重新抓取并比对**，不会因为本地已有缓存而跳过。
+  - **参与变化比对的关键字段**：`accessToken`、`refreshToken`（忽略无关 Cookie、`expires_in` 波动和时间戳）。
+  - 首次捕获双令牌 → 弹窗「河图登录态抓取完成」（仅有其中之一时为「抓取进行中」）；令牌完全一致 → **静默不弹窗**；任意令牌变化 → 更新存储并弹窗「河图登录态已更新」；非 `2xx`/业务错误/空白令牌 → 忽略，不覆盖已有有效数据、不误报。
+  - 同一页面短时间并发触发多次匹配请求时，内置 2 秒 `WeakMap` 去重守卫，最多弹窗 1 次。
 
 ## 自动续签与容错机制
 
@@ -67,7 +93,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hetune-chec
 
 ## 本地存储、总览关联与验证
 
-- **本地存储键**：`hetune.access_token`、`hetune.refresh_token`、`hetune.token_expires_at`、`hetune.auth_updated_at`、`hetune.last_success`、`hetune.last_result`、`hetune.daily_plan`。
+- **本地存储键**：`hetune.access_token`、`hetune.refresh_token`、`hetune.token_expires_at`、`hetune.cookies`、`hetune.auth_updated_at`、`hetune.last_result`、`hetune.last_success`、`hetune.daily_plan`、`hetune.capture_notice_state`、`hetune.capture_completeness`、`hetune.sync_status`、`hetune.last_synced_sig`。
 - **凭据与同步区别**：`HETUNE_REFRESH_TOKEN` 为河图官网登录刷新令牌（`localStorage.refresh_token`）；`HETUNE_SYNC_CODE` 为 Davflare `#/egern` 授权码。
 - **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示今日签到金额/状态与凭据有效性。
 - **验证步骤**：访问 `https://hetune.top/__egern/checkin` → 查看签到结果与秒级 `数据日期` → 如填了 `HETUNE_SYNC_CODE`，在 Davflare `#/egern` 确认 `hetune-checkin` 后刷新 `http://checkin-hub.egern/refresh`。

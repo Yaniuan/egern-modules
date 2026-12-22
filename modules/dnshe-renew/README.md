@@ -82,6 +82,14 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/dnshe-renew
 | `DNSHE_SYNC_CODE` | 否 | *(留空)* | Davflare 授权码 | 例：`egc_demo_code_123`。留空仅本地使用。 |
 | `DNSHE_SYNC_URL` | 否 | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | 仅在填写 `DNSHE_SYNC_CODE` 后生效。 |
 
+> **内部变量 `MODE`**：由 YAML 按脚本绑定自动注入（`http-status`、`checkin`、`status`、`checkin-manual`、`notification-test`），无需也不要手动配置。
+
+## 数据获取与触发条件（免 MITM）
+
+- **无需 MITM、无需手动抓包**：本模块不声明任何 `mitm.hostnames`，凭据仅通过 `DNSHE_API_AUTH`（或 `DNSHE_API_KEY` + `DNSHE_API_SECRET`）配置。
+- **虚拟控制页匹配规则**：`^http://dnshe-renew\.egern/(?:status|renew)(?:[/?#]|$)`（无需开启 HTTPS MITM）。
+- **触发方式**：按 `CHECKIN_CRON`（搭配随机窗口 `DNSHE_RANDOM_SCHEDULE` / `DNSHE_RANDOM_WINDOW`）自动调用 `api005.dnshe.com` 查询与续期；也可通过手动脚本或访问 `http://dnshe-renew.egern/renew` 立即触发，打开 `status` 时若存在未同步快照会自动向 Davflare 补传。
+
 ## 执行方式与各入口区别
 
 | 方式 | 入口 / 脚本名称 | 行为说明 |

@@ -54,6 +54,21 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-paus
 | `LEIGOD_SYNC_CODE` | 否 | *(留空)* | Davflare 授权码 | 可选，填后同步脱敏暂停状态；留空仅本地使用。 |
 | `LEIGOD_SYNC_URL` | 否 | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | 仅在填写 `LEIGOD_SYNC_CODE` 后生效。 |
 
+> **内部变量 `MODE`**：由 YAML 按脚本绑定自动注入（`capture-request`、`capture-response`、`http-pause`、`http-status`、`pause`、`status`、`pause-manual`、`notification-test`），无需也不要手动配置。
+
+## 数据抓取规则与通知机制
+
+- **MITM 声明域名**：`webapi.leigod.com`、`www.leigod.com`。
+- **实际匹配规则（YAML 与脚本一致）**：
+  - 请求抓包（`capture-request`）：`^https://(?:webapi\.leigod\.com/(?!__egern/)|www\.leigod\.com/)`（提取请求 Cookie 或 JSON 请求体中的 `account_token`，排除 `/__egern/` 虚拟页）。
+  - 响应抓包（`capture-response`）：`^https://(?:webapi\.leigod\.com/(?!__egern/)|www\.leigod\.com/)`（提取 JSON 响应中的 `data.login_info.account_token` 或 `data.account_token`）。
+- **提取字段与用途**：保存 `leigod.account_token`，用于调用雷神接口查询加速状态并执行自动暂停及二次复核。
+- **统一抓取与通知行为**：
+  - **每次访问都会重新抓取并比对**，不会因为本地已有缓存而跳过。
+  - **参与变化比对的关键字段**：`accountToken`（忽略其他 Cookie、空白字符和时间戳）。
+  - 首次捕获 → 弹窗「雷神加速器凭证抓取完成」；值完全相同 → **静默不弹窗**；`account_token` 变化 → 更新存储并弹窗「雷神加速器凭证已更新」；空值/无效响应 → 忽略，不覆盖已有有效数据、不误报。
+  - 同一页面短时间并发触发多次匹配请求时，内置 2 秒 `WeakMap` 去重守卫，最多弹窗 1 次。
+
 ## 执行方式与入口区别
 
 - **定时自动**：`雷神加速器 · 定时暂停`（默认每天 `03:00` 检查；若已在暂停状态不重复发暂停请求）。
@@ -65,7 +80,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-paus
 
 ## 本地存储、Davflare 同步与总览关联
 
-- **本地存储键**：`leigod.account_token`、`leigod.auth_updated_at`、`leigod.last_result`、`leigod.last_success`、`leigod.last_stats`、`leigod.daily_plan`、`leigod.sync_status`、`leigod.last_synced_sig`。
+- **本地存储键**：`leigod.account_token`、`leigod.auth_updated_at`、`leigod.last_result`、`leigod.last_success`、`leigod.last_stats`、`leigod.daily_plan`、`leigod.capture_notice_state`、`leigod.sync_status`、`leigod.last_synced_sig`。
 - **Davflare 同步**：`/api/egern/sync?module=leigod-pause`，**仅上传脱敏后的 `lastSuccess` / `lastResult` 与状态统计（`paused` / `pauseStatusId` / `lastPauseTime`），绝不上传 `account_token` 或 Cookie**（`meta.hasAuth` 固定为 `false`）。失败结果也会同步并保留上次成功快照。
 - **总览关联（`checkin-hub` & Davflare `#/egern`）**：已默认纳入 **「工具与自动化」** 分区，跨日不视为过期；状态为 `已暂停` / `待确认` / `失败` / `未配置` / `凭据失效` / `未运行`。
 - **验证方法**：访问 `https://webapi.leigod.com/__egern/pause` → 在 Davflare `#/egern` 确认出现 `leigod-pause` → 刷新 `http://checkin-hub.egern/refresh` 确认总览展示。

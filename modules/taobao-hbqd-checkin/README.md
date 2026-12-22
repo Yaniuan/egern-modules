@@ -38,22 +38,46 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd
 
 > **重要前提**：Egern 的 `schedule` 定时脚本与 `__egern/*` 虚拟控制页均依赖 **Egern VPN 与 MITM 处于运行状态**。
 
-## 模块环境变量说明（`env_schema`）
+## 模块参数与环境变量说明
 
-| 参数名 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `TAOBAO_CAPTURE` | `true` | 访问 `mtop.taobao.irises.hbqd.*` 时自动捕获完整 Cookie（含多段 HTTP/2 Cookie）与页面参数；关闭后保留已保存凭据但不再覆盖更新。 |
-| `TAOBAO_CAPTURE_NOTIFY` | `true` | 登录态抓取完成或状态变化时发送系统通知。 |
-| `TAOBAO_CHECKIN_ENABLED` | `true` | 控制每日 `schedule` 自动任务是否执行（不影响手动访问 `/__egern/checkin`）。 |
-| `TAOBAO_COIN_ENABLED` | `true` | 红包签到成功后自动调用 `mtop.taobao.pc.growth.taocoin.pcSign4Sync`（POST）与 `mtop.coingame.town.index.get.pc`（GET）完成淘金币签到与余额查询；遇风控或异常自动降级跳过，不影响红包签到结果。 |
-| `TAOBAO_COIN_TASKS_ENABLED` | `true` | 淘金币签到成功后，自动尝试执行逛商品、浏览跳转及领奖等 H5 日常任务（带步数/时间上限，遇风控自动降级跳过，不影响红包签到与淘金币签到）。 |
-| `TAOBAO_CHECKIN_NOTIFY` | `true` | 每日自动签到成功、已签或异常时发送系统通知。 |
-| `TAOBAO_RANDOM_SCHEDULE` | `true` | 开启后每天在时间窗口内随机选点执行一次签到（附带 `0–14` 秒微抖动），已签或未到点毫秒级跳过；关闭后按 `CHECKIN_CRON` 每次直接执行。 |
-| `TAOBAO_RANDOM_WINDOW` | `08-11` | 随机时间窗口（UTC+8 小时范围 `开始-结束`，如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
-| `TAOBAO_COOKIE` | *(留空)* | 可选备用完整 Cookie 字符串；仅保存在本机模块 Env，在未通过 MITM 捕获到 Cookie 时作兜底覆盖。 |
-| `TAOBAO_POLICY` | *(留空)* | 可选，指定请求 `h5api.m.taobao.com` 使用的 Egern 策略组名称；留空使用默认策略。 |
-| `TAOBAO_SYNC_CODE` | *(留空)* | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备同步；留空时仅在本机使用，不连接 Davflare。 |
-| `TAOBAO_SYNC_URL` | `https://davflare.anixuan.org` | 可选，Davflare 同步服务基础地址；仅在填写 `TAOBAO_SYNC_CODE` 后生效。 |
+### 模块参数（`compat_arguments`）
+
+| 参数名 | 必填 | 默认值 | 格式 / 要求 | 说明 |
+| :--- | :---: | :--- | :--- | :--- |
+| `CHECKIN_CRON` | 否 | `*/5 8-10 * * *` | 标准 5 字段 Cron | 默认每天 `08:00–10:55` 每 5 分钟轻检一次；关闭随机调度时改为固定时间执行。 |
+
+### 环境变量（`env_schema`）
+
+| 参数名 | 必填 | 默认值 | 可选值 / 格式 | 说明与获取方式 |
+| :--- | :---: | :--- | :--- | :--- |
+| `TAOBAO_CAPTURE` | 否 | `true` | `true` / `false` | 访问匹配 MTOP 接口时自动捕获完整 Cookie 与页面参数；关闭后保留已保存凭据但不再更新。 |
+| `TAOBAO_CAPTURE_NOTIFY` | 否 | `true` | `true` / `false` | 首次抓取或核心会话 Cookie/页面参数变化时的通知开关；关闭后静默保存。 |
+| `TAOBAO_CHECKIN_ENABLED` | 否 | `true` | `true` / `false` | 控制每日 `schedule` 自动任务是否执行（不影响手动访问 `/__egern/checkin`）。 |
+| `TAOBAO_COIN_ENABLED` | 否 | `true` | `true` / `false` | 红包签到成功后自动调用 `mtop.taobao.pc.growth.taocoin.pcSign4Sync`（POST）与 `mtop.coingame.town.index.get.pc`（GET）完成淘金币签到与余额查询；遇风控或异常自动降级跳过，不影响红包签到结果。 |
+| `TAOBAO_COIN_TASKS_ENABLED` | 否 | `true` | `true` / `false` | 淘金币签到成功后，自动尝试执行逛商品、浏览跳转及领奖等 H5 日常任务（带步数/时间上限，遇风控自动降级跳过，不影响红包签到与淘金币签到）。 |
+| `TAOBAO_CHECKIN_NOTIFY` | 否 | `true` | `true` / `false` | 每日自动签到成功、已签或异常时发送系统通知。 |
+| `TAOBAO_RANDOM_SCHEDULE` | 否 | `true` | `true` / `false` | 开启后每天在时间窗口内随机选点执行一次签到（附带 `0–14` 秒微抖动），已签或未到点毫秒级跳过；关闭后按 `CHECKIN_CRON` 每次直接执行。 |
+| `TAOBAO_RANDOM_WINDOW` | 否 | `08-11` | `开始-结束`（UTC+8 小时） | 随机时间窗口（如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
+| `TAOBAO_COOKIE` | 条件必填 | *(留空)* | 完整 Cookie 字符串 | 可选备用完整 Cookie 字符串（须含 `cookie2` 及至少一项辅助会话 Cookie，仅本机 Env）；自动抓包不可用时填写。 |
+| `TAOBAO_POLICY` | 否 | *(留空)* | Egern 策略组名 | 可选，指定请求 `h5api.m.taobao.com` 使用的 Egern 策略组名称；留空使用默认策略。 |
+| `TAOBAO_SYNC_CODE` | 否 | *(留空)* | Davflare 授权码 | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备同步；留空时仅在本地使用，不连接 Davflare。 |
+| `TAOBAO_SYNC_URL` | 否 | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | 可选，Davflare 同步服务基础地址；仅在填写 `TAOBAO_SYNC_CODE` 后生效。 |
+
+> **内部变量 `MODE`**：由 YAML 按脚本绑定自动注入（`capture-request`、`capture-response-cookie`、`http-checkin`、`http-status`、`checkin`、`status`、`checkin-manual`、`notification-test`），无需也不要手动配置。
+
+## 数据抓取规则与通知机制
+
+- **触发页面与操作**：在 Egern VPN 与 MITM 运行期间，打开 **淘宝 App → 红包签到** 页面（及可选进入一次淘金币页触发淘金币/小游戏请求）。
+- **MITM 声明域名**：`acs.m.taobao.com`、`h5api.m.taobao.com`。
+- **实际匹配规则（YAML 与脚本一致）**：
+  - 请求抓包（`capture-request`）：`^https://(?:acs|h5api)\.m\.taobao\.com/(?:gw|h5)/(?:mtop\.taobao\.irises\.hbqd\.|mtop\.taobao\.pc\.growth\.|mtop\.taobao\.pentaprism\.|mtop\.coingame\.)`（合并多段 HTTP/2 `Cookie`，并从 `majorpage` 请求 `data` 参数提取 `pageType`、`spmb`）。
+  - 响应 Cookie 同步（`capture-response-cookie`）：同上正则（合并响应 `Set-Cookie`，静默刷新 `_m_h5_tk`）。
+- **提取字段与用途**：保存完整 Cookie Jar 至 `taobao.hbqd.cookies`、页面参数至 `taobao.hbqd.page_params`，用于 H5 MTOP MD5 签名完成红包签到、淘金币签到及日常任务。
+- **统一抓取与通知行为**：
+  - **每次访问都会重新抓取并比对**，不会因为本地已有缓存而跳过。
+  - **参与变化比对的关键字段**：`cookie2`、`sgcookie`、`unb`、`cookie17`、`skt` 以及 `pageParams` 中的 `pageType`/`spmb`/`source`/`helpWay`（**忽略**易变频繁刷新的 `_m_h5_tk`、`_m_h5_tk_enc`、其他非核心 Cookie 顺序及时间戳）。
+  - 首次捕获 `cookie2` + 任一辅助项 → 弹窗「淘宝红包登录态抓取完成」（仅有部分核心字段时为「抓取进行中」）；关键字段未变 → **静默不弹窗**；核心会话 Cookie 或 `pageParams` 变化 → 更新存储并弹窗「淘宝红包登录态已更新」；未包含核心字段 → 忽略，不覆盖已有有效数据、不误报。
+  - 同一页面短时间并发触发多次匹配请求时，内置 2 秒 `WeakMap` 去重守卫，最多弹窗 1 次。
 
 ### 可选：多设备授权同步（Davflare）
 
@@ -85,7 +109,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd
 
 ## 本地存储、总览关联与验证
 
-- **本地存储键**：`taobao.hbqd.cookies`、`taobao.hbqd.cookies_updated_at`、`taobao.hbqd.last_success`、`taobao.hbqd.last_result`、`taobao.hbqd.last_stats`、`taobao.hbqd.daily_plan`。
+- **本地存储键**：`taobao.hbqd.cookies`、`taobao.hbqd.cookies_updated_at`、`taobao.hbqd.page_params`、`taobao.hbqd.last_result`、`taobao.hbqd.last_success`、`taobao.hbqd.last_stats`、`taobao.hbqd.daily_plan`、`taobao.hbqd.capture_notice_state`、`taobao.hbqd.capture_completeness`、`taobao.hbqd.sync_status`、`taobao.hbqd.last_synced_sig`。
 - **凭据与同步区别**：`TAOBAO_COOKIE` 为淘宝登录 Cookie；`TAOBAO_SYNC_CODE` 为 Davflare `#/egern` 授权码。
 - **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示元宝余额/折算金额与凭据有效性。
 - **验证步骤**：访问 `https://h5api.m.taobao.com/__egern/checkin` → 查看红包签到与元宝余额及秒级 `数据日期` → 如填了 `TAOBAO_SYNC_CODE`，在 Davflare `#/egern` 确认 `taobao-hbqd-checkin` 后刷新 `http://checkin-hub.egern/refresh`。

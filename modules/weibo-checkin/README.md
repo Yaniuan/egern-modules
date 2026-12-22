@@ -30,24 +30,39 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-check
 
 ### 模块参数（`compat_arguments`）
 
-| 参数名 | 默认值 | 说明 |
-| :--- | :--- | :--- |
-| `CHECKIN_CRON` | `*/5 8-10 * * *` | 标准 5 字段 Cron，默认每天 `08:00–10:55` 每 5 分钟轻检一次；关闭随机调度时改为固定时间执行。 |
+| 参数名 | 必填 | 默认值 | 格式 / 要求 | 说明 |
+| :--- | :---: | :--- | :--- | :--- |
+| `CHECKIN_CRON` | 否 | `*/5 8-10 * * *` | 标准 5 字段 Cron | 默认每天 `08:00–10:55` 每 5 分钟轻检一次；关闭随机调度时改为固定时间执行。 |
 
 ### 环境变量（`env_schema`）
 
-| 参数名 | 默认值 | 可选值 / 格式 | 说明 |
-| :--- | :--- | :--- | :--- |
-| `WEIBO_CAPTURE` | `true` | `true` / `false` | 是否自动抓取微博 `gsid` 等请求参数。 |
-| `WEIBO_CAPTURE_NOTIFY` | `true` | `true` / `false` | 抓取状态通知开关。 |
-| `WEIBO_CHECKIN_ENABLED` | `true` | `true` / `false` | 每日自动签到开关（不影响手动触发）。 |
-| `WEIBO_CHECKIN_NOTIFY` | `true` | `true` / `false` | 签到结果通知开关。 |
-| `WEIBO_RANDOM_SCHEDULE` | `true` | `true` / `false` | 是否启用随机时间窗口调度。 |
-| `WEIBO_RANDOM_WINDOW` | `08-11` | `开始-结束`（UTC+8 小时） | 随机执行时间窗口，需与 `CHECKIN_CRON` 覆盖时段一致。 |
-| `WEIBO_GSID` | *(留空)* | 含 `gsid=...` 的 URL 或纯 `gsid` | 备用微博 `gsid`（仅本机 Env）。 |
-| `WEIBO_POLICY` | *(留空)* | Egern 策略组名 | 可选，指定请求策略组；留空使用默认策略。 |
-| `WEIBO_SYNC_CODE` | *(留空)* | Davflare 授权码 | 可选，填写 Davflare「Egern 同步」授权码以启用跨设备同步；留空仅本地使用。 |
-| `WEIBO_SYNC_URL` | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | Davflare 同步服务地址；仅在填写 `WEIBO_SYNC_CODE` 后生效。 |
+| 参数名 | 必填 | 默认值 | 可选值 / 格式 | 说明与获取方式 |
+| :--- | :---: | :--- | :--- | :--- |
+| `WEIBO_CAPTURE` | 否 | `true` | `true` / `false` | 是否自动抓取微博 `gsid` 等请求参数；关闭后保留已有凭据但不再更新。 |
+| `WEIBO_CAPTURE_NOTIFY` | 否 | `true` | `true` / `false` | 首次抓取或 `gsid` 变化时的通知开关；关闭后静默保存。 |
+| `WEIBO_CHECKIN_ENABLED` | 否 | `true` | `true` / `false` | 每日自动签到开关（不影响手动触发）。 |
+| `WEIBO_CHECKIN_NOTIFY` | 否 | `true` | `true` / `false` | 签到结果通知开关。 |
+| `WEIBO_RANDOM_SCHEDULE` | 否 | `true` | `true` / `false` | 是否启用随机时间窗口调度。 |
+| `WEIBO_RANDOM_WINDOW` | 否 | `08-11` | `开始-结束`（UTC+8 小时） | 随机执行时间窗口，需与 `CHECKIN_CRON` 覆盖时段一致。 |
+| `WEIBO_GSID` | 条件必填 | *(留空)* | 含 `gsid=...` 的 URL 或纯 `gsid` | 备用微博 `gsid`（仅本机 Env）；自动抓包不可用时填写。 |
+| `WEIBO_POLICY` | 否 | *(留空)* | Egern 策略组名 | 可选，指定请求策略组；留空使用默认策略。 |
+| `WEIBO_SYNC_CODE` | 否 | *(留空)* | Davflare 授权码 | 可选，填写 Davflare「Egern 同步」授权码以启用跨设备同步；留空仅本地使用。 |
+| `WEIBO_SYNC_URL` | 否 | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | Davflare 同步服务地址；仅在填写 `WEIBO_SYNC_CODE` 后生效。 |
+
+> **内部变量 `MODE`**：由 YAML 按脚本绑定自动注入（`capture-request`、`http-checkin`、`http-status`、`checkin`、`status`、`checkin-manual`、`notification-test`），无需也不要手动配置。
+
+## 数据抓取规则与通知机制
+
+- **触发页面与操作**：在 Egern VPN 与 MITM 运行期间，打开 **微博 App → 超话** 页面触发 `api.weibo.cn` 请求。
+- **MITM 声明域名**：`api.weibo.cn`。
+- **实际匹配规则（YAML 与脚本一致）**：
+  - 请求抓包（`capture-request`）：`^https://api\.weibo\.cn/(?!__egern/)`（自动排除 `/__egern/` 虚拟页）。
+- **提取字段与用途**：从请求 URL 查询串按 `KEEP_PARAMS` 白名单提取 `gsid` 及客户端参数并保存至 `weibo.params`，用于分页拉取关注超话列表并批量签到。
+- **统一抓取与通知行为**：
+  - **每次访问都会重新抓取并比对**，不会因为本地已有缓存而跳过。
+  - **参与变化比对的关键字段**：`gsid`（忽略易变参数 `s`、`from`、`wm`、`c`、`ua` 等以及时间戳，但仍会静默合并更新客户端参数）。
+  - 首次捕获 `gsid` → 弹窗「微博超话登录态抓取完成」；`gsid` 未变 → **静默不弹窗**；`gsid` 变化 → 更新存储并弹窗「微博超话登录态已更新」；缺失 `gsid` → 忽略，不覆盖已有有效数据、不误报。
+  - 同一页面短时间并发触发多次匹配请求时，内置 2 秒 `WeakMap` 去重守卫，最多弹窗 1 次。
 
 ## 凭据来源与备用获取
 
@@ -57,7 +72,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-check
 
 ## 本地存储、总览关联与验证
 
-- **本地存储键**：`weibo.params`、`weibo.auth_updated_at`、`weibo.last_success`、`weibo.last_result`、`weibo.last_stats`、`weibo.daily_plan`。
+- **本地存储键**：`weibo.params`、`weibo.auth_updated_at`、`weibo.last_result`、`weibo.last_success`、`weibo.last_stats`、`weibo.daily_plan`、`weibo.capture_notice_state`、`weibo.sync_status`、`weibo.last_synced_sig`。
 - **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示已签超话比例与状态。
 - **验证步骤**：访问 `https://api.weibo.cn/__egern/checkin` → 查看超话签到统计与秒级 `数据日期` → 如已填 `WEIBO_SYNC_CODE`，在 Davflare `#/egern` 确认 `weibo-checkin` 后刷新 `http://checkin-hub.egern/refresh`。
 

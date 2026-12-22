@@ -34,7 +34,17 @@
 
 默认使用 HTTPS App API `https://app-api.yangjibao.com`。凭证读取优先级为：**本机模块 Env 中的 `YJB_TOKEN` > MITM 自动捕获并保存在 Egern `ctx.storage` 的本地令牌**。仓库文件不包含账户凭据；捕获与渲染日志及通知中均不会输出真实 Token 原文。脚本不会替你登录或绕过短信验证，只复用你在养基宝 App 登录后的既有凭证。
 
-- **捕获校验与防误报**：仅当 HTTP 响应状态 `2xx` 且业务返回合法或请求头包含有效格式令牌，并且 `ctx.storage` 写入成功后，才通知「自动获取成功」；若遇到无效请求头、登录接口返回非 `2xx` / 业务错误、或本地存储写入异常，明确弹出失败提示且不保存无效凭证、不误报成功。
+- **捕获校验与统一通知规则**：
+  - **MITM 声明域名**：`app-api.yangjibao.com`。
+  - **实际匹配规则（YAML 与脚本一致）**：
+    - 请求抓包（`capture-request`）：`^https://app-api\.yangjibao\.com/(?!__egern/)`（提取请求头 `Authorization` 中的令牌及 URL `/fund-accounts/<id>/` 中的 `accountId`，排除 `/__egern/` 虚拟页）。
+    - 登录响应抓包（`capture-auth-response`）：`^https://app-api\.yangjibao\.com/.*(?:login|auth)`（从 HTTP `2xx` 且业务码成功 `200`/`0` 的 JSON 响应提取 `token`/`access_token`/`auth_token` 与 `account_id`/`fund_account_id`，原样透传响应体）。
+  - **每次访问都会重新抓取并比对**，以 `(tokenHash, accountId)`（`tokenHash = md5(token)`，不存储明文比对到通知状态）判断是否发生变化：
+    - 首次捕获或从失效状态恢复 → 保存并弹窗「养基宝登录态自动获取成功」；
+    - 令牌哈希与账户 ID 完全一致 → **静默跳过**，不重复写存储、不弹窗；
+    - 已有有效登录态下令牌或账户 ID 变化 → 更新存储并弹窗「养基宝登录态已更新」；
+    - 请求头格式错误、登录接口返回非 `2xx`/业务错误或存储写入失败 → 明确弹出失败提示，**绝不覆盖已有有效凭证**、不误报成功或更新；
+    - 短时间并发重复请求内置 2 秒 `WeakMap` 去重守卫，最多弹窗 1 次。
 - **令牌失效自动标记**：使用自动捕获令牌请求持仓遇到 `401`/`403` 时，脚本会立即将本地捕获状态标记为失效并展示「登录令牌已失效」，提示重新打开/登录养基宝 App 自动刷新或手动更新 `YJB_TOKEN`。
 - **平台限制说明**：自动捕获依赖 Egern MITM 能正常解密 `app-api.yangjibao.com` 的 HTTPS 流量。如果当前系统未安装/未信任 Egern CA 证书，或者养基宝 iOS App 后续版本启用了强 SSL Pinning（证书绑定）导致 App 内请求被拒，请关闭 `YJB_AUTO_CAPTURE` 并改用下方 `yjb_tool.py --sms-login` 方案手动获取 `YJB_TOKEN`。
 
@@ -163,6 +173,8 @@ node modules/yjb-fund/scripts/preview.mjs --build
 | `YJB_SIGNING_SECRET` | 新版自动回退内置默认常量；旧版无默认值 | 字符串 | 新版留空或空字符串都会使用内置签名常量；通常无需填写。 |
 
 > **区别提醒**：`YJB_TOKEN` 是养基宝 App 登录令牌；`YJB_SYNC_CODE` 是 Davflare `#/egern` 跨设备同步授权码。
+>
+> **模块参数说明**：本模块没有 `compat_arguments`（无 `CHECKIN_CRON` 定时任务，依赖小组件 `refreshAfter` 与 `/__egern/refresh` 按需刷新）；`MODE` 由 YAML 内部自动注入（`capture-request`、`capture-auth-response`、`http-refresh`、`http-status`），无需也不要手动配置。
 
 ## 本地存储、Davflare 同步与总览关联
 

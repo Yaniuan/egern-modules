@@ -41,8 +41,8 @@
 | `CHECKIN_CRON` / `ALERT_CRON` | 15 个定时模块（`checkin-hub`、`yjb-fund` 无） | 签到类/DNSHE：`*/5 8-10 * * *`；雷神：`0 3 * * *`；萤石：`0 8-20/2 * * *`；汇率：`0 9 * * *` | 标准 5 字段 Cron（`分 时 日 月 周`）。配合随机窗口时必须覆盖 `<PREFIX>_RANDOM_WINDOW` 时段。 |
 | `<PREFIX>_RANDOM_SCHEDULE` | 11 个签到 + `dnshe-renew` + `leigod-pause` | 签到与 DNSHE：`true`；雷神：`false` | `true` 时在随机窗口内随机挑 1 个目标时间点 + `0–14` 秒抖动执行；`false` 时按 Cron 每次触发直接执行。 |
 | `<PREFIX>_RANDOM_WINDOW` | 11 个签到 + `dnshe-renew` + `leigod-pause` + `checkin-hub` | 签到/DNSHE/总览：`08-11`；雷神：`03-04` | UTC+8 小时区间，格式 `开始小时-结束小时`（`0–24` 整数且开始 < 结束），如 `08-11` 表示 `08:00–10:59`。 |
-| `<PREFIX>_CAPTURE` / `YJB_AUTO_CAPTURE` | 11 个签到 + `leigod-pause` + `yjb-fund` | `true` | 开启 MITM 自动抓取凭证开关；关闭后保留已有凭据但不再更新。 |
-| `<PREFIX>_CAPTURE_NOTIFY` | 11 个签到 + `leigod-pause` + `yjb-fund` | `true` | 捕获状态通知开关；关闭后静默保存。 |
+| `<PREFIX>_CAPTURE` / `YJB_AUTO_CAPTURE` | 11 个签到 + `leigod-pause` + `yjb-fund` | `true` | 开启 MITM 自动抓取凭证开关；每次进入匹配页面都会自动重新抓取并比对关键字段（关闭后保留已有凭据但不再更新）。 |
+| `<PREFIX>_CAPTURE_NOTIFY` | 11 个签到 + `leigod-pause` + `yjb-fund` | `true` | 统一抓取通知开关：首次捕获成功（或部分字段「抓取进行中」）及关键字段实质变化（「已更新」）才弹窗；相同数据（忽略顺序/时间戳/易变噪声）与 2 秒内并发重复请求静默，无效数据不覆盖不误报。关闭后全部静默保存。 |
 | `<PREFIX>_CHECKIN_ENABLED` / `LEIGOD_PAUSE_ENABLED` / `EZVIZ_CAPTURE_ENABLED` | 11 个签到 + 3 个工具 | `true` | 每日定时自动执行总开关（不影响手动脚本或网页触发）。 |
 | `<PREFIX>_CHECKIN_NOTIFY` / `LEIGOD_PAUSE_NOTIFY` / `EZVIZ_CAPTURE_NOTIFY` | 11 个签到 + 3 个工具 | `true` | 自动/定时执行结果系统通知开关。 |
 

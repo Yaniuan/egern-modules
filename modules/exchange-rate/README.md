@@ -36,21 +36,31 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-ra
 
 ## 配置参数
 
-| 参数名 | 默认值 | 可选值 / 格式 | 说明 |
-| :--- | :--- | :--- | :--- |
-| `BASE_CURRENCY` | `CNY` | 3 位货币代码 | 基准/兑换目标货币（如 `CNY`、`USD`、`HKD`、`EUR`、`JPY`、`GBP`）。 |
-| `CURRENCIES` | `USD,HKD,EUR,JPY,GBP` | 英文逗号分隔货币代码 | 小组件展示的货币列表；自动去重并排除 `BASE_CURRENCY`。留空时若基准货币非 `CNY`，会自动把 `CNY` 加入默认展示列表。 |
-| `DISPLAY_MODE` | `to_base` | `to_base` / `from_base` | `to_base` 显示 `1 外币 = X 基准货币`；`from_base` 显示 `1 基准货币 = X 目标货币`。 |
-| `REFRESH_MINUTES` | `60` | `5`–`1440` 整数 | 缓存有效期与建议刷新间隔（分钟）。受 iOS WidgetKit 调度预算限制，实际后台刷新时间由系统统筹安排。 |
-| `WIDGET_TITLE` | `实时汇率` | 任意文本 | 小组件顶部标题。 |
-| `POLICY` | *(留空)* | Egern 策略组名 | 为汇率 API 请求指定代理/分流策略组，留空则沿用默认路由。 |
-| `ALERT_CRON` | `0 9 * * *` | 标准 5 字段 Cron（模块参数 `compat_arguments`） | 极值提醒定时检查时间，默认每天 `09:00` 按设备时区执行。 |
-| `ALERT_ENABLED` | `true` | `true` / `false` | 控制每日定时检查近 N 天汇率极值并发送通知；关闭后不影响手动运行 `exchange-rate-alert-manual`。 |
-| `ALERT_LOOKBACK_DAYS` | `30` | `2`–`365` 整数 | 自然日回看窗口 `N`（含当前数据日期），默认 30 天。 |
-| `ALERT_CURRENCIES` | *(留空)* | 英文逗号分隔货币代码 | 指定参与极值检查的币种；留空时默认与 `CURRENCIES` 相同。 |
-| `ALERT_TYPES` | `both` | `both` / `high` / `low` | 按当前 `DISPLAY_MODE` 换算方向判断：`both` 新高与新低都提醒，`high` 仅新高，`low` 仅新低。 |
-| `SYNC_CODE` | *(留空)* | 授权码 | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备缓存与历史同步；留空时仅本地使用。 |
-| `SYNC_URL` | `https://davflare.anixuan.org` | URL | 可选，Davflare 同步服务基础地址；仅在填写 `SYNC_CODE` 后生效。 |
+> **全部为可选项**：本模块无需 API Key、Cookie 或 MITM，导入后不填任何参数即可使用。`MODE` 由 YAML 内部自动注入（`alert-check`、`alert-manual`），无需也不要手动配置。
+
+| 参数名 | 必填 | 默认值 | 可选值 / 格式 | 说明与设置方式 |
+| :--- | :---: | :--- | :--- | :--- |
+| `BASE_CURRENCY` | 否 | `CNY` | 3 位 ISO 4217 货币代码 | 基准/兑换目标货币（如 `CNY`、`USD`、`HKD`、`EUR`、`JPY`、`GBP`）。 |
+| `CURRENCIES` | 否 | `USD,HKD,EUR,JPY,GBP` | 英文逗号分隔货币代码 | 小组件展示的货币列表；自动去重并排除 `BASE_CURRENCY`。留空时若基准货币非 `CNY`，会自动把 `CNY` 加入默认展示列表。 |
+| `DISPLAY_MODE` | 否 | `to_base` | `to_base` / `from_base` | `to_base` 显示 `1 外币 = X 基准货币`；`from_base` 显示 `1 基准货币 = X 目标货币`。 |
+| `REFRESH_MINUTES` | 否 | `60` | `5`–`1440` 整数 | 缓存有效期与建议刷新间隔（分钟）。受 iOS WidgetKit 调度预算限制，实际后台刷新时间由系统统筹安排。 |
+| `WIDGET_TITLE` | 否 | `实时汇率` | 任意文本 | 小组件顶部标题。 |
+| `POLICY` | 否 | *(留空)* | Egern 策略组名 | 为汇率 API 请求指定代理/分流策略组，留空则沿用默认路由。 |
+| `ALERT_CRON` | 否 | `0 9 * * *` | 标准 5 字段 Cron（模块参数 `compat_arguments`） | 极值提醒定时检查时间，默认每天 `09:00` 按设备时区执行。 |
+| `ALERT_ENABLED` | 否 | `true` | `true` / `false` | 控制每日定时检查近 N 天汇率极值并发送通知；关闭后不影响手动运行 `exchange-rate-alert-manual`。 |
+| `ALERT_LOOKBACK_DAYS` | 否 | `30` | `2`–`365` 整数 | 自然日回看窗口 `N`（含当前数据日期），默认 30 天。 |
+| `ALERT_CURRENCIES` | 否 | *(留空)* | 英文逗号分隔货币代码 | 指定参与极值检查的币种；留空时默认与 `CURRENCIES` 相同。 |
+| `ALERT_TYPES` | 否 | `both` | `both` / `high` / `low` | 按当前 `DISPLAY_MODE` 换算方向判断：`both` 新高与新低都提醒，`high` 仅新高，`low` 仅新低。 |
+| `SYNC_CODE` | 否 | *(留空)* | Davflare 授权码 | 可选，填写在 Davflare「Egern 同步」页面生成的授权码以启用跨设备缓存与历史同步；留空时仅本地使用。 |
+| `SYNC_URL` | 否 | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | 可选，Davflare 同步服务基础地址；仅在填写 `SYNC_CODE` 后生效。 |
+
+## 数据获取与触发条件（免 MITM）
+
+- **无需 MITM、无需手动抓包**：本模块不声明任何 `mitm.hostnames`，无需任何第三方账号或密钥。
+- **自动触发方式**：
+  1. **小组件刷新**：按 `REFRESH_MINUTES`（缓存未过期时直接复用本地缓存，过期后按主源 + 3 个备用源顺序自动故障切换拉取；全部失败时回退上次成功缓存并标注「离线缓存」）。
+  2. **定时极值检查**：由 `exchange-rate-alert` 按 `ALERT_CRON`（默认每天 `09:00`）自动触发，基于 Frankfurter 真实历史序列（或本地累计日快照）检查近 `N` 天新高/新低并去重通知。
+  3. **手动极值检查**：可在 Egern 脚本入口手动运行 `exchange-rate-alert-manual` 查看检查摘要。
 
 ---
 

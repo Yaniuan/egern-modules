@@ -153,6 +153,15 @@ node modules/yjb-fund/scripts/preview.mjs --build
 | `YJB_SYNC_CODE` | 否 | *(留空)* | Davflare 授权码 | 可选，来自 Davflare `#/egern`；留空仅本地使用。 |
 | `YJB_SYNC_URL` | 否 | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | 仅填写 `YJB_SYNC_CODE` 后生效。 |
 
+### 代码支持的高级 / 兼容变量（未在远程 YAML `env_schema` 中展示）
+
+| 参数名 | 默认值 / 不配行为 | 格式 / 可选值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `YJB_OPEN_REFRESH_SECONDS` | 回退 `YJB_REFRESH_SECONDS`（默认 `60`） | `15`–`3600` 整数 | 旧版别名变量，仅在 `YJB_REFRESH_SECONDS` 未填写时读取。 |
+| `YJB_API` | `new` | `new` / `old` | 接口版本切换；切回旧版 HTTP 接口需显式设为 `old`（不推荐）。 |
+| `YJB_API_BASE` | 新版 `https://app-api.yangjibao.com`；旧版 `http://browser-plug-api.yangjibao.com` | HTTP(S) 基础地址 | 自建兼容网关时覆盖；普通用户留空即可。 |
+| `YJB_SIGNING_SECRET` | 新版自动回退内置默认常量；旧版无默认值 | 字符串 | 新版留空或空字符串都会使用内置签名常量；通常无需填写。 |
+
 > **区别提醒**：`YJB_TOKEN` 是养基宝 App 登录令牌；`YJB_SYNC_CODE` 是 Davflare `#/egern` 跨设备同步授权码。
 
 ## 本地存储、Davflare 同步与总览关联

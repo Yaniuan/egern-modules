@@ -46,6 +46,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd
 | `TAOBAO_CAPTURE_NOTIFY` | `true` | 登录态抓取完成或状态变化时发送系统通知。 |
 | `TAOBAO_CHECKIN_ENABLED` | `true` | 控制每日 `schedule` 自动任务是否执行（不影响手动访问 `/__egern/checkin`）。 |
 | `TAOBAO_COIN_ENABLED` | `true` | 红包签到成功后自动调用 `mtop.taobao.pc.growth.taocoin.pcSign4Sync`（POST）与 `mtop.coingame.town.index.get.pc`（GET）完成淘金币签到与余额查询；遇风控或异常自动降级跳过，不影响红包签到结果。 |
+| `TAOBAO_COIN_TASKS_ENABLED` | `true` | 淘金币签到成功后，自动尝试执行逛商品、浏览跳转及领奖等 H5 日常任务（带步数/时间上限，遇风控自动降级跳过，不影响红包签到与淘金币签到）。 |
 | `TAOBAO_CHECKIN_NOTIFY` | `true` | 每日自动签到成功、已签或异常时发送系统通知。 |
 | `TAOBAO_RANDOM_SCHEDULE` | `true` | 开启后每天在时间窗口内随机选点执行一次签到（附带 `0–14` 秒微抖动），已签或未到点毫秒级跳过；关闭后按 `CHECKIN_CRON` 每次直接执行。 |
 | `TAOBAO_RANDOM_WINDOW` | `08-11` | 随机时间窗口（UTC+8 小时范围 `开始-结束`，如 `08-11` 表示 `08:00–10:59`）；修改后请同步确保 `CHECKIN_CRON` 覆盖该时段。 |
@@ -88,4 +89,4 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd
 - **凭据与同步区别**：`TAOBAO_COOKIE` 为淘宝登录 Cookie；`TAOBAO_SYNC_CODE` 为 Davflare `#/egern` 授权码。
 - **总览关联**：已默认纳入 `checkin-hub` **「每日签到」** 分区与 Davflare `#/egern` 总览；展示元宝余额/折算金额与凭据有效性。
 - **验证步骤**：访问 `https://h5api.m.taobao.com/__egern/checkin` → 查看红包签到与元宝余额及秒级 `数据日期` → 如填了 `TAOBAO_SYNC_CODE`，在 Davflare `#/egern` 确认 `taobao-hbqd-checkin` 后刷新 `http://checkin-hub.egern/refresh`。
-- **关于淘金币浏览任务**：目前仅保留可选的淘金币每日签到与余额查询（`TAOBAO_COIN_ENABLED`）；自动浏览任务无官方公开 API 且易触发风控，暂不自动执行。
+- **关于淘金币日常任务开关**：代码当前已内置 `TAOBAO_COIN_TASKS_ENABLED`（默认 `true`），会按步数与耗时上限尽力尝试 H5 淘金币任务并在遇风控/缺少验证参数时自动降级；如需关闭仅保留红包与淘金币签到，可将其设为 `false`。

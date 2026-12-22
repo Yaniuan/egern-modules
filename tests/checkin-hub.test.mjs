@@ -181,7 +181,7 @@ test('local-only mode aggregates all 11 checkin modules with 0 HTTP calls, zero 
       assert.match(json, /凭据有效/);
       // 校验固定列宽对齐（名称 / 数据状态 / 签到状态列宽在所有行完全一致）
       const rows = widget.children[1].children;
-      const expectedWidths = family === 'systemLarge' ? [62, 52, 58] : [54, 42, 48];
+      const expectedWidths = family === 'systemLarge' ? [66, 42, 46] : [54, 42, 48];
       for (const row of rows) {
         const fixedWidths = row.children.filter((c) => typeof c.width === 'number' && c.children?.length > 0).map((c) => c.width);
         assert.deepEqual(fixedWidths, expectedWidths);
@@ -1149,4 +1149,154 @@ test('Davflare mode only displays connected modules in both sections, handles 40
   assert.match(htmlEmpty.body, /暂无已接入 Davflare 的模块/);
   assert.match(htmlEmpty.body, /云端暂无数据/);
   assert.doesNotMatch(htmlEmpty.body, /每日签到|工具与自动化/);
+});
+
+test('systemLarge adaptive density, true left alignment, and summary minScale across screenshot/comfortable/dense/empty/error states', async () => {
+  const nowMs = Date.parse('2026-12-22T20:10:00+08:00');
+  const todayIso = new Date(nowMs - 120_000).toISOString();
+  const syncEnv = {
+    CHECKIN_HUB_SYNC_CODE: 'egc_layout_test',
+    CHECKIN_HUB_SYNC_URL: 'https://davflare.anixuan.org',
+  };
+
+  const fullRemote = {
+    'hetune-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '今日签到成功，到账 $0.1' } } },
+    'huazhu-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '已签' }, lastStats: { memberPoint: 197, yearSignInCount: 8 } } },
+    'jd-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '已签' }, lastStats: { jingBeans: 243 } } },
+    'pdd-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '已签' }, lastStats: { point: 100, days: 2 } } },
+    'taobao-hbqd-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '已签' }, lastStats: { amount: 45305, cashValue: '4.53' } } },
+    'bili-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '已签' }, lastStats: { level: 4, money: 895 } } },
+    'netease-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '云贝 +50' }, lastStats: { yunbeiDone: true, yunbeiNum: 50 } } },
+    'dnshe-renew': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '正常' }, lastStats: { total: 11, minDaysLeft: 329 } } },
+    'yjb-fund': { ok: true, meta: { hasAuth: true, summary: '11 只基金' }, data: { version: 1, cache: { rows: [{ dailyChangeAmount: 1.72 }], savedAt: nowMs, marketStatus: 'closed', dataStatus: 'last_success' } } },
+    'exchange-rate': { ok: true, meta: { hasAuth: false, summary: 'CNY · 166 币种 · ER-API' }, data: { version: 1, caches: { CNY: { base: 'CNY', rates: { USD: 0.14 }, sourceShortName: 'ER-API', rateDate: '2026-12-22', fetchedAt: nowMs } } } },
+  };
+
+  function makeHttp(dataMap) {
+    return {
+      async get(url) {
+        const mod = new URL(url).searchParams.get('module');
+        if (Object.prototype.hasOwnProperty.call(dataMap, mod)) {
+          return { status: 200, text: async () => JSON.stringify(dataMap[mod]) };
+        }
+        return { status: 404, text: async () => '{"ok":false}' };
+      },
+    };
+  }
+
+  function fixedCellsOfRow(row) {
+    return row.children.filter((c) => c.type === 'stack' && typeof c.width === 'number' && c.children?.length > 0);
+  }
+
+  function summaryTextOfRow(row) {
+    return row.children.find((c) => c.type === 'text' && c.textAlign === 'right');
+  }
+
+  // 1) Screenshot scenario: 7 checkin + 1 utility + 2 market = 10 rows in systemLarge (compact tier)
+  const screenshotWidget = await buildHubWidget(
+    { env: syncEnv, storage: createStorage(), http: makeHttp(fullRemote), widgetFamily: 'systemLarge' },
+    nowMs,
+  );
+  assertNoFlex(screenshotWidget);
+  assert.ok(screenshotWidget.gap <= 4, `expected compact widget.gap <= 4, got ${screenshotWidget.gap}`);
+  const screenshotJson = JSON.stringify(screenshotWidget);
+  for (const name of ['综合任务总览', '河图', '华住会', '京东', '拼多多', '淘宝红包', 'B站', '网易云音乐', 'DNSHE 续期', '养基宝持仓', '实时汇率', '凭据有效 · Davflare 已同步']) {
+    assert.match(screenshotJson, new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+  const checkinCard = screenshotWidget.children[1];
+  const utilCard = screenshotWidget.children[3];
+  const marketCard = screenshotWidget.children[5];
+  assert.ok(checkinCard.gap <= 4 && checkinCard.padding[0] <= 6);
+  assert.ok(utilCard.gap <= 4 && utilCard.padding[0] <= 6);
+  assert.ok(marketCard.gap <= 4 && marketCard.padding[0] <= 6);
+  assert.equal(checkinCard.children.length, 7);
+  assert.equal(utilCard.children.length, 1);
+  assert.equal(marketCard.children.length, 2);
+
+  for (const row of checkinCard.children) {
+    const fixed = fixedCellsOfRow(row);
+    assert.deepEqual(fixed.map((c) => c.width), [66, 42, 46]);
+    // Name cell must use [text, spacer] so SwiftUI left-aligns instead of centering
+    assert.equal(fixed[0].children.length, 2);
+    assert.equal(fixed[0].children[0].type, 'text');
+    assert.equal(fixed[0].children[1].type, 'spacer');
+    const summary = summaryTextOfRow(row);
+    assert.ok(summary && summary.minScale <= 0.7, `expected summary minScale <= 0.7, got ${summary?.minScale}`);
+  }
+  for (const row of [...utilCard.children, ...marketCard.children]) {
+    const fixed = fixedCellsOfRow(row);
+    assert.deepEqual(fixed.map((c) => c.width), [66, 46]);
+    assert.equal(fixed[0].children.length, 2);
+    assert.equal(fixed[0].children[0].type, 'text');
+    assert.equal(fixed[0].children[1].type, 'spacer');
+    const summary = summaryTextOfRow(row);
+    assert.ok(summary && summary.minScale <= 0.7, `expected summary minScale <= 0.7, got ${summary?.minScale}`);
+  }
+
+  // Right-aligned fixed cell in systemSmall must use [spacer, text]
+  const smallWidget = await buildHubWidget(
+    { env: syncEnv, storage: createStorage(), http: makeHttp(fullRemote), widgetFamily: 'systemSmall' },
+    nowMs,
+  );
+  assertNoFlex(smallWidget);
+  const firstSmallRow = smallWidget.children[1].children[0];
+  const smallFixed = fixedCellsOfRow(firstSmallRow);
+  assert.equal(smallFixed[0].children[0].type, 'text');
+  assert.equal(smallFixed[0].children[1].type, 'spacer');
+  assert.equal(smallFixed[1].children[0].type, 'spacer');
+  assert.equal(smallFixed[1].children[1].type, 'text');
+  assert.ok(smallWidget.gap <= 3);
+
+  // 2) Comfortable tier: <= 6 rows and <= 1 extra section
+  const comfyRemote = {
+    'hetune-checkin': fullRemote['hetune-checkin'],
+    'jd-checkin': fullRemote['jd-checkin'],
+    'dnshe-renew': fullRemote['dnshe-renew'],
+  };
+  const comfyWidget = await buildHubWidget(
+    { env: syncEnv, storage: createStorage(), http: makeHttp(comfyRemote), widgetFamily: 'systemLarge' },
+    nowMs,
+  );
+  assertNoFlex(comfyWidget);
+  assert.equal(comfyWidget.gap, 7);
+  assert.deepEqual(fixedCellsOfRow(comfyWidget.children[1].children[0]).map((c) => c.width), [68, 44, 48]);
+
+  // 3) Dense tier: all 16 modules connected in systemLarge
+  const denseRemote = {
+    ...fullRemote,
+    'cloud189-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '+120M' } } },
+    'tieba-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '已签' }, lastStats: { total: 5, signed: 5 } } },
+    'v2ex-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '已签' }, lastStats: { days: 10 } } },
+    'weibo-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '已签' }, lastStats: { total: 3, signed: 3 } } },
+    'leigod-pause': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '已暂停' } } },
+    'ezviz-capture': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-22', at: todayIso, message: '已抓拍' } } },
+  };
+  const denseWidget = await buildHubWidget(
+    { env: syncEnv, storage: createStorage(), http: makeHttp(denseRemote), widgetFamily: 'systemLarge' },
+    nowMs,
+  );
+  assertNoFlex(denseWidget);
+  assert.ok(denseWidget.gap <= 3, `expected dense widget.gap <= 3, got ${denseWidget.gap}`);
+  assert.ok(denseWidget.children[1].gap <= 3, `expected dense card.gap <= 3, got ${denseWidget.children[1].gap}`);
+  assert.deepEqual(fixedCellsOfRow(denseWidget.children[1].children[0]).map((c) => c.width), [62, 38, 42]);
+
+  // 4) Empty & error states render cleanly in systemLarge without flex
+  const emptyLarge = await buildHubWidget(
+    { env: syncEnv, storage: createStorage(), http: makeHttp({}), widgetFamily: 'systemLarge' },
+    nowMs,
+  );
+  assertNoFlex(emptyLarge);
+  assert.match(JSON.stringify(emptyLarge), /暂无已接入 Davflare 的模块/);
+
+  const errLarge = await buildHubWidget(
+    {
+      env: syncEnv,
+      storage: createStorage(),
+      http: { async get() { return { status: 500, text: async () => 'err' }; } },
+      widgetFamily: 'systemLarge',
+    },
+    nowMs,
+  );
+  assertNoFlex(errLarge);
+  assert.match(JSON.stringify(errLarge), /同步请求失败/);
 });

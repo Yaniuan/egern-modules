@@ -36,14 +36,14 @@ scriptings:
   - http_request:
       name: "综合任务总览 · 状态页"
       match: "^http://checkin-hub\\.egern/(?:status|refresh)(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261222-6"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261222-7"
       update_interval: 300
       env:
         MODE: "http-status"
       timeout: 15
   - generic:
       name: "综合任务总览"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261222-6"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261222-7"
       update_interval: 300
       env:
         MODE: "status"

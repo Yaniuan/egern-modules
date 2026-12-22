@@ -1429,13 +1429,19 @@ function makeText(text, font, textColor, extra = {}) {
 }
 
 function makeFixedTextCell(text, width, font, textColor, textAlign = 'left') {
+  const textNode = makeText(text, font, textColor, { textAlign });
+  const children = textAlign === 'right'
+    ? [{ type: 'spacer' }, textNode]
+    : (textAlign === 'center'
+        ? [{ type: 'spacer' }, textNode, { type: 'spacer' }]
+        : [textNode, { type: 'spacer' }]);
   return {
     type: 'stack',
     direction: 'row',
     alignItems: 'center',
     justifyContent: textAlign === 'right' ? 'end' : (textAlign === 'center' ? 'center' : 'start'),
     width,
-    children: [makeText(text, font, textColor, { textAlign })],
+    children,
   };
 }
 
@@ -1461,6 +1467,141 @@ function makeDot(color, size = 7) {
     borderRadius: 999,
     backgroundColor: color,
     children: [],
+  };
+}
+
+function computeHomeWidgetMetrics(family, totalRows, extraSectionCount) {
+  const isSmall = family === 'systemSmall';
+  const isLarge = family === 'systemLarge' || family === 'systemExtraLarge';
+  if (isSmall) {
+    const tight = totalRows > 4 || extraSectionCount > 0;
+    return {
+      density: tight ? 'compact' : 'comfortable',
+      widgetPadding: tight ? [7, 8, 7, 8] : [9, 10, 9, 10],
+      widgetGap: tight ? 3 : 5,
+      headerIconSize: 12,
+      headerTitleSize: 11.5,
+      headerBadgeFontSize: 10,
+      headerBadgePadding: [2, 6, 2, 6],
+      cardPadding: tight ? [5, 7, 5, 7] : [7, 8, 7, 8],
+      cardGap: tight ? 3 : 5,
+      cardRadius: 12,
+      rowGap: 4,
+      dotSize: 6,
+      nameWidth: 46,
+      nameFontSize: 10,
+      summaryFontSize: 9.5,
+      dataPillWidth: 30,
+      statusPillWidth: 36,
+      pillFontSize: 9.5,
+      pillPadding: [1.5, 3, 1.5, 3],
+      sectionTitleSize: 9.5,
+      sectionBadgeSize: 9.5,
+      footerFontSize: 9.5,
+    };
+  }
+  if (isLarge) {
+    if (totalRows <= 6 && extraSectionCount <= 1) {
+      return {
+        density: 'comfortable',
+        widgetPadding: [12, 14, 12, 14],
+        widgetGap: 7,
+        headerIconSize: 15,
+        headerTitleSize: 14.5,
+        headerBadgeFontSize: 10.5,
+        headerBadgePadding: [2.5, 8, 2.5, 8],
+        cardPadding: [9, 12, 9, 12],
+        cardGap: 7,
+        cardRadius: 12,
+        rowGap: 6,
+        dotSize: 7.5,
+        nameWidth: 68,
+        nameFontSize: 12.5,
+        summaryFontSize: 11.5,
+        dataPillWidth: 44,
+        statusPillWidth: 48,
+        pillFontSize: 10.5,
+        pillPadding: [2, 4, 2, 4],
+        sectionTitleSize: 11,
+        sectionBadgeSize: 10.5,
+        footerFontSize: 10.5,
+      };
+    }
+    if (totalRows <= 11) {
+      return {
+        density: 'compact',
+        widgetPadding: [10, 12, 10, 12],
+        widgetGap: 4,
+        headerIconSize: 13.5,
+        headerTitleSize: 13,
+        headerBadgeFontSize: 10,
+        headerBadgePadding: [2, 7, 2, 7],
+        cardPadding: [6, 10, 6, 10],
+        cardGap: 4,
+        cardRadius: 10,
+        rowGap: 5,
+        dotSize: 6.5,
+        nameWidth: 66,
+        nameFontSize: 11.5,
+        summaryFontSize: 10.5,
+        dataPillWidth: 42,
+        statusPillWidth: 46,
+        pillFontSize: 10,
+        pillPadding: [1.5, 3, 1.5, 3],
+        sectionTitleSize: 10,
+        sectionBadgeSize: 9.5,
+        footerFontSize: 10,
+      };
+    }
+    return {
+      density: 'dense',
+      widgetPadding: [8, 10, 8, 10],
+      widgetGap: 2.5,
+      headerIconSize: 12,
+      headerTitleSize: 12,
+      headerBadgeFontSize: 9.5,
+      headerBadgePadding: [1.5, 6, 1.5, 6],
+      cardPadding: [4, 9, 4, 9],
+      cardGap: 2.5,
+      cardRadius: 9,
+      rowGap: 4,
+      dotSize: 5.5,
+      nameWidth: 62,
+      nameFontSize: 10.5,
+      summaryFontSize: 9.5,
+      dataPillWidth: 38,
+      statusPillWidth: 42,
+      pillFontSize: 9,
+      pillPadding: [1, 3, 1, 3],
+      sectionTitleSize: 9.5,
+      sectionBadgeSize: 9,
+      footerFontSize: 9,
+    };
+  }
+  const tight = totalRows > 4 || extraSectionCount > 0;
+  return {
+    density: tight ? 'compact' : 'comfortable',
+    widgetPadding: tight ? [7, 10, 7, 10] : [10, 14, 10, 14],
+    widgetGap: tight ? 3 : 5,
+    headerIconSize: 14,
+    headerTitleSize: 13.5,
+    headerBadgeFontSize: 10,
+    headerBadgePadding: [2, 6, 2, 6],
+    cardPadding: tight ? [5, 9, 5, 9] : [7, 11, 7, 11],
+    cardGap: tight ? 3 : 6,
+    cardRadius: 12,
+    rowGap: 6,
+    dotSize: 7,
+    nameWidth: 54,
+    nameFontSize: 12,
+    summaryFontSize: 10.5,
+    dataPillWidth: 42,
+    statusPillWidth: 48,
+    pillFontSize: 9.5,
+    pillPadding: [1.5, 3, 1.5, 3],
+    sectionTitleSize: 10,
+    sectionBadgeSize: 9.5,
+    footerFontSize: 9.5,
   };
 }
 
@@ -1754,6 +1895,10 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
 
   const isSmall = family === 'systemSmall';
   const isLarge = family === 'systemLarge' || family === 'systemExtraLarge';
+  const totalRows = (hasItems ? snap.items.length : 0)
+    + (isSmall ? 0 : ((hasUtils ? snap.utilityItems.length : 0) + (hasMarkets ? snap.marketItems.length : 0)));
+  const extraSectionCount = (hasUtils ? 1 : 0) + (hasMarkets ? 1 : 0);
+  const metrics = computeHomeWidgetMetrics(family, totalRows, extraSectionCount);
   const widgetBg = { light: '#F6F7FB', dark: '#14161A' };
   const cardBg = { light: '#FFFFFF', dark: '#1E2229' };
   const headerBadgeLabel = (!hasItems && hasUtils)
@@ -1773,12 +1918,12 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
         type: 'image',
         src: 'sf-symbol:checklist.checked',
         color: accentFg,
-        width: isSmall ? 12 : (isLarge ? 16 : 14),
-        height: isSmall ? 12 : (isLarge ? 16 : 14),
+        width: metrics.headerIconSize,
+        height: metrics.headerIconSize,
       },
       makeText(
         isSmall ? '任务总览' : snap.title,
-        { size: isSmall ? 11.5 : (isLarge ? 15 : 13.5), weight: 'bold' },
+        { size: metrics.headerTitleSize, weight: 'bold' },
         primaryFg,
       ),
       { type: 'spacer' },
@@ -1786,11 +1931,11 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
         type: 'stack',
         direction: 'row',
         alignItems: 'center',
-        padding: isLarge ? [3, 8, 3, 8] : [2, 6, 2, 6],
+        padding: metrics.headerBadgePadding,
         borderRadius: 999,
         backgroundColor: headerBadgeTone.bg,
         children: [
-          makeText(headerBadgeLabel, { size: isLarge ? 11 : 10, weight: 'semibold' }, headerBadgeTone.fg),
+          makeText(headerBadgeLabel, { size: metrics.headerBadgeFontSize, weight: 'semibold' }, headerBadgeTone.fg),
         ],
       },
     ],
@@ -1804,13 +1949,13 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
         type: 'stack',
         direction: 'row',
         alignItems: 'center',
-        gap: 4,
+        gap: metrics.rowGap,
         children: [
-          makeDot(tone.fg, 6),
-          makeFixedTextCell(item.name, 46, { size: 10, weight: 'medium' }, primaryFg, 'left'),
+          makeDot(tone.fg, metrics.dotSize),
+          makeFixedTextCell(item.name, metrics.nameWidth, { size: metrics.nameFontSize, weight: 'medium' }, primaryFg, 'left'),
           { type: 'spacer' },
-          makeFixedTextCell(item.dataStatusCompact, 30, { size: 9.5, weight: 'medium' }, dataTone.fg, 'right'),
-          makeFixedTextCell(item.shortStatus, 36, { size: 9.5, weight: 'semibold', family: 'Menlo' }, tone.fg, 'right'),
+          makeFixedTextCell(item.dataStatusCompact, metrics.dataPillWidth, { size: metrics.pillFontSize, weight: 'medium' }, dataTone.fg, 'right'),
+          makeFixedTextCell(item.shortStatus, metrics.statusPillWidth, { size: metrics.pillFontSize, weight: 'semibold', family: 'Menlo' }, tone.fg, 'right'),
         ],
       };
     }
@@ -1818,25 +1963,25 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
       type: 'stack',
       direction: 'row',
       alignItems: 'center',
-      gap: isLarge ? 8 : 6,
+      gap: metrics.rowGap,
       children: [
-        makeDot(tone.fg, isLarge ? 8 : 7),
-        makeFixedTextCell(item.name, isLarge ? 62 : 54, { size: isLarge ? 13 : 12, weight: 'semibold' }, primaryFg, 'left'),
+        makeDot(tone.fg, metrics.dotSize),
+        makeFixedTextCell(item.name, metrics.nameWidth, { size: metrics.nameFontSize, weight: 'semibold' }, primaryFg, 'left'),
         { type: 'spacer' },
-        makeText(item.summary, { size: isLarge ? 12 : 10.5, family: 'Menlo' }, secondaryFg, { textAlign: 'right' }),
+        makeText(item.summary, { size: metrics.summaryFontSize, family: 'Menlo' }, secondaryFg, { textAlign: 'right', minScale: 0.68 }),
         makeFixedPill(
           item.dataStatusLabel,
-          isLarge ? 52 : 42,
-          { size: isLarge ? 11 : 9.5, weight: 'semibold' },
+          metrics.dataPillWidth,
+          { size: metrics.pillFontSize, weight: 'semibold' },
           dataTone,
-          isLarge ? [2, 4, 2, 4] : [1.5, 3, 1.5, 3],
+          metrics.pillPadding,
         ),
         makeFixedPill(
           item.shortStatus,
-          isLarge ? 58 : 48,
-          { size: isLarge ? 11 : 9.5, weight: 'semibold', family: 'Menlo' },
+          metrics.statusPillWidth,
+          { size: metrics.pillFontSize, weight: 'semibold', family: 'Menlo' },
           tone,
-          isLarge ? [2, 4, 2, 4] : [1.5, 3, 1.5, 3],
+          metrics.pillPadding,
         ),
       ],
     };
@@ -1847,9 +1992,9 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
     bodyChildren.push({
       type: 'stack',
       direction: 'column',
-      gap: isSmall ? 5 : (isLarge ? 9 : 6),
-      padding: isSmall ? [7, 8, 7, 8] : (isLarge ? [10, 14, 10, 14] : [7, 11, 7, 11]),
-      borderRadius: 12,
+      gap: metrics.cardGap,
+      padding: metrics.cardPadding,
+      borderRadius: metrics.cardRadius,
       backgroundColor: cardBg,
       children: rows,
     });
@@ -1860,7 +2005,7 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
       alignItems: 'center',
       justifyContent: 'center',
       padding: isSmall ? [10, 8, 10, 8] : (isLarge ? [18, 14, 18, 14] : [14, 11, 14, 11]),
-      borderRadius: 12,
+      borderRadius: metrics.cardRadius,
       backgroundColor: cardBg,
       children: [makeText(emptyHint, { size: isSmall ? 10 : (isLarge ? 12.5 : 11.5), weight: 'medium' }, secondaryFg, { textAlign: 'center', maxLines: 2 })],
     });
@@ -1877,7 +2022,7 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
         borderRadius: 10,
         backgroundColor: cardBg,
         children: [
-          makeDot(utilBadgeTone.fg, 6),
+          makeDot(utilBadgeTone.fg, metrics.dotSize),
           makeFixedTextCell('工具', 30, { size: 9.5, weight: 'semibold' }, secondaryFg, 'left'),
           { type: 'spacer' },
           makeText(snap.utilityBadgeLabel, { size: 9.5, weight: 'semibold', family: 'Menlo' }, utilBadgeTone.fg, { textAlign: 'right' }),
@@ -1890,18 +2035,18 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
           type: 'stack',
           direction: 'row',
           alignItems: 'center',
-          gap: isLarge ? 8 : 6,
+          gap: metrics.rowGap,
           children: [
-            makeDot(tone.fg, isLarge ? 8 : 7),
-            makeFixedTextCell(item.name, isLarge ? 62 : 54, { size: isLarge ? 12.5 : 11.5, weight: 'semibold' }, primaryFg, 'left'),
+            makeDot(tone.fg, metrics.dotSize),
+            makeFixedTextCell(item.name, metrics.nameWidth, { size: metrics.nameFontSize, weight: 'semibold' }, primaryFg, 'left'),
             { type: 'spacer' },
-            makeText(item.summary, { size: isLarge ? 11.5 : 10, family: 'Menlo' }, secondaryFg, { textAlign: 'right' }),
+            makeText(item.summary, { size: metrics.summaryFontSize, family: 'Menlo' }, secondaryFg, { textAlign: 'right', minScale: 0.68 }),
             makeFixedPill(
               item.shortStatus,
-              isLarge ? 58 : 48,
-              { size: isLarge ? 10.5 : 9.5, weight: 'semibold', family: 'Menlo' },
+              metrics.statusPillWidth,
+              { size: metrics.pillFontSize, weight: 'semibold', family: 'Menlo' },
               tone,
-              isLarge ? [2, 4, 2, 4] : [1.5, 3, 1.5, 3],
+              metrics.pillPadding,
             ),
           ],
         };
@@ -1912,17 +2057,17 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
         alignItems: 'center',
         padding: [0, 4, 0, 4],
         children: [
-          makeText('工具与自动化', { size: isLarge ? 11.5 : 10, weight: 'semibold' }, secondaryFg),
+          makeText('工具与自动化', { size: metrics.sectionTitleSize, weight: 'semibold' }, secondaryFg),
           { type: 'spacer' },
-          makeText(snap.utilityBadgeLabel, { size: isLarge ? 10.5 : 9.5, weight: 'semibold', family: 'Menlo' }, utilBadgeTone.fg, { textAlign: 'right' }),
+          makeText(snap.utilityBadgeLabel, { size: metrics.sectionBadgeSize, weight: 'semibold', family: 'Menlo' }, utilBadgeTone.fg, { textAlign: 'right' }),
         ],
       });
       utilitySectionChildren.push({
         type: 'stack',
         direction: 'column',
-        gap: isLarge ? 8 : 5,
-        padding: isLarge ? [10, 14, 10, 14] : [7, 11, 7, 11],
-        borderRadius: 12,
+        gap: metrics.cardGap,
+        padding: metrics.cardPadding,
+        borderRadius: metrics.cardRadius,
         backgroundColor: cardBg,
         children: utilityRows,
       });
@@ -1940,7 +2085,7 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
         borderRadius: 10,
         backgroundColor: cardBg,
         children: [
-          makeDot(marketBadgeTone.fg, 6),
+          makeDot(marketBadgeTone.fg, metrics.dotSize),
           makeFixedTextCell('行情', 30, { size: 9.5, weight: 'semibold' }, secondaryFg, 'left'),
           { type: 'spacer' },
           makeText(snap.marketBadgeLabel, { size: 9.5, weight: 'semibold', family: 'Menlo' }, marketBadgeTone.fg, { textAlign: 'right' }),
@@ -1953,18 +2098,18 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
           type: 'stack',
           direction: 'row',
           alignItems: 'center',
-          gap: isLarge ? 8 : 6,
+          gap: metrics.rowGap,
           children: [
-            makeDot(tone.fg, isLarge ? 8 : 7),
-            makeFixedTextCell(item.name, isLarge ? 62 : 54, { size: isLarge ? 12.5 : 11.5, weight: 'semibold' }, primaryFg, 'left'),
+            makeDot(tone.fg, metrics.dotSize),
+            makeFixedTextCell(item.name, metrics.nameWidth, { size: metrics.nameFontSize, weight: 'semibold' }, primaryFg, 'left'),
             { type: 'spacer' },
-            makeText(item.summary, { size: isLarge ? 11.5 : 10, family: 'Menlo' }, secondaryFg, { textAlign: 'right' }),
+            makeText(item.summary, { size: metrics.summaryFontSize, family: 'Menlo' }, secondaryFg, { textAlign: 'right', minScale: 0.68 }),
             makeFixedPill(
               item.shortStatus,
-              isLarge ? 58 : 48,
-              { size: isLarge ? 10.5 : 9.5, weight: 'semibold', family: 'Menlo' },
+              metrics.statusPillWidth,
+              { size: metrics.pillFontSize, weight: 'semibold', family: 'Menlo' },
               tone,
-              isLarge ? [2, 4, 2, 4] : [1.5, 3, 1.5, 3],
+              metrics.pillPadding,
             ),
           ],
         };
@@ -1975,17 +2120,17 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
         alignItems: 'center',
         padding: [0, 4, 0, 4],
         children: [
-          makeText('行情与资产', { size: isLarge ? 11.5 : 10, weight: 'semibold' }, secondaryFg),
+          makeText('行情与资产', { size: metrics.sectionTitleSize, weight: 'semibold' }, secondaryFg),
           { type: 'spacer' },
-          makeText(snap.marketBadgeLabel, { size: isLarge ? 10.5 : 9.5, weight: 'semibold', family: 'Menlo' }, marketBadgeTone.fg, { textAlign: 'right' }),
+          makeText(snap.marketBadgeLabel, { size: metrics.sectionBadgeSize, weight: 'semibold', family: 'Menlo' }, marketBadgeTone.fg, { textAlign: 'right' }),
         ],
       });
       marketSectionChildren.push({
         type: 'stack',
         direction: 'column',
-        gap: isLarge ? 8 : 5,
-        padding: isLarge ? [10, 14, 10, 14] : [7, 11, 7, 11],
-        borderRadius: 12,
+        gap: metrics.cardGap,
+        padding: metrics.cardPadding,
+        borderRadius: metrics.cardRadius,
         backgroundColor: cardBg,
         children: marketRows,
       });
@@ -2008,19 +2153,19 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
     children: [
       makeText(
         isSmall ? `${snap.dataStatusLabel} · ${syncLabels.compact}` : `${snap.dataStatusLabel} · ${syncLabels.full}`,
-        { size: isLarge ? 11 : 9.5 },
+        { size: metrics.footerFontSize },
         mutedFg,
       ),
       { type: 'spacer' },
-      makeText(isSmall ? snap.updatedTime : `刷新 ${snap.updatedTime}`, { size: isLarge ? 11 : 9.5, family: 'Menlo' }, mutedFg, { textAlign: 'right' }),
+      makeText(isSmall ? snap.updatedTime : `刷新 ${snap.updatedTime}`, { size: metrics.footerFontSize, family: 'Menlo' }, mutedFg, { textAlign: 'right' }),
     ],
   };
 
   return {
     type: 'widget',
     refreshAfter,
-    padding: isSmall ? [9, 10, 9, 10] : (isLarge ? 14 : [10, 14, 10, 14]),
-    gap: isSmall ? 5 : (isLarge ? 8 : 5),
+    padding: metrics.widgetPadding,
+    gap: metrics.widgetGap,
     backgroundColor: widgetBg,
     children: [header, ...bodyChildren, ...utilitySectionChildren, ...marketSectionChildren, { type: 'spacer' }, footer],
   };

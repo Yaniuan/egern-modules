@@ -67,11 +67,11 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/taobao-hbqd
 
 ## 数据抓取规则与通知机制
 
-- **触发页面与操作**：在 Egern VPN 与 MITM 运行期间，打开 **淘宝 App → 红包签到** 页面（及可选进入一次淘金币页触发淘金币/小游戏请求）。
-- **MITM 声明域名**：`acs.m.taobao.com`、`h5api.m.taobao.com`。
+- **触发页面与操作**：在 Egern VPN 与 MITM 运行期间，**平时正常打开淘宝 App 浏览首页即可自动刷新登录态**；首次配置或需补齐 `pageType`/`spmb` 页面参数时，打开 **淘宝 App → 红包签到** 页面。
+- **MITM 声明域名**：`acs.m.taobao.com`、`guide-acs.m.taobao.com`、`h5api.m.taobao.com`。
 - **实际匹配规则（YAML 与脚本一致）**：
-  - 请求抓包（`capture-request`）：`^https://(?:acs|h5api)\.m\.taobao\.com/(?:gw|h5)/(?:mtop\.taobao\.irises\.hbqd\.|mtop\.taobao\.pc\.growth\.|mtop\.taobao\.pentaprism\.|mtop\.coingame\.)`（合并多段 HTTP/2 `Cookie`，并从 `majorpage` 请求 `data` 参数提取 `pageType`、`spmb`）。
-  - 响应 Cookie 同步（`capture-response-cookie`）：同上正则（合并响应 `Set-Cookie`，静默刷新 `_m_h5_tk`）。
+  - 请求抓包（`capture-request`）：`^https://(?:(?:guide-)?acs|h5api)\.m\.taobao\.com/(?:gw|h5)/mtop\.`（合并多段 HTTP/2 `Cookie`，并从 `majorpage` 请求 `data` 参数提取 `pageType`、`spmb`；无核心会话 Cookie、`_m_h5_tk` 且无页面参数的请求直接跳过）。
+  - 响应 Cookie 同步（`capture-response-cookie`）：同上正则（合并响应 `Set-Cookie`，静默刷新 `_m_h5_tk`，并保护核心会话 Cookie 不被空值或过期 `Set-Cookie` 误删）。
 - **提取字段与用途**：保存完整 Cookie Jar 至 `taobao.hbqd.cookies`、页面参数至 `taobao.hbqd.page_params`，用于 H5 MTOP MD5 签名完成红包签到、淘金币签到及日常任务。
 - **统一抓取与通知行为**：
   - **每次访问都会重新抓取并比对**，不会因为本地已有缓存而跳过。

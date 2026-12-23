@@ -119,6 +119,7 @@ test('taobao-hbqd-checkin manifest follows repo naming, MITM, scripting, and wid
     /manual:\s*"?https:\/\/github\.com\/Yaniuan\/egern-modules\/blob\/main\/modules\/taobao-hbqd-checkin\/README\.md"?/m,
   );
   assert.match(yamlText, /acs\.m\.taobao\.com/);
+  assert.match(yamlText, /guide-acs\.m\.taobao\.com/);
   assert.match(yamlText, /h5api\.m\.taobao\.com/);
 
   const scriptUrls = [...yamlText.matchAll(/script_url:\s*"?([^"\s]+)"?/g)].map((m) => m[1]);
@@ -1795,4 +1796,71 @@ test('taobao-hbqd-checkin unified capture notifies on first capture and core coo
   assert.equal(notices.length, 3);
   assert.match(notices[2].title, /已更新/);
   assert.equal(storage.getJSON('taobao.hbqd.page_params')?.pageType, 'hbqd2026');
+});
+
+test('guide-acs general mtop capture auto-refreshes cookie2, ignores identical noise, and protects core cookies from empty/expired wiping', async () => {
+  const storage = createStorage();
+  const notices = [];
+  const ctx = { env: {}, storage, notify: (n) => notices.push(n) };
+  const homeUrl = 'https://guide-acs.m.taobao.com/gw/mtop.taobao.wireless.home.newface.awesome.get/1.0/';
+
+  // 1) 平时打开淘宝首页（guide-acs.m.taobao.com）即可自动捕获完整登录态
+  await captureRequest({
+    ...ctx,
+    request: {
+      url: homeUrl,
+      headers: { Cookie: 'cookie2=home_c1; sgcookie=home_sg1; unb=999; cna=cna1' },
+    },
+  });
+  assert.equal(notices.length, 1);
+  assert.match(notices[0].title, /抓取完成/);
+  const firstUpdatedAt = storage.get('taobao.hbqd.cookies_updated_at');
+  assert.ok(firstUpdatedAt);
+
+  // 2) 重复相同核心 Cookie 或仅无关 Cookie 变化时不更新 cookies_updated_at 且不弹窗
+  await captureRequest({
+    ...ctx,
+    request: {
+      url: homeUrl,
+      headers: { Cookie: 'cookie2=home_c1; sgcookie=home_sg1; unb=999; cna=cna2' },
+    },
+  });
+  assert.equal(notices.length, 1);
+  assert.equal(storage.get('taobao.hbqd.cookies_updated_at'), firstUpdatedAt);
+
+  // 3) 空核心 Cookie 值与过期 Set-Cookie 不得清除已保存的核心会话 Cookie（非核心 Cookie 仍可过期删除）
+  await captureRequest({
+    ...ctx,
+    request: {
+      url: homeUrl,
+      headers: { Cookie: 'cookie2=; sgcookie=   ; cna=cna3' },
+    },
+  });
+  await captureResponseCookie({
+    ...ctx,
+    response: {
+      headers: {
+        'set-cookie': 'cookie2=deleted; Max-Age=0; Path=/, sgcookie=; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/, cna=deleted; Max-Age=0; Path=/',
+      },
+    },
+  });
+  const afterProtect = storage.getJSON('taobao.hbqd.cookies');
+  assert.equal(afterProtect.cookie2, 'home_c1');
+  assert.equal(afterProtect.sgcookie, 'home_sg1');
+  assert.equal(afterProtect.unb, '999');
+  assert.equal(afterProtect.cna, undefined);
+  assert.equal(notices.length, 1);
+
+  // 4) 淘宝 App 常规流量携带新 cookie2 时自动静默更新并提醒「已更新」
+  await captureRequest({
+    ...ctx,
+    request: {
+      url: homeUrl,
+      headers: { Cookie: 'cookie2=home_c2; sgcookie=home_sg1; unb=999' },
+    },
+  });
+  assert.equal(storage.getJSON('taobao.hbqd.cookies')?.cookie2, 'home_c2');
+  assert.equal(notices.length, 2);
+  assert.match(notices[1].title, /已更新/);
+  assert.doesNotMatch(JSON.stringify(notices), /home_c1|home_c2|home_sg1/);
 });

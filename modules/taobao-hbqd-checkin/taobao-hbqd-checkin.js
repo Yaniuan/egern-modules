@@ -37,6 +37,7 @@ const DEFAULT_ORIGIN = 'https://pages-fast.m.taobao.com';
 const HTTP_TIMEOUT_MS = 15000;
 
 const COMPANION_COOKIE_KEYS = ['sgcookie', 'unb', 'cookie17', 'skt'];
+const CORE_SESSION_COOKIE_KEYS = new Set(['cookie2', ...COMPANION_COOKIE_KEYS]);
 
 const SETTINGS = {
   captureEnabled: 'TAOBAO_CAPTURE',
@@ -894,7 +895,26 @@ async function writeJSON(ctx, key, value) {
 }
 
 function isTaobaoHbqdURL(url) {
-  return /^https:\/\/(?:acs|h5api)\.m\.taobao\.com\/(?:gw|h5)\/(?:mtop\.taobao\.irises\.hbqd\.|mtop\.taobao\.pc\.growth\.|mtop\.taobao\.pentaprism\.|mtop\.coingame\.)/i.test(String(url || ''));
+  return /^https:\/\/(?:(?:guide-)?acs|h5api)\.m\.taobao\.com\/(?:gw|h5)\/mtop\./i.test(String(url || ''));
+}
+
+const H5_TOKEN_COOKIE_KEYS = new Set(['_m_h5_tk', '_m_h5_tk_enc']);
+
+function hasUsefulCaptureCookie(cookieHeaders) {
+  if (!Array.isArray(cookieHeaders) || cookieHeaders.length === 0) return false;
+  for (const headerStr of cookieHeaders) {
+    for (const item of String(headerStr || '').split(';')) {
+      const pair = parseCookiePair(item);
+      if (
+        pair &&
+        pair.value !== '' &&
+        (CORE_SESSION_COOKIE_KEYS.has(pair.name) || H5_TOKEN_COOKIE_KEYS.has(pair.name))
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function parseCookiePair(value) {
@@ -912,7 +932,11 @@ function parseCookieStringIntoJar(cookieHeaderStr, jar) {
   let updated = false;
   for (const item of String(cookieHeaderStr).split(';')) {
     const pair = parseCookiePair(item);
-    if (pair) {
+    if (!pair) continue;
+    if (CORE_SESSION_COOKIE_KEYS.has(pair.name) && pair.value === '') {
+      continue;
+    }
+    if (jar[pair.name] !== pair.value) {
       jar[pair.name] = pair.value;
       updated = true;
     }
@@ -927,17 +951,21 @@ function applySetCookiesToJar(setCookieHeaders, jar) {
   for (const raw of items) {
     const pair = parseCookiePair(raw);
     if (!pair) continue;
+    const isCore = CORE_SESSION_COOKIE_KEYS.has(pair.name);
     const maxAge = raw.match(/;\s*max-age\s*=\s*(-?\d+)/i);
     const expires = raw.match(/;\s*expires\s*=\s*([^;]+)/i);
     const isExpired =
       (maxAge && Number(maxAge[1]) <= 0) ||
       (expires && Number.isFinite(Date.parse(expires[1])) && Date.parse(expires[1]) <= Date.now());
+    if (isCore && (isExpired || pair.value === '')) {
+      continue;
+    }
     if (isExpired) {
       if (Object.prototype.hasOwnProperty.call(jar, pair.name)) {
         delete jar[pair.name];
         changed = true;
       }
-    } else {
+    } else if (jar[pair.name] !== pair.value) {
       jar[pair.name] = pair.value;
       changed = true;
     }
@@ -948,7 +976,8 @@ function applySetCookiesToJar(setCookieHeaders, jar) {
 async function mergeCookieHeaders(ctx, cookieHeaders) {
   if (!Array.isArray(cookieHeaders) || cookieHeaders.length === 0) return false;
   const stored = await readJSON(ctx, KEYS.cookies, {});
-  const jar = stored && typeof stored === 'object' ? { ...stored } : {};
+  const prevJar = stored && typeof stored === 'object' ? stored : {};
+  const jar = { ...prevJar };
   let changed = false;
   for (const headerStr of cookieHeaders) {
     if (parseCookieStringIntoJar(headerStr, jar)) {
@@ -956,8 +985,17 @@ async function mergeCookieHeaders(ctx, cookieHeaders) {
     }
   }
   if (changed) {
+    let coreChanged = false;
+    for (const key of CORE_SESSION_COOKIE_KEYS) {
+      if (prevJar[key] !== jar[key]) {
+        coreChanged = true;
+        break;
+      }
+    }
     await writeJSON(ctx, KEYS.cookies, jar);
-    await storageSet(ctx, KEYS.cookiesUpdatedAt, new Date().toISOString());
+    if (coreChanged || !(await storageGet(ctx, KEYS.cookiesUpdatedAt, ''))) {
+      await storageSet(ctx, KEYS.cookiesUpdatedAt, new Date().toISOString());
+    }
   }
   return changed;
 }
@@ -1233,14 +1271,21 @@ export async function captureRequest(ctx) {
   const request = ctx?.request;
   if (!request || !isTaobaoHbqdURL(request.url)) return;
 
+  const cookieHeaders = getHeader(request.headers, 'cookie') || [];
+  const pageParams = extractPageParamsFromUrl(request.url);
+  const hasUsefulCookie = hasUsefulCaptureCookie(cookieHeaders);
+  if (!hasUsefulCookie && !pageParams) {
+    return;
+  }
+
   const prevJar = await readJSON(ctx, KEYS.cookies, {});
   const prevPageParams = await readJSON(ctx, KEYS.pageParams, {});
   const prevSnap = taobaoCaptureSnapshot(prevJar, prevPageParams);
 
-  const cookieHeaders = getHeader(request.headers, 'cookie') || [];
-  const cookieChanged = await mergeCookieHeaders(ctx, cookieHeaders);
+  const cookieChanged = hasUsefulCookie
+    ? await mergeCookieHeaders(ctx, cookieHeaders)
+    : false;
 
-  const pageParams = extractPageParamsFromUrl(request.url);
   if (pageParams) {
     const prev = prevPageParams && typeof prevPageParams === 'object' ? prevPageParams : {};
     await writeJSON(ctx, KEYS.pageParams, {

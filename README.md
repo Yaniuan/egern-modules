@@ -1,13 +1,13 @@
 # Egern Modules
 
-个人自维护的 [Egern](https://egernapp.com) 模块仓库，采用 `modules/<slug>/<slug>.{yaml,js}`、`modules/<slug>/README.md`、`tests/<slug>.test.mjs` 的统一结构。共收录 **17 个模块**（**16 个数据模块** + **1 个综合任务总览模块 `checkin-hub`**），全部数据模块均已接入 `checkin-hub` 与 Davflare `#/egern` 三大分区：
+个人自维护的 [Egern](https://egernapp.com) 模块仓库，采用 `modules/<slug>/<slug>.{yaml,js}`、`modules/<slug>/README.md`、`tests/<slug>.test.mjs` 的统一结构。共收录 **18 个模块**（**17 个数据模块** + **1 个综合任务总览模块 `checkin-hub`**），全部数据模块均已接入 `checkin-hub` 与 Davflare `#/egern` 三大分区：
 
-- **每日签到（11 个）**：河图、华住会、京东、拼多多、淘宝红包、B站、贴吧、V2EX、微博超话、天翼云盘、网易云音乐
+- **每日签到（12 个）**：河图、华住会、京东、拼多多、淘宝红包、B站、贴吧、V2EX、微博超话、天翼云盘、网易云音乐、老娘舅
 - **工具与自动化（3 个）**：DNSHE 域名续期、雷神加速器暂停、萤石定时抓拍
 - **行情与资产（2 个）**：养基宝持仓、实时汇率
-- **综合总览（1 个）**：`checkin-hub`（免 MITM，分区汇总以上 16 个数据模块；**仅展示已接入 Davflare 或纯本地有数据的模块**）
+- **综合总览（1 个）**：`checkin-hub`（免 MITM，分区汇总以上 17 个数据模块；**仅展示已接入 Davflare 或纯本地有数据的模块**）
 
-> 全部签到模块统一遵循「时间窗口 + 每日随机目标时间 + 秒级抖动」调度方案（默认 `08:00–11:00`），并支持可选的 **Davflare 授权码跨设备同步**（留空授权码时保持纯本地运行）。全部 **13 个 MITM 数据抓取模块**统一采用「每次进入匹配页面自动抓取，首次获取或关键字段实质变化才弹窗，相同数据与短时并发静默去重，无效数据不覆盖」机制。全部 **205 个可配置环境变量与获取方式**详见 **[环境变量总手册（docs/ENV_VARS.md）](docs/ENV_VARS.md)**。
+> 全部签到模块统一遵循「时间窗口 + 每日随机目标时间 + 秒级抖动」调度方案（默认 `08:00–11:00`），并支持可选的 **Davflare 授权码跨设备同步**（留空授权码时保持纯本地运行）。全部 **14 个 MITM 数据抓取模块**统一采用「每次进入匹配页面自动抓取，首次获取或关键字段实质变化才弹窗，相同数据与短时并发静默去重，无效数据不覆盖」机制。全部 **219 个可配置环境变量与获取方式**详见 **[环境变量总手册（docs/ENV_VARS.md）](docs/ENV_VARS.md)**。
 
 ## 目录结构
 
@@ -16,9 +16,9 @@ egern-modules/
 ├── package.json
 ├── README.md
 ├── docs/
-│   └── ENV_VARS.md           # 全量 17 模块环境变量与获取方式总手册
+│   └── ENV_VARS.md           # 全量 18 模块环境变量与获取方式总手册
 ├── modules/
-│   ├── checkin-hub/          # 综合任务总览（16 个数据模块三区汇总，免 MITM）
+│   ├── checkin-hub/          # 综合任务总览（17 个数据模块三区汇总，免 MITM）
 │   ├── hetune-checkin/       # 河图每日签到
 │   ├── huazhu-checkin/       # 华住会每日签到
 │   ├── jd-checkin/           # 京东每日签到
@@ -30,12 +30,13 @@ egern-modules/
 │   ├── weibo-checkin/        # 微博超话签到
 │   ├── cloud189-checkin/     # 天翼云盘自动签到
 │   ├── netease-checkin/      # 网易云音乐自动签到
+│   ├── laoniangjiu-checkin/  # 老娘舅每日签到
 │   ├── dnshe-renew/          # DNSHE 域名自动续期（免 MITM）
 │   ├── leigod-pause/         # 雷神加速器定时暂停
 │   ├── ezviz-capture/        # 萤石定时抓拍（免 MITM）
 │   ├── exchange-rate/        # 实时汇率小组件（免 MITM）
 │   └── yjb-fund/             # 养基宝持仓小组件
-└── tests/                    # 对应 17 套回归测试
+└── tests/                    # 对应 18 套回归测试
 ```
 
 ## 模块清单
@@ -54,6 +55,7 @@ egern-modules/
 | 签到 | `weibo-checkin` | 微博超话签到 | 是 | 每日签到 | [README](modules/weibo-checkin/README.md) |
 | 签到 | `cloud189-checkin` | 天翼云盘自动签到 | 是 | 每日签到 | [README](modules/cloud189-checkin/README.md) |
 | 签到 | `netease-checkin` | 网易云音乐自动签到 | 是 | 每日签到 | [README](modules/netease-checkin/README.md) |
+| 签到 | `laoniangjiu-checkin` | 老娘舅每日签到 | 是 | 每日签到 | [README](modules/laoniangjiu-checkin/README.md) |
 | 工具 | `dnshe-renew` | DNSHE 域名自动续期 | 否 | 工具与自动化 | [README](modules/dnshe-renew/README.md) |
 | 工具 | `leigod-pause` | 雷神加速器定时暂停 | 是 | 工具与自动化 | [README](modules/leigod-pause/README.md) |
 | 工具 | `ezviz-capture` | 萤石定时抓拍 | 否 | 工具与自动化 | [README](modules/ezviz-capture/README.md) |
@@ -76,6 +78,7 @@ egern-modules/
 - **微博超话**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weibo-checkin/weibo-checkin.yaml`
 - **天翼云盘**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cloud189-checkin/cloud189-checkin.yaml`
 - **网易云音乐**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/netease-checkin/netease-checkin.yaml`
+- **老娘舅**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/laoniangjiu-checkin/laoniangjiu-checkin.yaml`
 - **DNSHE 续期**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/dnshe-renew/dnshe-renew.yaml`
 - **雷神暂停**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.yaml`
 - **萤石抓拍**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.yaml`

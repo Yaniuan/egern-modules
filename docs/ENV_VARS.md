@@ -1,6 +1,6 @@
 # Egern Modules 环境变量与获取方式总手册
 
-本文档对照仓库全部 **17 个模块** 的 `*.yaml` 清单与 `*.js` 源码，系统梳理 **186 个 `env_schema` 变量 + 15 个 `compat_arguments` 参数 + 4 个 `yjb-fund` 代码兼容/高级变量（共 205 个可配置项）** 以及脚本内部注入变量 `MODE`。
+本文档对照仓库全部 **18 个模块** 的 `*.yaml` 清单与 `*.js` 源码，系统梳理 **199 个 `env_schema` 变量 + 16 个 `compat_arguments` 参数 + 4 个 `yjb-fund` 代码兼容/高级变量（共 219 个可配置项）** 以及脚本内部注入变量 `MODE`。
 
 > 所有示例值均为明显的占位格式（如 `demo_token_xxx`、`egc_demo_code_123`），**严禁写入或提交任何真实凭据**。如代码逻辑与某处旧文档不一致，以代码实际读取与校验为准（本次已同步修正 `taobao-hbqd-checkin` 与 `yjb-fund` README 中的遗漏）。
 
@@ -35,16 +35,16 @@
 
 | 模式变量名 | 适用模块范围 | 默认值 / 不配置时的行为 | 用途与获取方式 |
 | :--- | :--- | :--- | :--- |
-| `<PREFIX>_SYNC_CODE`（`exchange-rate` 为 `SYNC_CODE`） | 全部 17 个模块 | 留空 → 纯本地 `ctx.storage` 模式，不发起任何 Davflare 请求 | **Davflare 跨设备同步授权码**。获取：登录自建 Davflare 管理后台 → 左侧 **「Egern 同步」（`#/egern`）** → 点击 **「生成授权码」** → 设置备注与允许模块范围（建议 `*` 或列出所需模块 ID）→ **立即复制仅展示一次的明文**（示例：`egc_demo_code_123`）。 |
-| `<PREFIX>_SYNC_URL`（`exchange-rate` 为 `SYNC_URL`） | 全部 17 个模块 | `https://davflare.anixuan.org` | Davflare 服务基础地址（须为 `http://` 或 `https://`）；仅在填写对应 `*_SYNC_CODE` 后生效。若自建其他域名请统一改为你的地址（示例：`https://davflare.example.com`）。 |
-| `<PREFIX>_POLICY`（`exchange-rate` 为 `POLICY`） | 16 个数据模块（`checkin-hub` 无此项） | 留空 → 使用 Egern 默认路由/策略 | 填写 Egern 中**已存在的策略组名称**（如 `DIRECT`、`Proxy`、`香港节点`）。获取：Egern App → **策略** 页查看已有组名并精确复制。 |
-| `CHECKIN_CRON` / `ALERT_CRON` | 15 个定时模块（`checkin-hub`、`yjb-fund` 无） | 签到类/DNSHE：`*/5 8-10 * * *`；雷神：`0 3 * * *`；萤石：`0 8-20/2 * * *`；汇率：`0 9 * * *` | 标准 5 字段 Cron（`分 时 日 月 周`）。配合随机窗口时必须覆盖 `<PREFIX>_RANDOM_WINDOW` 时段。 |
-| `<PREFIX>_RANDOM_SCHEDULE` | 11 个签到 + `dnshe-renew` + `leigod-pause` | 签到与 DNSHE：`true`；雷神：`false` | `true` 时在随机窗口内随机挑 1 个目标时间点 + `0–14` 秒抖动执行；`false` 时按 Cron 每次触发直接执行。 |
-| `<PREFIX>_RANDOM_WINDOW` | 11 个签到 + `dnshe-renew` + `leigod-pause` + `checkin-hub` | 签到/DNSHE/总览：`08-11`；雷神：`03-04` | UTC+8 小时区间，格式 `开始小时-结束小时`（`0–24` 整数且开始 < 结束），如 `08-11` 表示 `08:00–10:59`。 |
-| `<PREFIX>_CAPTURE` / `YJB_AUTO_CAPTURE` | 11 个签到 + `leigod-pause` + `yjb-fund` | `true` | 开启 MITM 自动抓取凭证开关；每次进入匹配页面都会自动重新抓取并比对关键字段（关闭后保留已有凭据但不再更新）。 |
-| `<PREFIX>_CAPTURE_NOTIFY` | 11 个签到 + `leigod-pause` + `yjb-fund` | `true` | 统一抓取通知开关：首次捕获成功（或部分字段「抓取进行中」）及关键字段实质变化（「已更新」）才弹窗；相同数据（忽略顺序/时间戳/易变噪声）与 2 秒内并发重复请求静默，无效数据不覆盖不误报。关闭后全部静默保存。 |
-| `<PREFIX>_CHECKIN_ENABLED` / `LEIGOD_PAUSE_ENABLED` / `EZVIZ_CAPTURE_ENABLED` | 11 个签到 + 3 个工具 | `true` | 每日定时自动执行总开关（不影响手动脚本或网页触发）。 |
-| `<PREFIX>_CHECKIN_NOTIFY` / `LEIGOD_PAUSE_NOTIFY` / `EZVIZ_CAPTURE_NOTIFY` | 11 个签到 + 3 个工具 | `true` | 自动/定时执行结果系统通知开关。 |
+| `<PREFIX>_SYNC_CODE`（`exchange-rate` 为 `SYNC_CODE`） | 全部 18 个模块 | 留空 → 纯本地 `ctx.storage` 模式，不发起任何 Davflare 请求 | **Davflare 跨设备同步授权码**。获取：登录自建 Davflare 管理后台 → 左侧 **「Egern 同步」（`#/egern`）** → 点击 **「生成授权码」** → 设置备注与允许模块范围（建议 `*` 或列出所需模块 ID）→ **立即复制仅展示一次的明文**（示例：`egc_demo_code_123`）。 |
+| `<PREFIX>_SYNC_URL`（`exchange-rate` 为 `SYNC_URL`） | 全部 18 个模块 | `https://davflare.anixuan.org` | Davflare 服务基础地址（须为 `http://` 或 `https://`）；仅在填写对应 `*_SYNC_CODE` 后生效。若自建其他域名请统一改为你的地址（示例：`https://davflare.example.com`）。 |
+| `<PREFIX>_POLICY`（`exchange-rate` 为 `POLICY`） | 17 个数据模块（`checkin-hub` 无此项） | 留空 → 使用 Egern 默认路由/策略 | 填写 Egern 中**已存在的策略组名称**（如 `DIRECT`、`Proxy`、`香港节点`）。获取：Egern App → **策略** 页查看已有组名并精确复制。 |
+| `CHECKIN_CRON` / `ALERT_CRON` | 16 个定时模块（`checkin-hub`、`yjb-fund` 无） | 签到类/DNSHE：`*/5 8-10 * * *`；雷神：`0 3 * * *`；萤石：`0 8-20/2 * * *`；汇率：`0 9 * * *` | 标准 5 字段 Cron（`分 时 日 月 周`）。配合随机窗口时必须覆盖 `<PREFIX>_RANDOM_WINDOW` 时段。 |
+| `<PREFIX>_RANDOM_SCHEDULE` | 12 个签到 + `dnshe-renew` + `leigod-pause` | 签到与 DNSHE：`true`；雷神：`false` | `true` 时在随机窗口内随机挑 1 个目标时间点 + `0–14` 秒抖动执行；`false` 时按 Cron 每次触发直接执行。 |
+| `<PREFIX>_RANDOM_WINDOW` | 12 个签到 + `dnshe-renew` + `leigod-pause` + `checkin-hub` | 签到/DNSHE/总览：`08-11`；雷神：`03-04` | UTC+8 小时区间，格式 `开始小时-结束小时`（`0–24` 整数且开始 < 结束），如 `08-11` 表示 `08:00–10:59`。 |
+| `<PREFIX>_CAPTURE` / `YJB_AUTO_CAPTURE` | 12 个签到 + `leigod-pause` + `yjb-fund` | `true` | 开启 MITM 自动抓取凭证开关；每次进入匹配页面都会自动重新抓取并比对关键字段（关闭后保留已有凭据但不再更新）。 |
+| `<PREFIX>_CAPTURE_NOTIFY` | 12 个签到 + `leigod-pause` + `yjb-fund` | `true` | 统一抓取通知开关：首次捕获成功（或部分字段「抓取进行中」）及关键字段实质变化（「已更新」）才弹窗；相同数据（忽略顺序/时间戳/易变噪声）与 2 秒内并发重复请求静默，无效数据不覆盖不误报。关闭后全部静默保存。 |
+| `<PREFIX>_CHECKIN_ENABLED` / `LEIGOD_PAUSE_ENABLED` / `EZVIZ_CAPTURE_ENABLED` | 12 个签到 + 3 个工具 | `true` | 每日定时自动执行总开关（不影响手动脚本或网页触发）。 |
+| `<PREFIX>_CHECKIN_NOTIFY` / `LEIGOD_PAUSE_NOTIFY` / `EZVIZ_CAPTURE_NOTIFY` | 12 个签到 + 3 个工具 | `true` | 自动/定时执行结果系统通知开关。 |
 
 ### 2.2 切勿混淆：同步授权码 vs 第三方业务凭据
 
@@ -59,7 +59,7 @@
 
 1. **本地持久化（`ctx.storage`）**：各模块仅在设备本地存储凭据与运行缓存；环境变量仅保存在本机 Egern 配置中，**绝不写入仓库 JS/YAML/README 或提交至 Git**。
 2. **Davflare 云端上传边界**：
-   - **会同步登录态以供多设备复用的模块**：11 个签到模块 + `yjb-fund`（仅在你主动填写对应 `*_SYNC_CODE` 且授权码通过验证后上传至你自建的 Davflare）。
+   - **会同步登录态以供多设备复用的模块**：12 个签到模块 + `yjb-fund`（仅在你主动填写对应 `*_SYNC_CODE` 且授权码通过验证后上传至你自建的 Davflare）。
    - **仅上传脱敏状态/统计、绝不上传凭据的模块**：`dnshe-renew`（不上传 API Key/Secret）、`leigod-pause`（不上传 `account_token`/Cookie）、`ezviz-capture`（不上传 `AppKey`/`AppSecret`/`accessToken`）、`exchange-rate`（无凭据）、`checkin-hub`（仅缓存脱敏汇总，不读取/缓存 `YJB_TOKEN` 或任何 Cookie）。
 3. **日志、通知、小组件与 Web 页面脱敏**：脚本在报错消息、HTML/JSON 状态页、小组件与通知中均会对已配置密钥、Cookie、Token 与授权码执行 `***` 脱敏，并禁止在截图或反馈中附带完整 Cookie、Token、`.har` 抓包文件。
 4. **若怀疑凭据泄露的处理步骤**：
@@ -83,7 +83,7 @@
 
 | 变量名 | 必填 | 默认值 / 不配行为 | 格式与占位示例 | 用途与获取方式 |
 | :--- | :---: | :--- | :--- | :--- |
-| `CHECKIN_HUB_MODULES` | 否 | 全部 11 个签到模块 ID | 英文逗号分隔；`jd-checkin,taobao-hbqd-checkin` | 「每日签到」分区候选模块范围；填写模块目录名（slug），不存在的 ID 会被自动忽略；留空回退默认 11 个。 |
+| `CHECKIN_HUB_MODULES` | 否 | 全部 12 个签到模块 ID | 英文逗号分隔；`jd-checkin,taobao-hbqd-checkin` | 「每日签到」分区候选模块范围；填写模块目录名（slug），不存在的 ID 会被自动忽略；留空回退默认 12 个。 |
 | `CHECKIN_HUB_UTILITY_MODULES` | 否 | `dnshe-renew,leigod-pause,ezviz-capture` | 逗号分隔或 `none`；`dnshe-renew` | 「工具与自动化」分区候选范围；填 `none`/`off`/`false`/`0`/`-` 可隐藏该分区。 |
 | `CHECKIN_HUB_MARKET_MODULES` | 否 | `yjb-fund,exchange-rate` | 逗号分隔或 `none`；`yjb-fund` | 「行情与资产」分区候选范围；填 `none`/`off`/`false`/`0`/`-` 可隐藏该分区。 |
 | `CHECKIN_HUB_TITLE` | 否 | `综合任务总览` | 任意短文本；`我的任务总览` | 自定义桌面小组件与 Web 页面顶部标题。 |
@@ -93,9 +93,9 @@
 
 ---
 
-### 4.2 每日签到（11 个，全部需 MITM 自动捕获或手动填备用凭据）
+### 4.2 每日签到（12 个，全部需 MITM 自动捕获或手动填备用凭据）
 
-> **通用说明**：以下 11 个模块均共用 `<PREFIX>_CAPTURE`（`true`）、`<PREFIX>_CAPTURE_NOTIFY`（`true`）、`<PREFIX>_CHECKIN_ENABLED`（`true`）、`<PREFIX>_CHECKIN_NOTIFY`（`true`）、`<PREFIX>_RANDOM_SCHEDULE`（`true`）、`<PREFIX>_RANDOM_WINDOW`（`08-11`）、`<PREFIX>_POLICY`（留空默认路由）、`<PREFIX>_SYNC_CODE`（留空纯本地）、`<PREFIX>_SYNC_URL`（`https://davflare.anixuan.org`）及模块参数 `CHECKIN_CRON`（`*/5 8-10 * * *`）。下文仅重点列出**各模块专属变量**、**MITM 域名**、**凭据获取入口**与**验证地址**。
+> **通用说明**：以下 12 个模块均共用 `<PREFIX>_CAPTURE`（`true`）、`<PREFIX>_CAPTURE_NOTIFY`（`true`）、`<PREFIX>_CHECKIN_ENABLED`（`true`）、`<PREFIX>_CHECKIN_NOTIFY`（`true`）、`<PREFIX>_RANDOM_SCHEDULE`（`true`）、`<PREFIX>_RANDOM_WINDOW`（`08-11`）、`<PREFIX>_POLICY`（留空默认路由）、`<PREFIX>_SYNC_CODE`（留空纯本地）、`<PREFIX>_SYNC_URL`（`https://davflare.anixuan.org`）及模块参数 `CHECKIN_CRON`（`*/5 8-10 * * *`）。下文仅重点列出**各模块专属变量**、**MITM 域名**、**凭据获取入口**与**验证地址**。
 
 #### 1. `hetune-checkin`（河图每日签到）
 - **MITM**：`hetune.top` · **验证入口**：`https://hetune.top/__egern/status`、`/checkin`
@@ -204,6 +204,18 @@
 | 变量名 | 必填 | 默认值 / 不配行为 | 格式与示例 | 获取方式（需网易云音乐账号） |
 | :--- | :---: | :--- | :--- | :--- |
 | `NETEASE_COOKIE` | 否 | *(留空)* → 仅用 MITM 捕获值 | `MUSIC_U=demo_mu; __csrf=demo_csrf` 或纯 `MUSIC_U` 值 | 自动：开启 MITM 打开网易云音乐 App 或网页版。手动备用：浏览器登录 `https://music.163.com` → F12 → Application → Cookies → 复制 `MUSIC_U` 与 `__csrf`。 |
+
+#### 12. `laoniangjiu-checkin`（老娘舅每日签到）
+- **MITM**：`webapi.qmai.cn`、`qmwebapi.qmai.cn` · **验证入口**：`https://webapi.qmai.cn/__egern/status`、`/checkin`
+- **共用参数**：`CHECKIN_CRON`、`LNJ_CAPTURE`、`LNJ_CAPTURE_NOTIFY`、`LNJ_CHECKIN_ENABLED`、`LNJ_CHECKIN_NOTIFY`、`LNJ_RANDOM_SCHEDULE`、`LNJ_RANDOM_WINDOW`、`LNJ_POLICY`、`LNJ_SYNC_CODE`、`LNJ_SYNC_URL`
+- **专属变量**：
+
+| 变量名 | 必填 | 默认值 / 不配行为 | 格式与示例 | 获取方式（需老娘舅小程序账号） |
+| :--- | :---: | :--- | :--- | :--- |
+| `LNJ_CHECK_GOODS` | 否 | `true` | `true` / `false` | 签到后是否查询积分商城可兑换商品并在通知中列出。 |
+| `LNJ_TOKEN` | 否 | *(留空)* → 仅用 MITM 捕获值 | 纯字符串；`lnj_demo_token` | 自动：开启 MITM 打开微信「老娘舅中式快餐」小程序首页。手动备用：抓包过滤 `webapi.qmai.cn/web/` 复制请求头 `Qm-User-Token`。 |
+| `LNJ_STORE_ID` | 否 | `32090` | 数字字符串；`32090` | 默认门店 ID（请求头 `store-id`）；自动捕获到新值后优先使用抓取结果。 |
+| `LNJ_ACTIVITY_ID` | 否 | `1211599998900015105` | 数字字符串 | 签到活动 ID；如活动升级变动可在此覆写。 |
 
 ---
 

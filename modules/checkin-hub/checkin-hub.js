@@ -29,6 +29,7 @@ const DEFAULT_MODULES = [
   'weibo-checkin',
   'cloud189-checkin',
   'netease-checkin',
+  'laoniangjiu-checkin',
 ];
 
 const DEFAULT_UTILITY_MODULES = [
@@ -513,6 +514,33 @@ const MODULE_REGISTRY = {
       if (stats?.yunbeiDone) {
         return '云贝已签';
       }
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'laoniangjiu-checkin': {
+    id: 'laoniangjiu-checkin',
+    name: '老娘舅',
+    statusUrl: 'https://webapi.qmai.cn/__egern/status',
+    checkinUrl: 'https://webapi.qmai.cn/__egern/checkin',
+    keys: {
+      lastSuccess: 'laoniangjiu.last_success',
+      lastResult: 'laoniangjiu.last_result',
+      lastStats: 'laoniangjiu.last_stats',
+      dailyPlan: 'laoniangjiu.daily_plan',
+      authUpdatedAt: 'laoniangjiu.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      const auth = await readJSON(ctx, 'laoniangjiu.auth', {});
+      return Boolean(auth && auth.token);
+    },
+    formatSummary(stats, lastSuccess) {
+      const points = toFiniteNumber(stats?.points);
+      const signDays = toFiniteNumber(stats?.signDays);
+      if (points !== null && signDays !== null && signDays > 0) {
+        return `${points}积分 · 连签${signDays}天`;
+      }
+      if (points !== null) return `${points}积分`;
+      if (signDays !== null && signDays > 0) return `连签${signDays}天`;
       return shortenMessage(lastSuccess?.message);
     },
   },

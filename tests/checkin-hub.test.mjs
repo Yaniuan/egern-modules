@@ -245,6 +245,7 @@ test('Davflare auth-code cross-device mode aggregates 11 checkin + 3 utility mod
     'weibo-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, lastStats: { total: 3, signed: 3 } } },
     'cloud189-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '个人 +100M' }, lastStats: { bonusMb: 100, usedBytes: 0, totalBytes: 2 * 1024 ** 4 }, tokens: { accessToken: 'never-leak-c189' } } },
     'netease-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '云贝 +5' }, lastStats: { yunbeiDone: true, yunbeiNum: 5 }, cookies: { musicU: 'never-leak-ne' } } },
+    'laoniangjiu-checkin': { ok: true, meta: { hasAuth: true }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: '签到成功 +5 积分' }, lastStats: { points: 120, signDays: 6 }, auth: { token: 'never-leak-lnj' } } },
     'dnshe-renew': { ok: true, meta: { hasAuth: false }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T08:00:00.000Z', message: '续期检查完成' }, lastStats: { total: 2, renewed: 0, skipped: 2, failed: 0, minDaysLeft: 45 }, apiKey: 'never-leak-dnshe' } },
     'leigod-pause': { ok: true, meta: { hasAuth: false }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T22:00:00.000Z', message: '已暂停' }, lastStats: { paused: true, pauseStatusId: 4 }, accountToken: 'never-leak-leigod' } },
     'ezviz-capture': { ok: true, meta: { hasAuth: false }, data: { version: 1, lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T18:00:00.000Z', message: '抓拍完成' }, lastStats: { serial: 'CAM01', channelNo: 1 }, accessToken: 'never-leak-ezviz' } },
@@ -278,9 +279,9 @@ test('Davflare auth-code cross-device mode aggregates 11 checkin + 3 utility mod
     http: mockHttp,
   }, nowMs);
 
-  assert.equal(fetchedModules.length, 16);
+  assert.equal(fetchedModules.length, 17);
   const json = JSON.stringify(widget);
-  assert.match(json, /11\/11 已签/);
+  assert.match(json, /12\/12 已签/);
   assert.match(json, /3\/3 正常/);
   assert.match(json, /2\/2 正常/);
   assert.match(json, /工具与自动化/);
@@ -348,7 +349,7 @@ test('syncStatus distinguishes disabled, empty (404), error (500/network), unaut
 
 test('mixed states, subset filtering via CHECKIN_HUB_MODULES, and adaptive refreshAfter before/in/after window', async () => {
   assert.deepEqual(parseEnabledModules('jd-checkin, unknown-mod, taobao-hbqd-checkin'), ['jd-checkin', 'taobao-hbqd-checkin']);
-  assert.equal(parseEnabledModules('').length, 11);
+  assert.equal(parseEnabledModules('').length, 12);
 
   const nowMs = Date.parse('2026-12-20T09:00:00+08:00');
   const storage = createStorage({
@@ -467,6 +468,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       'weibo-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
       'cloud189-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
       'netease-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, hasAuth: true },
+      'laoniangjiu-checkin': { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: 'ok' }, lastStats: { points: 100, signDays: 3 }, hasAuth: true },
       'dnshe-renew': { lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T08:00:00.000Z', message: 'ok' }, lastStats: { total: 2, minDaysLeft: 30 }, hasAuth: false },
       'leigod-pause': { lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T22:00:00.000Z', message: 'ok' }, lastStats: { paused: true }, hasAuth: false },
       'ezviz-capture': { lastSuccess: { ok: true, date: '2026-12-19', at: '2026-12-19T18:00:00.000Z', message: 'ok' }, lastStats: { serial: 'CAM01' }, hasAuth: false },
@@ -482,7 +484,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
   }, nowMs);
   assert.equal(getCount, 0);
   assert.equal(fullCachedSnap.syncStatus, 'synced');
-  assert.equal(fullCachedSnap.checkedInCount, 11);
+  assert.equal(fullCachedSnap.checkedInCount, 12);
   assert.equal(fullCachedSnap.utilityOkCount, 3);
   assert.equal(fullCachedSnap.utilityTotalCount, 3);
   assert.equal(fullCachedSnap.marketOkCount, 2);
@@ -505,7 +507,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       },
     },
   }, nowMs);
-  assert.deepEqual(requested.sort(), ['bili-checkin', 'cloud189-checkin', 'dnshe-renew', 'exchange-rate', 'ezviz-capture', 'huazhu-checkin', 'jd-checkin', 'leigod-pause', 'netease-checkin', 'pdd-checkin', 'taobao-hbqd-checkin', 'tieba-checkin', 'v2ex-checkin', 'weibo-checkin', 'yjb-fund']);
+  assert.deepEqual(requested.sort(), ['bili-checkin', 'cloud189-checkin', 'dnshe-renew', 'exchange-rate', 'ezviz-capture', 'huazhu-checkin', 'jd-checkin', 'laoniangjiu-checkin', 'leigod-pause', 'netease-checkin', 'pdd-checkin', 'taobao-hbqd-checkin', 'tieba-checkin', 'v2ex-checkin', 'weibo-checkin', 'yjb-fund']);
   assert.equal(partialSnap.syncStatus, 'synced');
   assert.deepEqual(partialSnap.items.map((i) => i.id), ['hetune-checkin']);
   assert.equal(partialSnap.totalCount, 1);
@@ -611,7 +613,7 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   }, nowMs);
   assert.equal(htmlRes.status, 200);
   assert.equal(htmlRes.headers['Content-Type'], 'text/html; charset=utf-8');
-  assert.match(htmlRes.body, /11\/11 已签/);
+  assert.match(htmlRes.body, /12\/12 已签/);
   assert.match(htmlRes.body, /工具与自动化/);
   assert.match(htmlRes.body, /DNSHE 续期/);
   assert.match(htmlRes.body, /雷神暂停/);
@@ -625,10 +627,11 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   assert.match(htmlRes.body, /https:\/\/h5api\.m\.taobao\.com\/__egern\/checkin/);
   assert.match(htmlRes.body, /https:\/\/cloud\.189\.cn\/__egern\/checkin/);
   assert.match(htmlRes.body, /https:\/\/music\.163\.com\/__egern\/checkin/);
+  assert.match(htmlRes.body, /https:\/\/webapi\.qmai\.cn\/__egern\/checkin/);
   assert.doesNotMatch(htmlRes.body, /secret-ht-tok|never-leak-cookie|egc_hub_web_secret_888/);
-  assert.equal(getCount, 16);
+  assert.equal(getCount, 17);
 
-  // /refresh forces re-fetch of all 16 modules including locally valid hetune
+  // /refresh forces re-fetch of all 17 modules including locally valid hetune
   const savedDateNow = Date.now;
   let jsonRefresh;
   Date.now = () => nowMs;
@@ -645,12 +648,12 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   }
   assert.equal(jsonRefresh.headers['Content-Type'], 'application/json; charset=utf-8');
   const parsed = JSON.parse(jsonRefresh.body);
-  assert.equal(parsed.checkedInCount, 11);
+  assert.equal(parsed.checkedInCount, 12);
   assert.equal(parsed.utilityTotalCount, 3);
   assert.equal(parsed.utilityOkCount, 3);
   assert.equal(parsed.marketTotalCount, 2);
   assert.match(parsed.updatedDateTimeSeconds, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
-  assert.equal(getCount, 32);
+  assert.equal(getCount, 34);
 });
 
 test('market section aggregates yjb-fund and exchange-rate without token leaks, and utility propagates remote lastResult failures', async () => {

@@ -1,0 +1,126 @@
+name: "老娘舅每日签到"
+description: "捕获老娘舅微信小程序登录令牌，按随机时间窗口自动完成每日签到、积分查询与可兑换商品提醒"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/laoniangjiu-checkin/README.md"
+icon: "fork.knife"
+compat_arguments:
+  CHECKIN_CRON: "*/5 8-10 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–10:55 每 5 分钟轻检一次，配合随机时间窗口每天随机选点执行一次。"
+env_schema:
+  LNJ_CAPTURE:
+    name: "自动抓取登录信息"
+    default_value: "true"
+    options: ["true", "false"]
+  LNJ_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    default_value: "true"
+    options: ["true", "false"]
+  LNJ_CHECKIN_ENABLED:
+    name: "每日自动签到"
+    default_value: "true"
+    options: ["true", "false"]
+  LNJ_CHECKIN_NOTIFY:
+    name: "签到结果通知"
+    default_value: "true"
+    options: ["true", "false"]
+  LNJ_CHECK_GOODS:
+    name: "查询可兑换商品"
+    description: "签到后查询积分商城当前积分可兑换的商品并在通知中提醒。"
+    default_value: "true"
+    options: ["true", "false"]
+  LNJ_RANDOM_SCHEDULE:
+    name: "随机时间执行"
+    default_value: "true"
+    options: ["true", "false"]
+  LNJ_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    default_value: "08-11"
+  LNJ_TOKEN:
+    name: "备用 Qm-User-Token（可选）"
+    description: "自动抓包失败时可手动填写老娘舅小程序请求头中的 Qm-User-Token（仅本机 Env）。"
+  LNJ_STORE_ID:
+    name: "默认门店 ID（可选）"
+    description: "请求头 store-id 默认值，抓取到新值后优先使用抓取结果。"
+    default_value: "32090"
+  LNJ_ACTIVITY_ID:
+    name: "签到活动 ID（可选）"
+    default_value: "1211599998900015105"
+  LNJ_POLICY:
+    name: "请求策略组（可选）"
+  LNJ_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+  LNJ_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    default_value: "https://davflare.anixuan.org"
+mitm:
+  hostnames:
+    - "webapi.qmai.cn"
+    - "qmwebapi.qmai.cn"
+scriptings:
+  - http_request:
+      name: "老娘舅 · 网页触发立即签到"
+      match: "^https://webapi\\.qmai\\.cn/__egern/checkin(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/laoniangjiu-checkin/laoniangjiu-checkin.js?v=20261224-1"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 60
+  - http_request:
+      name: "老娘舅 · 网页查看状态"
+      match: "^https://webapi\\.qmai\\.cn/__egern/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/laoniangjiu-checkin/laoniangjiu-checkin.js?v=20261224-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "老娘舅 · 捕获请求登录态"
+      match: "^https?://(?:webapi|qmwebapi)\\.qmai\\.cn/web/"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/laoniangjiu-checkin/laoniangjiu-checkin.js?v=20261224-1"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      timeout: 10
+  - http_response:
+      name: "老娘舅 · 捕获登录响应"
+      match: "^https?://(?:webapi|qmwebapi)\\.qmai\\.cn/web/account-center/oauth/mini-app-login(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/laoniangjiu-checkin/laoniangjiu-checkin.js?v=20261224-1"
+      update_interval: 300
+      body_required: true
+      max_size: 65536
+      env:
+        MODE: "capture-login-response"
+      timeout: 10
+  - schedule:
+      name: "老娘舅 · 每日签到"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/laoniangjiu-checkin/laoniangjiu-checkin.js?v=20261224-1"
+      update_interval: 300
+      env:
+        MODE: "checkin"
+      timeout: 60
+  - generic:
+      name: "老娘舅 · 登录态与签到状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/laoniangjiu-checkin/laoniangjiu-checkin.js?v=20261224-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "老娘舅 · 立即签到"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/laoniangjiu-checkin/laoniangjiu-checkin.js?v=20261224-1"
+      update_interval: 300
+      env:
+        MODE: "checkin-manual"
+      timeout: 60
+  - generic:
+      name: "老娘舅 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/laoniangjiu-checkin/laoniangjiu-checkin.js?v=20261224-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "老娘舅签到状态"
+    script_name: "老娘舅 · 登录态与签到状态"

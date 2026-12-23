@@ -2200,8 +2200,8 @@ async function fetchNew(ctx, env, tokenState, cache = null, scope = null, now = 
   const base = (pickText(env.YJB_API_BASE).trim() || DEFAULT_BASE).replace(/\/+$/, '');
   const policy = pickText(env.YJB_POLICY).trim();
   if (!token || !secret) {
-    if (!token) tokenState.status = 'missing';
-    else markTokenFailure(tokenState, '签名密钥未配置');
+    if (!token && tokenState.status !== 'invalid') tokenState.status = 'missing';
+    else if (token) markTokenFailure(tokenState, '签名密钥未配置');
     throw new Error('请在小组件配置中填写 YJB_TOKEN 和 YJB_SIGNING_SECRET');
   }
   const tokenKey = md5(`${base}:${token}`);
@@ -2320,8 +2320,8 @@ async function fetchOld(ctx, env, tokenState, scope = null, now = new Date()) {
   const secret = pickText(env.YJB_SIGNING_SECRET).trim();
   const accountId = pickText(env.YJB_ACCOUNT_ID).trim();
   if (!token || !secret || !accountId) {
-    if (!token) tokenState.status = 'missing';
-    else if (!secret || !accountId) markTokenFailure(tokenState, '旧接口配置不完整');
+    if (!token && tokenState.status !== 'invalid') tokenState.status = 'missing';
+    else if (token && (!secret || !accountId)) markTokenFailure(tokenState, '旧接口配置不完整');
     throw new Error('旧接口需要配置 YJB_TOKEN、YJB_SIGNING_SECRET 和 YJB_ACCOUNT_ID');
   }
   const base = (pickText(env.YJB_API_BASE).trim() || 'http://browser-plug-api.yangjibao.com').replace(/\/+$/, '');
@@ -2976,8 +2976,16 @@ function buildPublicSnapshot(data) {
   const summaryAmount = aggregateDailyAmount(
     data.dataStatus === 'partial' ? data.rows.filter((r) => r.dailyChangeIsLive === true) : data.rows,
   );
+  const authExpired = data.tokenState?.status === 'invalid';
+  const authStatusLabel = authExpired
+    ? '已失效（请重新登录养基宝 App 或更新 YJB_TOKEN）'
+    : data.tokenState?.status === 'missing'
+      ? '未配置'
+      : '有效';
   return {
-    ok: !data.isExpired && data.dataStatus !== 'error' && data.dataStatus !== 'quote-error',
+    ok: !data.isExpired && !authExpired && data.dataStatus !== 'error' && data.dataStatus !== 'quote-error',
+    authExpired,
+    authStatusLabel,
     dataStatus: data.dataStatus,
     statusLabel,
     marketStatus: data.marketStatus,
@@ -3021,6 +3029,8 @@ function renderWebPage(title, snapshot, actionMode = 'status') {
     } else {
       banner = '<div class="banner ok">已重新抓取并更新缓存，当前数据有效（与小组件同步）。</div>';
     }
+  } else if (snapshot.authExpired) {
+    banner = '<div class="banner error">登录令牌已失效，请重新打开养基宝 App 登录以重新抓取，或更新 YJB_TOKEN。</div>';
   } else if (isExpired) {
     banner = '<div class="banner warn">当前缓存数据已过期，未自动发起抓取。请点击下方「重新抓取」更新数据。</div>';
   } else if (snapshot.fromCache && snapshot.hasCache) {
@@ -3070,6 +3080,7 @@ function renderWebPage(title, snapshot, actionMode = 'status') {
     <h1>${escapeHtml(title)}</h1>
     ${banner}
     <div class="row"><span class="k">状态</span><span class="v">${escapeHtml(snapshot.statusLabel)}${isExpired ? '（已过期）' : ''}</span></div>
+    <div class="row"><span class="k">登录态</span><span class="v">${escapeHtml(snapshot.authStatusLabel || '--')}</span></div>
     <div class="row"><span class="k">数据来源</span><span class="v">${snapshot.fromCache ? '本地缓存' : (snapshot.hasCache ? '本次抓取' : '无数据')}</span></div>
     <div class="row"><span class="k">数据日期</span><span class="v mono">${escapeHtml(snapshot.dataDate || '--')}</span></div>
     <div class="row"><span class="k">上次更新时间</span><span class="v mono">${escapeHtml(snapshot.updatedAt)}</span></div>
@@ -3096,6 +3107,7 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
   const widgetUrl = pickText(env.YJB_WIDGET_URL).trim();
   const manualToken = pickText(env.YJB_TOKEN).trim();
   let authRecord = manualToken ? null : await readStorageJson(ctx, AUTH_STORAGE_KEY);
+  let capturedInvalid = !manualToken && Boolean(authRecord && authRecord.status === 'invalid');
   let capturedToken = authRecord && authRecord.status !== 'invalid' ? pickText(authRecord.token).trim() : '';
   let token = manualToken || capturedToken;
   let usedCapturedToken = !manualToken && Boolean(capturedToken);
@@ -3109,7 +3121,9 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
   const parsedNow = ctx && ctx.now ? new Date(ctx.now) : new Date();
   const now = !Number.isNaN(parsedNow.getTime()) ? parsedNow : new Date();
   const nowMs = now.getTime();
-  let tokenState = createTokenState(token);
+  let tokenState = capturedInvalid
+    ? { status: 'invalid', reason: '登录令牌已失效，请重新登录养基宝 App 或更新 YJB_TOKEN', verifiedAt: authRecord.invalidatedAt || null }
+    : createTokenState(token);
   let rawCache = await readCache(ctx);
   let cacheState = inspectCacheValidity(rawCache, { token, base, configuredAccountId, nowMs });
   let sameAccountCache = cacheState.sameAccountCache;
@@ -3118,6 +3132,7 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
     const pulled = await pullRemoteCache(ctx, nowMs);
     if (pulled.updatedLocal) {
       authRecord = manualToken ? null : await readStorageJson(ctx, AUTH_STORAGE_KEY);
+      capturedInvalid = !manualToken && Boolean(authRecord && authRecord.status === 'invalid');
       capturedToken = authRecord && authRecord.status !== 'invalid' ? pickText(authRecord.token).trim() : '';
       token = manualToken || capturedToken;
       usedCapturedToken = !manualToken && Boolean(capturedToken);
@@ -3127,7 +3142,9 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
         YJB_TOKEN: token,
         YJB_ACCOUNT_ID: configuredAccountId,
       };
-      tokenState = createTokenState(token);
+      tokenState = capturedInvalid
+        ? { status: 'invalid', reason: '登录令牌已失效，请重新登录养基宝 App 或更新 YJB_TOKEN', verifiedAt: authRecord.invalidatedAt || null }
+        : createTokenState(token);
       rawCache = await readCache(ctx);
       cacheState = inspectCacheValidity(rawCache, { token, base, configuredAccountId, nowMs });
       sameAccountCache = cacheState.sameAccountCache;
@@ -3135,7 +3152,7 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
   }
 
   // 1) 未过期缓存：小组件和网页均直接复用，不重复发起抓取
-  if (!forceRefresh && cacheState.isFresh) {
+  if (!forceRefresh && cacheState.isFresh && !capturedInvalid) {
     const cachedRows = sameAccountCache.rows.map((r) => ({ ...r }));
     const cachedMarketStatus = sameAccountCache.marketStatus || resolveMarketStatus(cachedRows, effectiveEnv, now);
     const cachedUpdatedAt = resolveCachedUpdatedAt(sameAccountCache);
@@ -3172,15 +3189,15 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
     };
   }
 
-  // 2) 被动视图（网页 status）：不自动抓取，如实展示过期或无缓存状态
-  if (!allowNetwork) {
+  // 2) 被动视图（网页 status）或已确认失效的捕获令牌：不自动抓取，如实展示过期/失效或无缓存状态
+  if (!allowNetwork || (capturedInvalid && !token)) {
     if (sameAccountCache) {
       const cachedRows = normalizeCachedRows(sameAccountCache.rows);
       const cachedMarketStatus = sameAccountCache.marketStatus || resolveMarketStatus(cachedRows, effectiveEnv, now);
       const cachedUpdatedAt = resolveCachedUpdatedAt(sameAccountCache);
       return {
         rows: cachedRows,
-        state: '数据已过期',
+        state: capturedInvalid ? '登录令牌已失效，请重新抓取或登录' : '数据已过期',
         updatedAt: cachedUpdatedAt,
         lastSuccessAt: sameAccountCache.lastSuccessAt ?? null,
         expiresAt: cacheState.expiresAt,
@@ -3202,14 +3219,14 @@ export async function loadFundData(ctx = {}, { forceRefresh = false, allowNetwor
     }
     return {
       rows: [],
-      state: token ? '暂无缓存' : '未配置登录令牌',
+      state: capturedInvalid ? '登录令牌已失效，请重新抓取或登录' : (token ? '暂无缓存' : '未配置登录令牌'),
       updatedAt: '--',
       lastSuccessAt: null,
       expiresAt: null,
       ttlSeconds: null,
       marketStatus: fallbackMarketStatus(effectiveEnv, now),
-      dataStatus: 'empty',
-      refreshSeconds: computeRefreshSeconds({ marketStatus: fallbackMarketStatus(effectiveEnv, now), dataStatus: 'empty', rows: [], env: effectiveEnv, tokenState, now }),
+      dataStatus: capturedInvalid ? 'error' : 'empty',
+      refreshSeconds: computeRefreshSeconds({ marketStatus: fallbackMarketStatus(effectiveEnv, now), dataStatus: capturedInvalid ? 'error' : 'empty', rows: [], env: effectiveEnv, tokenState, now }),
       tokenState,
       syncState: await readSyncState(ctx),
       options,

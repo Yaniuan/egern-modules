@@ -770,25 +770,45 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
   } else if (!overrideResult && validity.isValid) {
     await backfillRemoteIfNeeded(ctx, validity.lastSuccess, nowMs);
   }
+  const authUpdatedAtRaw = await storageGet(ctx, KEYS.authUpdatedAt, '');
+  const authUpdatedAtMs = authUpdatedAtRaw ? Date.parse(authUpdatedAtRaw) : NaN;
+  const isAuthExpiredResult = Boolean(
+    lastResult && lastResult.ok === false && (lastResult.status === 'auth_expired' || lastResult.status === 'expired')
+  );
+  const latestGoodAuthMs = Math.max(
+    Number.isFinite(validity.successAtMs) ? validity.successAtMs : 0,
+    Number.isFinite(authUpdatedAtMs) ? authUpdatedAtMs : 0,
+  );
+  const authExpired = Boolean(
+    auth.isComplete &&
+    isAuthExpiredResult &&
+    (!Number.isFinite(validity.lastAtMs) || latestGoodAuthMs === 0 || validity.lastAtMs >= latestGoodAuthMs)
+  );
   const plannedTime = !validity.checkedInToday && randomEnabled && dailyPlan?.date === validity.todayDate && dailyPlan?.targetTime ? dailyPlan.targetTime : null;
   let badgeLabel = '待签到'; let badgeTone = 'warn';
   if (validity.checkedInToday) { badgeLabel = '今日已签'; badgeTone = 'ok'; }
+  else if (authExpired) { badgeLabel = '登录失效'; badgeTone = 'error'; }
   else if (validity.refetchFailed) { badgeLabel = '已过期·失败'; badgeTone = 'error'; }
-  else if (validity.todayFailed) { badgeLabel = lastResult?.status === 'auth_expired' ? '登录失效' : lastResult?.status === 'missing_auth' ? '未登录' : '任务异常'; badgeTone = 'error'; }
+  else if (validity.todayFailed) { badgeLabel = lastResult?.status === 'missing_auth' ? '未登录' : '任务异常'; badgeTone = 'error'; }
   else if (!auth.isComplete) { badgeLabel = '未登录'; badgeTone = 'error'; }
   else if (validity.isExpired) { badgeLabel = '数据已过期'; badgeTone = 'warn'; }
   const level = toFiniteNumber(stats.level);
   const money = toFiniteNumber(stats.money);
   const statsSummary = [level !== null ? `Lv${level}` : '', money !== null ? `${money}硬币` : ''].filter(Boolean).join(' · ') || '暂无统计';
   const lastSuccessTimeShort = Number.isFinite(validity.successAtMs) ? (validity.successDate === validity.todayDate ? formatUtc8(validity.successAtMs).slice(11) : formatUtc8(validity.successAtMs).slice(5)) : '--';
-  const todayStatusText = validity.checkedInToday ? (validity.lastSuccess?.message || '今日已完成') : plannedTime ? `今日计划 ${plannedTime} 执行` : (validity.todayFailed ? (lastResult?.message || '今日异常') : '今日尚未执行');
+  const todayStatusText = validity.checkedInToday ? (validity.lastSuccess?.message || '今日已完成') : authExpired ? '登录态已失效，请重新抓取或登录' : plannedTime ? `今日计划 ${plannedTime} 执行` : (validity.todayFailed ? (lastResult?.message || '今日异常') : '今日尚未执行');
+  const authStatus = authExpired ? '已失效（请重新抓取或登录）' : auth.isComplete ? `完整（${auth.cookieCount} 项 Cookie）` : '未捕获完整 Cookie';
+  const authShortStatus = authExpired ? '已失效' : auth.isComplete ? '完整' : '未捕获';
+  const authTone = authExpired ? 'error' : auth.isComplete ? 'ok' : 'error';
   return {
-    isComplete: auth.isComplete, checkedInToday: validity.checkedInToday, isExpired: validity.isExpired, refetchFailed: validity.refetchFailed, validityStatus: validity.validityStatus, validityLabel: validity.validityLabel, lastSuccess: validity.lastSuccess || null, lastSuccessTimeShort, badgeLabel, badgeTone, authStatus: auth.isComplete ? `完整（${auth.cookieCount} 项 Cookie）` : '未捕获完整 Cookie', authShortStatus: auth.isComplete ? '完整' : '未捕获', authTone: auth.isComplete ? 'ok' : 'error', statsSummary, todayStatusText, lastSummary: lastResult?.message ? `${lastResult.message} (${formatUtc8(validity.lastAtMs || nowMs)})` : '暂无记录', lastSuccessSummary: validity.lastSuccess?.message ? `${validity.lastSuccess.message} (${formatUtc8(validity.successAtMs)})` : '暂无成功记录', plannedTime, randomScheduleEnabled: randomEnabled, randomWindow, syncConfigured: Boolean(getSyncConfig(ctx)), syncStatus: getSyncConfig(ctx) ? (await storageGet(ctx, KEYS.syncStatus, '') || 'ready') : 'disabled',
+    isComplete: auth.isComplete, authExpired, checkedInToday: validity.checkedInToday, isExpired: validity.isExpired, refetchFailed: validity.refetchFailed, validityStatus: validity.validityStatus, validityLabel: validity.validityLabel, lastSuccess: validity.lastSuccess || null, lastSuccessTimeShort, badgeLabel, badgeTone, authStatus, authShortStatus, authTone, statsSummary, todayStatusText, lastSummary: lastResult?.message ? `${lastResult.message} (${formatUtc8(validity.lastAtMs || nowMs)})` : '暂无记录', lastSuccessSummary: validity.lastSuccess?.message ? `${validity.lastSuccess.message} (${formatUtc8(validity.successAtMs)})` : '暂无成功记录', plannedTime, randomScheduleEnabled: randomEnabled, randomWindow, syncConfigured: Boolean(getSyncConfig(ctx)), syncStatus: getSyncConfig(ctx) ? (await storageGet(ctx, KEYS.syncStatus, '') || 'ready') : 'disabled',
   };
 }
 
 function renderHtmlPage(title, s, actionResult = null) {
-  const banner = actionResult ? `<div class="banner ${actionResult.ok ? 'ok' : 'error'}">${escapeHtml(actionResult.bannerMessage || actionResult.message)}</div>` : '';
+  const banner = actionResult
+    ? `<div class="banner ${actionResult.ok ? 'ok' : 'error'}">${escapeHtml(actionResult.bannerMessage || actionResult.message)}</div>`
+    : (s.authExpired ? '<div class="banner error">登录态已失效，请重新抓取或登录。</div>' : '');
   const dataDate = formatUtc8Seconds(s.lastSuccess?.at ? Date.parse(s.lastSuccess.at) : NaN) || s.lastSuccess?.date || '暂无';
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtml(title)}</title>
 <style>:root{color-scheme:light dark;--bg:#f6f7fb;--card:#fff;--fg:#111827;--muted:#6b7280;--bd:#e5e7eb;--accent:#fb7299}@media(prefers-color-scheme:dark){:root{--bg:#111318;--card:#1b1f27;--fg:#f3f4f6;--muted:#9ca3af;--bd:#2b313d;--accent:#f472b6}}body{margin:0;padding:20px 16px;font-family:-apple-system,sans-serif;background:var(--bg);color:var(--fg)}.wrap{max-width:480px;margin:0 auto}.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:18px}h1{font-size:18px;margin:0 0 12px}.banner{padding:10px 12px;border-radius:10px;font-size:14px;font-weight:600;margin-bottom:14px}.banner.ok,.ok{color:#15803d}.banner.ok{background:rgba(21,128,61,.12)}.warn{color:#b45309}.banner.error,.error{color:#b91c1c}.banner.error{background:rgba(185,28,28,.12)}.row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--bd);font-size:14px}.row:last-of-type{border-bottom:none}.k{color:var(--muted)}.v{text-align:right;font-weight:500}.actions{display:flex;gap:10px;margin-top:16px}a.btn{flex:1;text-align:center;padding:10px;border-radius:10px;text-decoration:none;font-size:14px;font-weight:600;background:var(--accent);color:#fff}a.btn.sec{background:transparent;color:var(--fg);border:1px solid var(--bd)}</style></head>

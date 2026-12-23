@@ -110,3 +110,38 @@ test('bili-checkin unified capture notifies on first capture and meaningful upda
   assert.match(notices[2].title, /已更新/);
   assert.equal(storage.getJSON('bili.cookies')?.bili_jct, 'j2');
 });
+
+test('bili-checkin widget and web consistently show 已失效 on auth_expired and keep valid on network error', async () => {
+  const nowMs = Date.parse('2026-12-23T10:00:00+08:00');
+  const statusUrl = 'https://api.bilibili.com/__egern/status';
+  const baseCookies = { SESSDATA: 's_ok', bili_jct: 'j_ok' };
+
+  // 1) 有效会话
+  const validStore = createStorage({ 'bili.cookies': baseCookies, 'bili.auth_updated_at': new Date(nowMs - 3600_000).toISOString() });
+  const validW = JSON.stringify(await buildStatusWidget({ env: {}, storage: validStore, widgetFamily: 'systemMedium' }, nowMs));
+  const validH = (await biliMain({ env: { MODE: 'http-status' }, storage: validStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body;
+  assert.doesNotMatch(validW, /已失效/);
+  assert.doesNotMatch(validH, /已失效/);
+
+  // 2) 明确认证失效 -> 小组件与网页均显示已失效并提示重抓/登录
+  const expStore = createStorage({
+    'bili.cookies': baseCookies,
+    'bili.auth_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'bili.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'auth_expired', message: 'B站 Cookie 已失效' },
+  });
+  const expW = JSON.stringify(await buildStatusWidget({ env: {}, storage: expStore, widgetFamily: 'systemMedium' }, nowMs));
+  const expH = (await biliMain({ env: { MODE: 'http-status' }, storage: expStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body;
+  assert.match(expW, /已失效/);
+  assert.match(expH, /已失效.*重新抓取或登录/);
+
+  // 3) 非认证错误（网络异常）不得误报已失效
+  const netStore = createStorage({
+    'bili.cookies': baseCookies,
+    'bili.auth_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'bili.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'network_error', message: '网络超时' },
+  });
+  const netW = JSON.stringify(await buildStatusWidget({ env: {}, storage: netStore, widgetFamily: 'systemMedium' }, nowMs));
+  const netH = (await biliMain({ env: { MODE: 'http-status' }, storage: netStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body;
+  assert.doesNotMatch(netW, /已失效/);
+  assert.doesNotMatch(netH, /已失效/);
+});

@@ -169,3 +169,23 @@ test('ezviz-capture fetches token -> device list -> capture, skips list with exp
   assert.equal(backfillUploads[0].data.lastSuccess.date, '2026-12-18');
   assert.equal(backfillUploads[0].meta.hasAuth, false);
 });
+
+test('ezviz-capture widget and web consistently show 已失效 on auth_expired and keep valid on network error', async () => {
+  const nowMs = Date.parse('2026-12-23T10:00:00+08:00');
+  const statusUrl = 'http://ezviz-capture.egern/status';
+  const env = { EZVIZ_AUTH: 'ak_demo&sk_demo' };
+
+  const expStore = createStorage({
+    'ezviz.last_success': { at: new Date(nowMs - 86400_000).toISOString(), date: '2026-12-22', ok: true, status: 'success', message: '昨日已抓拍' },
+    'ezviz.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'auth_expired', message: '换取 Token 失败' },
+  });
+  assert.match(JSON.stringify(await buildStatusWidget({ env, storage: expStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.match((await ezvizMain({ env: { ...env, MODE: 'http-status' }, storage: expStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body, /已失效/);
+
+  const netStore = createStorage({
+    'ezviz.last_success': { at: new Date(nowMs - 86400_000).toISOString(), date: '2026-12-22', ok: true, status: 'success', message: '昨日已抓拍' },
+    'ezviz.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'network_error', message: '请求超时' },
+  });
+  assert.doesNotMatch(JSON.stringify(await buildStatusWidget({ env, storage: netStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.doesNotMatch((await ezvizMain({ env: { ...env, MODE: 'http-status' }, storage: netStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body, /已失效/);
+});

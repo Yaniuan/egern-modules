@@ -1150,7 +1150,10 @@ export async function checkin(ctx, options = {}) {
 
     const refreshed = await refreshAccessToken(ctx, nowMs);
     if (!refreshed) {
-      throw new Error('登录态已过期且无可用刷新令牌，请打开河图会员页重新登录捕获');
+      const authErr = new Error('登录态已过期且无可用刷新令牌，请打开河图会员页重新登录捕获');
+      authErr.status = 401;
+      authErr.isAuthExpired = true;
+      throw authErr;
     }
     accessToken = refreshed;
     data = await postCheckinWithRetry(ctx, accessToken);
@@ -1405,6 +1408,8 @@ function renderHtmlPage(title, statusData, actionResult = null) {
     } else {
       banner = `<div class="banner error">${escapeHtml(actionResult.message)}</div>`;
     }
+  } else if (statusData.authExpired) {
+    banner = '<div class="banner error">登录态已失效，请重新抓取或登录。</div>';
   } else if (statusData.refetchFailed) {
     banner = `<div class="banner error">数据已过期 · 最近一次重新抓取失败（${escapeHtml(statusData.lastResult?.message || '未知错误')}），当前保留上次成功数据，请重新抓取。</div>`;
   } else if (statusData.isExpired) {
@@ -1816,11 +1821,13 @@ export default async function (ctx = {}) {
         actionResult = await checkin(ctx, { manual: true, nowMs });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
+        const errStatus = Number(error?.status);
+        const isAuthErr = Boolean(error?.isAuthExpired || errStatus === 401 || errStatus === 403);
         actionResult = {
           at: new Date(nowMs).toISOString(),
           date: formatUtc8(nowMs).slice(0, 10),
           ok: false,
-          status: 'error',
+          status: isAuthErr ? 'auth_expired' : 'error',
           message,
         };
         await writeJSON(ctx, KEYS.lastResult, actionResult);
@@ -1875,11 +1882,13 @@ export default async function (ctx = {}) {
     const message = error instanceof Error ? error.message : String(error);
     const isCheckin = !mode || mode === 'checkin' || mode === 'checkin-manual';
     if (isCheckin) {
+      const errStatus = Number(error?.status);
+      const isAuthErr = Boolean(error?.isAuthExpired || errStatus === 401 || errStatus === 403);
       const errRecord = {
         at: new Date().toISOString(),
         date: formatUtc8(Date.now()).slice(0, 10),
         ok: false,
-        status: 'error',
+        status: isAuthErr ? 'auth_expired' : 'error',
         message,
       };
       await writeJSON(ctx, KEYS.lastResult, errRecord);

@@ -214,3 +214,31 @@ test('cloud189-checkin unified capture notifies on first capture and meaningful 
   assert.match(notices[2].title, /已更新/);
   assert.equal(storage.get('cloud189.session_key'), 'sk_new_9');
 });
+
+test('cloud189-checkin widget and web consistently show 已失效 on auth_expired and keep valid on network error', async () => {
+  const nowMs = Date.parse('2026-12-23T10:00:00+08:00');
+  const statusUrl = 'https://cloud.189.cn/__egern/status';
+
+  // 1) 有效会话
+  const validStore = createStorage({ 'cloud189.access_token': 'at_ok', 'cloud189.auth_updated_at': new Date(nowMs - 3600_000).toISOString() });
+  assert.doesNotMatch(JSON.stringify(await buildStatusWidget({ env: {}, storage: validStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.doesNotMatch((await cloud189Main({ env: { MODE: 'http-status' }, storage: validStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body, /已失效/);
+
+  // 2) 明确认证失效
+  const expStore = createStorage({
+    'cloud189.access_token': 'at_ok',
+    'cloud189.auth_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'cloud189.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'auth_expired', message: '令牌已失效' },
+  });
+  assert.match(JSON.stringify(await buildStatusWidget({ env: {}, storage: expStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.match((await cloud189Main({ env: { MODE: 'http-status' }, storage: expStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body, /已失效.*重新抓取或登录/);
+
+  // 3) 非认证错误不误报
+  const netStore = createStorage({
+    'cloud189.access_token': 'at_ok',
+    'cloud189.auth_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'cloud189.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'network_error', message: '网络异常' },
+  });
+  assert.doesNotMatch(JSON.stringify(await buildStatusWidget({ env: {}, storage: netStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.doesNotMatch((await cloud189Main({ env: { MODE: 'http-status' }, storage: netStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body, /已失效/);
+});

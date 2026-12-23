@@ -807,12 +807,28 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     await backfillRemoteIfNeeded(ctx, validity.lastSuccess, nowMs);
   }
 
+  const authUpdatedAtRaw = await storageGet(ctx, KEYS.authUpdatedAt, '');
+  const authUpdatedAtMs = authUpdatedAtRaw ? Date.parse(authUpdatedAtRaw) : NaN;
+  const isAuthExpiredResult = Boolean(
+    lastResult && lastResult.ok === false && (lastResult.status === 'auth_expired' || lastResult.status === 'expired')
+  );
+  const latestGoodAuthMs = Math.max(
+    Number.isFinite(validity.successAtMs) ? validity.successAtMs : 0,
+    Number.isFinite(authUpdatedAtMs) ? authUpdatedAtMs : 0,
+  );
+  const authExpired = Boolean(
+    auth.isComplete &&
+    isAuthExpiredResult &&
+    (!Number.isFinite(validity.lastAtMs) || latestGoodAuthMs === 0 || validity.lastAtMs >= latestGoodAuthMs)
+  );
+
   const plannedTime = !validity.checkedInToday && randomEnabled && dailyPlan?.date === validity.todayDate && dailyPlan?.targetTime ? dailyPlan.targetTime : null;
   let badgeLabel = '待签到';
   let badgeTone = 'warn';
   if (validity.checkedInToday) { badgeLabel = '今日已签'; badgeTone = 'ok'; }
-  else if (validity.refetchFailed) { badgeLabel = lastResult?.status === 'auth_expired' ? '已过期·失效' : '已过期·失败'; badgeTone = 'error'; }
-  else if (validity.todayFailed) { badgeLabel = lastResult?.status === 'auth_expired' ? '登录失效' : lastResult?.status === 'missing_auth' ? '未登录' : '签到异常'; badgeTone = 'error'; }
+  else if (authExpired) { badgeLabel = '登录失效'; badgeTone = 'error'; }
+  else if (validity.refetchFailed) { badgeLabel = '已过期·失败'; badgeTone = 'error'; }
+  else if (validity.todayFailed) { badgeLabel = lastResult?.status === 'missing_auth' ? '未登录' : '签到异常'; badgeTone = 'error'; }
   else if (!auth.isComplete) { badgeLabel = '未登录'; badgeTone = 'error'; }
   else if (validity.isExpired) { badgeLabel = '数据已过期'; badgeTone = 'warn'; }
 
@@ -820,10 +836,14 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
   const statsSummary = [stats.username || '', days !== null ? `连签${days}天` : ''].filter(Boolean).join(' · ') || '暂无统计';
   const lastSuccessTimeShort = Number.isFinite(validity.successAtMs) ? (validity.successDate === validity.todayDate ? formatUtc8(validity.successAtMs).slice(11) : formatUtc8(validity.successAtMs).slice(5)) : '--';
   const lastTimeShort = Number.isFinite(validity.lastAtMs) ? (validity.lastDate === validity.todayDate ? formatUtc8(validity.lastAtMs).slice(11) : formatUtc8(validity.lastAtMs).slice(5)) : '--';
-  const todayStatusText = validity.checkedInToday ? (validity.lastSuccess?.message || '今日已签到') : validity.refetchFailed ? `数据已过期 · 重抓失败` : validity.todayFailed ? (lastResult?.message || '今日异常') : plannedTime ? `今日计划 ${plannedTime} 签到` : (validity.isExpired ? '数据已过期 · 待重抓' : '今日尚未签到');
+  const todayStatusText = validity.checkedInToday ? (validity.lastSuccess?.message || '今日已签到') : authExpired ? '登录态已失效，请重新抓取或登录' : validity.refetchFailed ? `数据已过期 · 重抓失败` : validity.todayFailed ? (lastResult?.message || '今日异常') : plannedTime ? `今日计划 ${plannedTime} 签到` : (validity.isExpired ? '数据已过期 · 待重抓' : '今日尚未签到');
+  const authStatus = authExpired ? '已失效（请重新抓取或登录）' : auth.isComplete ? `完整（${auth.cookieCount} 项 Cookie）` : '未捕获（缺 A2）';
+  const authShortStatus = authExpired ? '已失效' : auth.isComplete ? '完整' : '未捕获';
+  const authTone = authExpired ? 'error' : auth.isComplete ? 'ok' : 'error';
 
   return {
     isComplete: auth.isComplete,
+    authExpired,
     checkedInToday: validity.checkedInToday,
     isExpired: validity.isExpired,
     refetchFailed: validity.refetchFailed,
@@ -834,9 +854,9 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
     lastTimeShort,
     badgeLabel,
     badgeTone,
-    authStatus: auth.isComplete ? `完整（${auth.cookieCount} 项 Cookie）` : '未捕获（缺 A2）',
-    authShortStatus: auth.isComplete ? '完整' : '未捕获',
-    authTone: auth.isComplete ? 'ok' : 'error',
+    authStatus,
+    authShortStatus,
+    authTone,
     statsSummary,
     todayStatusText,
     lastResult: lastResult || null,
@@ -856,6 +876,8 @@ function renderHtmlPage(title, s, actionResult = null) {
     banner = actionResult.reusedCache
       ? `<div class="banner ok">${escapeHtml(actionResult.bannerMessage || actionResult.message)}</div>`
       : `<div class="banner ${actionResult.ok ? 'ok' : 'error'}">${escapeHtml(actionResult.message)}</div>`;
+  } else if (s.authExpired) {
+    banner = '<div class="banner error">登录态已失效，请重新抓取或登录。</div>';
   } else if (s.isExpired) {
     banner = `<div class="banner ${s.refetchFailed ? 'error' : 'warn'}">数据已过期，请点击重新抓取。</div>`;
   }

@@ -101,3 +101,24 @@ test('weibo-checkin unified capture notifies on first capture and gsid updates, 
   assert.equal(storage.getJSON('weibo.params')?.gsid, 'wb_g2');
   assert.equal(notices.length, 2);
 });
+
+test('weibo-checkin widget and web consistently show 已失效 on auth_expired and keep valid on network error', async () => {
+  const nowMs = Date.parse('2026-12-23T10:00:00+08:00');
+  const statusUrl = 'https://api.weibo.cn/__egern/status';
+
+  const expStore = createStorage({
+    'weibo.params': { gsid: 'gs_ok' },
+    'weibo.auth_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'weibo.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'auth_expired', message: 'gsid 失效' },
+  });
+  assert.match(JSON.stringify(await buildStatusWidget({ env: {}, storage: expStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.match((await weiboMain({ env: { MODE: 'http-status' }, storage: expStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body, /已失效.*重新抓取或登录/);
+
+  const netStore = createStorage({
+    'weibo.params': { gsid: 'gs_ok' },
+    'weibo.auth_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'weibo.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'error', message: '网络超时' },
+  });
+  assert.doesNotMatch(JSON.stringify(await buildStatusWidget({ env: {}, storage: netStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.doesNotMatch((await weiboMain({ env: { MODE: 'http-status' }, storage: netStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body, /已失效/);
+});

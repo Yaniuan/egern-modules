@@ -51,7 +51,7 @@ scriptings:
   - http_request:
       name: "V2EX · 网页触发立即签到"
       match: "^https://www\\.v2ex\\.com/__egern/checkin(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261223-1"
       update_interval: 300
       env:
         MODE: "http-checkin"
@@ -59,7 +59,7 @@ scriptings:
   - http_request:
       name: "V2EX · 网页查看状态"
       match: "^https://www\\.v2ex\\.com/__egern/status(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261223-1"
       update_interval: 300
       env:
         MODE: "http-status"
@@ -67,7 +67,7 @@ scriptings:
   - http_request:
       name: "V2EX · 捕获登录请求"
       match: "^https://www\\.v2ex\\.com/(?!__egern/)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261223-1"
       update_interval: 300
       env:
         MODE: "capture-request"
@@ -75,28 +75,28 @@ scriptings:
   - schedule:
       name: "V2EX · 每日签到"
       cron: "{{{CHECKIN_CRON}}}"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261223-1"
       update_interval: 300
       env:
         MODE: "checkin"
       timeout: 30
   - generic:
       name: "V2EX · 登录态与签到状态"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261223-1"
       update_interval: 300
       env:
         MODE: "status"
       timeout: 10
   - generic:
       name: "V2EX · 立即签到"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261223-1"
       update_interval: 300
       env:
         MODE: "checkin-manual"
       timeout: 30
   - generic:
       name: "V2EX · 通知测试"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261222-3"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/v2ex-checkin/v2ex-checkin.js?v=20261223-1"
       update_interval: 300
       env:
         MODE: "notification-test"

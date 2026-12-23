@@ -2018,8 +2018,42 @@ async function testUnifiedCaptureUpdateAndBurstDedup() {
   assert.match(notices[notices.length - 1].title, /失败/);
 }
 
+async function testWidgetAndWebAuthValidityConsistency() {
+  const nowMs = Date.parse('2026-12-23T10:00:00+08:00');
+  const invalidAuthStore = storage({
+    'yjb-fund-auth-v1': { token: 'old-invalid-tok', tokenHash: 'h1', accountId: '101', status: 'invalid', invalidatedAt: nowMs - 60_000 },
+  });
+  const invalidWidget = await widget({ env: {}, widgetFamily: 'systemMedium', storage: invalidAuthStore, now: nowMs });
+  const invalidHtml = (await handleHttpStatus({ env: {}, storage: invalidAuthStore, now: nowMs, respond: (p) => p, request: { url: 'https://app-api.yangjibao.com/__egern/status', headers: { Accept: 'text/html' } } })).body;
+  const invalidJson = JSON.parse((await handleHttpStatus({ env: {}, storage: invalidAuthStore, now: nowMs, respond: (p) => p, request: { url: 'https://app-api.yangjibao.com/__egern/status?format=json' } })).body);
+  assert.match(JSON.stringify(invalidWidget), /已失效/);
+  assert.match(invalidHtml, /登录令牌已失效/);
+  assert.equal(invalidJson.authExpired, true);
+  assert.match(invalidJson.authStatusLabel, /已失效/);
+
+  // 网络错误不得将已捕获令牌标记为已失效
+  const netErrStore = storage({
+    'yjb-fund-auth-v1': { token: 'still-valid-tok', tokenHash: 'h2', accountId: '101', status: 'valid' },
+  });
+  const netErrWidget = await widget({
+    env: {},
+    widgetFamily: 'systemMedium',
+    storage: netErrStore,
+    now: nowMs,
+    http: {
+      get: async () => { throw new Error('network timeout'); },
+      post: async () => { throw new Error('network timeout'); },
+    },
+  });
+  assert.equal((await netErrStore.getJSON('yjb-fund-auth-v1')).status, 'valid');
+  assert.doesNotMatch(JSON.stringify(netErrWidget), /登录令牌已失效/);
+  const netErrJson = JSON.parse((await handleHttpStatus({ env: {}, storage: netErrStore, now: nowMs, respond: (p) => p, request: { url: 'https://app-api.yangjibao.com/__egern/status?format=json' } })).body);
+  assert.equal(netErrJson.authExpired, false);
+}
+
 await testTypographyAndAlignmentAcrossFamilies();
 await testUnifiedCacheValidityAndRefetchFlow();
 await testDavflareAuthCodeSync();
 await testUnifiedCaptureUpdateAndBurstDedup();
-console.log('PASS: all 36 test suites passed (families, dot grouping, precision/rounding, 1001/401 isolation, cache isolation, per-request timeout, holiday/closure fallback, adaptive refresh, lifecycle scope, typography/alignment, unified cache/refetch, Davflare auth-code sync, unified capture update/burst dedup, DSL validity)');
+await testWidgetAndWebAuthValidityConsistency();
+console.log('PASS: all 37 test suites passed (families, dot grouping, precision/rounding, 1001/401 isolation, cache isolation, per-request timeout, holiday/closure fallback, adaptive refresh, lifecycle scope, typography/alignment, unified cache/refetch, Davflare auth-code sync, unified capture update/burst dedup, widget/web auth validity, DSL validity)');

@@ -1864,3 +1864,26 @@ test('guide-acs general mtop capture auto-refreshes cookie2, ignores identical n
   assert.match(notices[1].title, /已更新/);
   assert.doesNotMatch(JSON.stringify(notices), /home_c1|home_c2|home_sg1/);
 });
+
+test('taobao-hbqd-checkin web status banner shows 已失效 on auth_expired and keeps valid on network error', async () => {
+  const nowMs = Date.parse('2026-12-23T10:00:00+08:00');
+  const statusUrl = 'https://h5api.m.taobao.com/__egern/status';
+
+  const expStore = createStorage({
+    'taobao.hbqd.cookies': { cookie2: 'c2_ok', sgcookie: 'sg_ok' },
+    'taobao.hbqd.cookies_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'taobao.hbqd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'auth_expired', message: '淘宝登录态已过期' },
+  });
+  const expHtml = (await taobaoMain({ env: { MODE: 'http-status' }, storage: expStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body;
+  assert.match(JSON.stringify(await buildStatusWidget({ env: {}, storage: expStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.match(expHtml, /登录态已失效，请重新抓取或登录/);
+
+  const netStore = createStorage({
+    'taobao.hbqd.cookies': { cookie2: 'c2_ok', sgcookie: 'sg_ok' },
+    'taobao.hbqd.cookies_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'taobao.hbqd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'error', message: '网络超时' },
+  });
+  const netHtml = (await taobaoMain({ env: { MODE: 'http-status' }, storage: netStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body;
+  assert.doesNotMatch(JSON.stringify(await buildStatusWidget({ env: {}, storage: netStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.doesNotMatch(netHtml, /登录态已失效/);
+});

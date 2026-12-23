@@ -1045,3 +1045,28 @@ test('huazhu-checkin unified capture notifies on first capture and credential up
   assert.match(notices[2].title, /已更新/);
   assert.equal(storage.getJSON('huazhu.cookies')?.userToken, 'hz_ut_2');
 });
+
+test('huazhu-checkin web status banner shows 已失效 on auth_expired and keeps valid on network error', async () => {
+  const nowMs = Date.parse('2026-12-23T10:00:00+08:00');
+  const statusUrl = 'https://appgw.huazhu.com/__egern/status';
+
+  const expStore = createStorage({
+    'huazhu.cookies': { userToken: 'hz_ok' },
+    'huazhu.device_token': 'dt_ok',
+    'huazhu.auth_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'huazhu.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'expired', message: '华住会登录态已过期' },
+  });
+  const expHtml = (await huazhuMain({ env: { MODE: 'http-status' }, storage: expStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body;
+  assert.match(JSON.stringify(await buildStatusWidget({ env: {}, storage: expStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.match(expHtml, /登录态已失效，请重新抓取或登录/);
+
+  const netStore = createStorage({
+    'huazhu.cookies': { userToken: 'hz_ok' },
+    'huazhu.device_token': 'dt_ok',
+    'huazhu.auth_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'huazhu.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'error', message: '网络超时' },
+  });
+  const netHtml = (await huazhuMain({ env: { MODE: 'http-status' }, storage: netStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body;
+  assert.doesNotMatch(JSON.stringify(await buildStatusWidget({ env: {}, storage: netStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.doesNotMatch(netHtml, /登录态已失效/);
+});

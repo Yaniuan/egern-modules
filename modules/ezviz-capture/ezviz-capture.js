@@ -441,21 +441,33 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
   }
   const successAtMs = lastSuccess?.at ? Date.parse(lastSuccess.at) : NaN;
   const lastAtMs = lastResult?.at ? Date.parse(lastResult.at) : NaN;
+  const isAuthExpiredResult = Boolean(
+    lastResult && lastResult.ok === false && (lastResult.status === 'auth_expired' || lastResult.status === 'expired')
+  );
+  const authExpired = Boolean(
+    hasAuth &&
+    isAuthExpiredResult &&
+    (!Number.isFinite(lastAtMs) || !Number.isFinite(successAtMs) || lastAtMs >= successAtMs)
+  );
   const hasPic = Boolean(stats.picUrl);
   let badgeLabel = '待抓拍'; let badgeTone = 'warn';
-  if (lastResult && lastResult.ok === false) { badgeLabel = lastResult.status === 'missing_auth' ? '未配置' : '抓拍异常'; badgeTone = 'error'; }
+  if (authExpired) { badgeLabel = '凭据失效'; badgeTone = 'error'; }
+  else if (lastResult && lastResult.ok === false) { badgeLabel = lastResult.status === 'missing_auth' ? '未配置' : '抓拍异常'; badgeTone = 'error'; }
   else if (lastSuccess) { badgeLabel = '已抓拍'; badgeTone = 'ok'; }
   else if (!hasAuth) { badgeLabel = '未配置'; badgeTone = 'error'; }
   const statsSummary = stats.serial ? `${stats.serial} · CH${stats.channelNo || 1}` : '暂无抓拍设备';
   const lastSuccessTimeShort = Number.isFinite(successAtMs) ? formatUtc8(successAtMs).slice(5) : '--';
+  const authStatus = authExpired ? '已失效（请检查或更新 API 凭据）' : hasAuth ? '已配置 API 凭据' : '未配置（请填 EZVIZ_AUTH）';
+  const authShortStatus = authExpired ? '已失效' : hasAuth ? '已配置' : '未配置';
+  const authTone = authExpired ? 'error' : hasAuth ? 'ok' : 'error';
   return {
-    hasAuth, hasPic, lastSuccess, lastSuccessTimeShort, badgeLabel, badgeTone,
-    authStatus: hasAuth ? '已配置 API 凭据' : '未配置（请填 EZVIZ_AUTH）',
-    authShortStatus: hasAuth ? '已配置' : '未配置',
-    authTone: hasAuth ? 'ok' : 'error',
+    hasAuth, authExpired, hasPic, lastSuccess, lastSuccessTimeShort, badgeLabel, badgeTone,
+    authStatus,
+    authShortStatus,
+    authTone,
     statsSummary,
     picUrl: hasPic ? String(stats.picUrl) : '',
-    todayStatusText: lastSuccess?.message || '暂无抓拍记录',
+    todayStatusText: authExpired ? 'API 凭据已失效，请检查并更新配置' : (lastSuccess?.message || '暂无抓拍记录'),
     lastSummary: lastResult?.message ? `${lastResult.message} (${formatUtc8(lastAtMs || nowMs)})` : '暂无记录',
     lastSuccessSummary: lastSuccess?.message ? `${lastSuccess.message} (${formatUtc8(successAtMs)})` : '暂无成功记录',
     syncConfigured: Boolean(getSyncConfig(ctx)),
@@ -464,7 +476,9 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
 }
 
 function renderHtmlPage(title, s, actionResult = null) {
-  const banner = actionResult ? `<div class="banner ${actionResult.ok ? 'ok' : 'error'}">${escapeHtml(actionResult.message)}</div>` : '';
+  const banner = actionResult
+    ? `<div class="banner ${actionResult.ok ? 'ok' : 'error'}">${escapeHtml(actionResult.message)}</div>`
+    : (s.authExpired ? '<div class="banner error">API 凭据已失效，请检查并更新环境变量配置。</div>' : '');
   const dataDate = formatUtc8Seconds(s.lastSuccess?.at ? Date.parse(s.lastSuccess.at) : NaN) || s.lastSuccess?.date || '暂无';
   const picRow = s.picUrl ? `<div class="row"><span class="k">最近抓拍</span><span class="v"><a href="${escapeHtml(s.picUrl)}" target="_blank" rel="noopener">查看图片</a></span></div>` : '';
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtml(title)}</title>

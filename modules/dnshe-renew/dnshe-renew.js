@@ -501,23 +501,37 @@ async function getStatusSnapshot(ctx, nowMs = Date.now(), overrideResult = null)
   } else if (!overrideResult && (storedSuccess || lastResult)) {
     await backfillRemoteIfNeeded(ctx, storedSuccess || validity.lastSuccess, lastResult, nowMs);
   }
+  const isAuthExpiredResult = Boolean(
+    lastResult && lastResult.ok === false && (lastResult.status === 'auth_expired' || lastResult.status === 'expired')
+  );
+  const authExpired = Boolean(
+    hasAuth &&
+    isAuthExpiredResult &&
+    (!Number.isFinite(validity.lastAtMs) || !Number.isFinite(validity.successAtMs) || validity.lastAtMs >= validity.successAtMs)
+  );
   const plannedTime = !validity.checkedInToday && randomEnabled && dailyPlan?.date === validity.todayDate && dailyPlan?.targetTime ? dailyPlan.targetTime : null;
   let badgeLabel = '待检查'; let badgeTone = 'warn';
   if (validity.checkedInToday) { badgeLabel = '今日已查'; badgeTone = 'ok'; }
+  else if (authExpired) { badgeLabel = '凭据失效'; badgeTone = 'error'; }
   else if (validity.todayFailed) { badgeLabel = lastResult?.status === 'missing_auth' ? '未配置' : '检查异常'; badgeTone = 'error'; }
   else if (!hasAuth && !validity.lastSuccess) { badgeLabel = '未配置'; badgeTone = 'error'; }
   const total = toFiniteNumber(stats.total);
   const minDaysLeft = toFiniteNumber(stats.minDaysLeft);
   const statsSummary = total !== null ? `${total}个域名${minDaysLeft !== null ? ` · 最短${minDaysLeft}天` : ''}` : '暂无域名统计';
   const lastSuccessTimeShort = Number.isFinite(validity.successAtMs) ? (validity.successDate === validity.todayDate ? formatUtc8(validity.successAtMs).slice(11) : formatUtc8(validity.successAtMs).slice(5)) : '--';
-  const todayStatusText = validity.checkedInToday ? (validity.lastSuccess?.message || '今日已检查') : plannedTime ? `今日计划 ${plannedTime} 检查` : (validity.todayFailed ? (lastResult?.message || '今日异常') : '今日尚未检查');
+  const todayStatusText = validity.checkedInToday ? (validity.lastSuccess?.message || '今日已检查') : authExpired ? 'API 凭据已失效，请检查并更新配置' : plannedTime ? `今日计划 ${plannedTime} 检查` : (validity.todayFailed ? (lastResult?.message || '今日异常') : '今日尚未检查');
+  const authStatus = authExpired ? '已失效（请检查或更新 API 凭据）' : hasAuth ? '已配置 API 凭据' : '未配置（请填 DNSHE_API_AUTH）';
+  const authShortStatus = authExpired ? '已失效' : hasAuth ? '已配置' : '未配置';
+  const authTone = authExpired ? 'error' : hasAuth ? 'ok' : 'error';
   return {
-    hasAuth, checkedInToday: validity.checkedInToday, isExpired: validity.isExpired, validityStatus: validity.validityStatus, validityLabel: validity.validityLabel, lastSuccess: validity.lastSuccess || null, lastSuccessTimeShort, badgeLabel, badgeTone, authStatus: hasAuth ? '已配置 API 凭据' : '未配置（请填 DNSHE_API_AUTH）', authShortStatus: hasAuth ? '已配置' : '未配置', authTone: hasAuth ? 'ok' : 'error', statsSummary, todayStatusText, lastSummary: lastResult?.message ? `${lastResult.message} (${formatUtc8(validity.lastAtMs || nowMs)})` : '暂无记录', lastSuccessSummary: validity.lastSuccess?.message ? `${validity.lastSuccess.message} (${formatUtc8(validity.successAtMs)})` : '暂无成功记录', plannedTime, randomScheduleEnabled: randomEnabled, randomWindow, syncConfigured: Boolean(getSyncConfig(ctx)), syncStatus: getSyncConfig(ctx) ? (await storageGet(ctx, KEYS.syncStatus, '') || 'ready') : 'disabled',
+    hasAuth, authExpired, checkedInToday: validity.checkedInToday, isExpired: validity.isExpired, validityStatus: validity.validityStatus, validityLabel: validity.validityLabel, lastSuccess: validity.lastSuccess || null, lastSuccessTimeShort, badgeLabel, badgeTone, authStatus, authShortStatus, authTone, statsSummary, todayStatusText, lastSummary: lastResult?.message ? `${lastResult.message} (${formatUtc8(validity.lastAtMs || nowMs)})` : '暂无记录', lastSuccessSummary: validity.lastSuccess?.message ? `${validity.lastSuccess.message} (${formatUtc8(validity.successAtMs)})` : '暂无成功记录', plannedTime, randomScheduleEnabled: randomEnabled, randomWindow, syncConfigured: Boolean(getSyncConfig(ctx)), syncStatus: getSyncConfig(ctx) ? (await storageGet(ctx, KEYS.syncStatus, '') || 'ready') : 'disabled',
   };
 }
 
 function renderHtmlPage(title, s, actionResult = null) {
-  const banner = actionResult ? `<div class="banner ${actionResult.ok ? 'ok' : 'error'}">${escapeHtml(actionResult.bannerMessage || actionResult.message)}</div>` : '';
+  const banner = actionResult
+    ? `<div class="banner ${actionResult.ok ? 'ok' : 'error'}">${escapeHtml(actionResult.bannerMessage || actionResult.message)}</div>`
+    : (s.authExpired ? '<div class="banner error">API 凭据已失效，请检查并更新环境变量配置。</div>' : '');
   const dataDate = formatUtc8Seconds(s.lastSuccess?.at ? Date.parse(s.lastSuccess.at) : NaN) || s.lastSuccess?.date || '暂无';
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>${escapeHtml(title)}</title>
 <style>:root{color-scheme:light dark;--bg:#f6f7fb;--card:#fff;--fg:#111827;--muted:#6b7280;--bd:#e5e7eb;--accent:#0d9488}@media(prefers-color-scheme:dark){:root{--bg:#111318;--card:#1b1f27;--fg:#f3f4f6;--muted:#9ca3af;--bd:#2b313d;--accent:#2dd4bf}}body{margin:0;padding:20px 16px;font-family:-apple-system,sans-serif;background:var(--bg);color:var(--fg)}.wrap{max-width:480px;margin:0 auto}.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:18px}h1{font-size:18px;margin:0 0 12px}.banner{padding:10px 12px;border-radius:10px;font-size:14px;font-weight:600;margin-bottom:14px}.banner.ok,.ok{color:#15803d}.banner.ok{background:rgba(21,128,61,.12)}.warn{color:#b45309}.banner.error,.error{color:#b91c1c}.banner.error{background:rgba(185,28,28,.12)}.row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--bd);font-size:14px}.row:last-of-type{border-bottom:none}.k{color:var(--muted)}.v{text-align:right;font-weight:500}.actions{display:flex;gap:10px;margin-top:16px}a.btn{flex:1;text-align:center;padding:10px;border-radius:10px;text-decoration:none;font-size:14px;font-weight:600;background:var(--accent);color:#fff}a.btn.sec{background:transparent;color:var(--fg);border:1px solid var(--bd)}</style></head>

@@ -86,7 +86,7 @@ test('pdd-checkin manifest follows repo conventions and pure JS rules', () => {
   for (const url of scriptUrls) {
     assert.equal(
       url,
-      'https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin/pdd-checkin.js?v=20261222-3',
+      'https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdd-checkin/pdd-checkin.js?v=20261223-1',
     );
   }
 
@@ -668,4 +668,29 @@ test('pdd-checkin unified capture notifies on first capture and meaningful updat
   assert.equal(storage.get('pdd.token'), 'pdd_tok_2');
   assert.equal(storage.get('pdd.uid'), '10001');
   assert.equal(notices.length, 2);
+});
+
+test('pdd-checkin web status banner shows 已失效 on auth_expired and keeps valid on network error', async () => {
+  const nowMs = Date.parse('2026-12-23T10:00:00+08:00');
+  const statusUrl = 'https://m.pinduoduo.net/__egern/status';
+
+  const expStore = createStorage({
+    'pdd.token': 'tok_ok',
+    'pdd.uid': '12345',
+    'pdd.auth_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'pdd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'auth_expired', message: '拼多多登录态已失效' },
+  });
+  const expHtml = (await pddMain({ env: { MODE: 'http-status' }, storage: expStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body;
+  assert.match(JSON.stringify(await buildStatusWidget({ env: {}, storage: expStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.match(expHtml, /登录态已失效，请重新抓取或登录/);
+
+  const netStore = createStorage({
+    'pdd.token': 'tok_ok',
+    'pdd.uid': '12345',
+    'pdd.auth_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'pdd.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'risk_control', message: '风控拦截' },
+  });
+  const netHtml = (await pddMain({ env: { MODE: 'http-status' }, storage: netStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body;
+  assert.doesNotMatch(JSON.stringify(await buildStatusWidget({ env: {}, storage: netStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.doesNotMatch(netHtml, /登录态已失效/);
 });

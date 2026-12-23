@@ -217,3 +217,23 @@ test('dnshe-renew lists, renews expiring domains, skips never_expires/far/422, n
     }
   }
 });
+
+test('dnshe-renew widget and web consistently show 已失效 on auth_expired and keep valid on network error', async () => {
+  const nowMs = Date.parse('2026-12-23T10:00:00+08:00');
+  const statusUrl = 'http://dnshe-renew.egern/status';
+  const env = { DNSHE_API_AUTH: 'k_demo&s_demo' };
+
+  const expStore = createStorage({
+    'dnshe.last_success': { at: new Date(nowMs - 86400_000).toISOString(), date: '2026-12-22', ok: true, status: 'success', message: '昨日正常' },
+    'dnshe.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'auth_expired', message: 'HTTP 401' },
+  });
+  assert.match(JSON.stringify(await buildStatusWidget({ env, storage: expStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.match((await dnsheMain({ env: { ...env, MODE: 'http-status' }, storage: expStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body, /已失效/);
+
+  const netStore = createStorage({
+    'dnshe.last_success': { at: new Date(nowMs - 86400_000).toISOString(), date: '2026-12-22', ok: true, status: 'success', message: '昨日正常' },
+    'dnshe.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'error', message: 'HTTP 502' },
+  });
+  assert.doesNotMatch(JSON.stringify(await buildStatusWidget({ env, storage: netStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.doesNotMatch((await dnsheMain({ env: { ...env, MODE: 'http-status' }, storage: netStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body, /已失效/);
+});

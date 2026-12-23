@@ -1554,6 +1554,8 @@ function renderHtmlPage(title, statusData, actionResult = null) {
     } else {
       banner = `<div class="banner error">${escapeHtml(actionResult.message)}</div>`;
     }
+  } else if (statusData.authExpired) {
+    banner = '<div class="banner error">登录态已失效，请重新抓取或登录。</div>';
   } else if (statusData.refetchFailed) {
     banner = `<div class="banner error">数据已过期 · 最近一次重新抓取失败（${escapeHtml(statusData.lastResult?.message || '未知错误')}），当前保留上次成功数据，请重新抓取。</div>`;
   } else if (statusData.isExpired) {

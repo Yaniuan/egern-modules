@@ -91,3 +91,24 @@ test('tieba-checkin unified capture notifies on first capture and BDUSS updates,
   assert.equal(storage.get('tieba.bduss'), 'tb_2');
   assert.equal(notices.length, 2);
 });
+
+test('tieba-checkin widget and web consistently show 已失效 on auth_expired and keep valid on network error', async () => {
+  const nowMs = Date.parse('2026-12-23T10:00:00+08:00');
+  const statusUrl = 'https://tieba.baidu.com/__egern/status';
+
+  const expStore = createStorage({
+    'tieba.bduss': 'bd_ok',
+    'tieba.auth_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'tieba.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'auth_expired', message: 'BDUSS 已过期' },
+  });
+  assert.match(JSON.stringify(await buildStatusWidget({ env: {}, storage: expStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.match((await tiebaMain({ env: { MODE: 'http-status' }, storage: expStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body, /已失效.*重新抓取或登录/);
+
+  const netStore = createStorage({
+    'tieba.bduss': 'bd_ok',
+    'tieba.auth_updated_at': new Date(nowMs - 3600_000).toISOString(),
+    'tieba.last_result': { at: new Date(nowMs - 60_000).toISOString(), date: '2026-12-23', ok: false, status: 'error', message: '网络超时' },
+  });
+  assert.doesNotMatch(JSON.stringify(await buildStatusWidget({ env: {}, storage: netStore, widgetFamily: 'systemMedium' }, nowMs)), /已失效/);
+  assert.doesNotMatch((await tiebaMain({ env: { MODE: 'http-status' }, storage: netStore, request: { url: statusUrl, headers: { Accept: 'text/html' } }, respond: (p) => p })).body, /已失效/);
+});

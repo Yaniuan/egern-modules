@@ -162,10 +162,4 @@ npm test
 
 ### Star History
 
-<a href="https://www.star-history.com/?repos=52Lxcloud%2FScriptKit&type=date&legend=bottom-right">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=52Lxcloud/ScriptKit&type=date&theme=dark&legend=bottom-right" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=52Lxcloud/ScriptKit&type=date&legend=bottom-right" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=52Lxcloud/ScriptKit&type=date&legend=bottom-right" />
- </picture>
-</a>
+

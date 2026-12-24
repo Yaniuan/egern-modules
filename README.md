@@ -159,3 +159,13 @@ npm test
 
 - 所有 Cookie、Token、API Key、API Secret 与 Davflare 授权码仅在 Egern 本机环境变量或运行时存储中维护，**绝不写入代码、YAML 或提交至 Git 仓库**。
 - 工具类模块（`dnshe-renew`、`leigod-pause`、`ezviz-capture`）及 `checkin-hub` 仅向 Davflare 上传或缓存脱敏后的状态与业务统计。
+
+### Star History
+
+<a href="https://www.star-history.com/?repos=52Lxcloud%2FScriptKit&type=date&legend=bottom-right">
+ <picture>
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=52Lxcloud/ScriptKit&type=date&theme=dark&legend=bottom-right" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=52Lxcloud/ScriptKit&type=date&legend=bottom-right" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=52Lxcloud/ScriptKit&type=date&legend=bottom-right" />
+ </picture>
+</a>

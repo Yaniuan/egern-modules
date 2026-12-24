@@ -1,0 +1,105 @@
+name: "T3打车 签到与福气任务"
+description: "T3打车小程序每日签到、领取与完成任务、领奖，自动获取与刷新 CK；结算当前福气余额与可兑商品"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/t3cx/README.md"
+icon: "checkmark.seal"
+compat_arguments:
+  CHECKIN_CRON: "18 9 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认沿用 Qx 原任务时间，按设备时区运行。"
+env_schema:
+  T3_CAPTURE:
+    name: "自动抓取登录信息"
+    description: "匹配页面请求或响应时保存原脚本所需的登录态。关闭后保留已保存凭据，但不再更新。"
+    default_value: "true"
+    options: ["true", "false"]
+  T3_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    description: "控制登录态抓取提示，不影响凭据保存。"
+    default_value: "true"
+    options: ["true", "false"]
+  T3_CHECKIN_ENABLED:
+    name: "每日自动签到"
+    description: "控制计划任务；手动运行仍可执行。"
+    default_value: "true"
+    options: ["true", "false"]
+  T3_CHECKIN_NOTIFY:
+    name: "签到结果通知"
+    description: "控制签到结果通知，不影响签到请求。"
+    default_value: "true"
+    options: ["true", "false"]
+  T3_POLICY:
+    name: "请求策略组（可选）"
+    description: "填写 Egern 中已有的策略组名称；留空使用默认策略。"
+mitm:
+  hostnames:
+    - "passenger.t3go.cn"
+scriptings:
+  - http_request:
+      name: "T3打车 签到与福气任务 · 网页查看状态"
+      match: '^https://passenger\.t3go\.cn/__egern/status(?:[/?#]|$)'
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/t3cx/t3cx.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "T3打车 签到与福气任务 · 网页立即签到"
+      match: '^https://passenger\.t3go\.cn/__egern/checkin(?:[/?#]|$)'
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/t3cx/t3cx.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 180
+  - http_request:
+      name: "T3打车 签到与福气任务 · request body"
+      match: "^https:\\/\\/passenger\\.t3go\\.cn\\/(?!__egern/)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/t3cx/t3cx.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      body_required: true
+      max_size: 65536
+      timeout: 30
+  - http_response:
+      name: "T3打车 签到与福气任务 · response body"
+      match: "^https:\\/\\/passenger\\.t3go\\.cn\\/cua-user-api-c\\/api\\/passenger\\/v1\\/wpn\\/checkLogin"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/t3cx/t3cx.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "capture-response"
+      body_required: true
+      max_size: 65536
+      timeout: 30
+  - schedule:
+      name: "T3打车 签到与福气任务 · 每日签到"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/t3cx/t3cx.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "schedule"
+      timeout: 180
+  - generic:
+      name: "T3打车 签到与福气任务 · 状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/t3cx/t3cx.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "T3打车 签到与福气任务 · 立即执行"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/t3cx/t3cx.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "manual"
+      timeout: 180
+  - generic:
+      name: "T3打车 签到与福气任务 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/t3cx/t3cx.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "T3打车 签到与福气任务 状态"
+    script_name: "T3打车 签到与福气任务 · 状态"

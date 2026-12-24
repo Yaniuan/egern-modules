@@ -1,6 +1,6 @@
 # Egern Modules 环境变量与获取方式总手册
 
-本文档对照仓库全部 **18 个模块** 的 `*.yaml` 清单与 `*.js` 源码，系统梳理 **199 个 `env_schema` 变量 + 16 个 `compat_arguments` 参数 + 4 个 `yjb-fund` 代码兼容/高级变量（共 219 个可配置项）** 以及脚本内部注入变量 `MODE`。
+本文档对照仓库全部 **39 个模块** 的 `*.yaml` 清单与 `*.js` 源码，梳理各模块的 `env_schema`、`compat_arguments` 及脚本内部注入变量 `MODE`。新增的 Qx 签到适配模块均采用独立前缀配置。
 
 > 所有示例值均为明显的占位格式（如 `demo_token_xxx`、`egc_demo_code_123`），**严禁写入或提交任何真实凭据**。如代码逻辑与某处旧文档不一致，以代码实际读取与校验为准（本次已同步修正 `taobao-hbqd-checkin` 与 `yjb-fund` README 中的遗漏）。
 
@@ -35,16 +35,16 @@
 
 | 模式变量名 | 适用模块范围 | 默认值 / 不配置时的行为 | 用途与获取方式 |
 | :--- | :--- | :--- | :--- |
-| `<PREFIX>_SYNC_CODE`（`exchange-rate` 为 `SYNC_CODE`） | 全部 18 个模块 | 留空 → 纯本地 `ctx.storage` 模式，不发起任何 Davflare 请求 | **Davflare 跨设备同步授权码**。获取：登录自建 Davflare 管理后台 → 左侧 **「Egern 同步」（`#/egern`）** → 点击 **「生成授权码」** → 设置备注与允许模块范围（建议 `*` 或列出所需模块 ID）→ **立即复制仅展示一次的明文**（示例：`egc_demo_code_123`）。 |
-| `<PREFIX>_SYNC_URL`（`exchange-rate` 为 `SYNC_URL`） | 全部 18 个模块 | `https://davflare.anixuan.org` | Davflare 服务基础地址（须为 `http://` 或 `https://`）；仅在填写对应 `*_SYNC_CODE` 后生效。若自建其他域名请统一改为你的地址（示例：`https://davflare.example.com`）。 |
-| `<PREFIX>_POLICY`（`exchange-rate` 为 `POLICY`） | 17 个数据模块（`checkin-hub` 无此项） | 留空 → 使用 Egern 默认路由/策略 | 填写 Egern 中**已存在的策略组名称**（如 `DIRECT`、`Proxy`、`香港节点`）。获取：Egern App → **策略** 页查看已有组名并精确复制。 |
-| `CHECKIN_CRON` / `ALERT_CRON` | 16 个定时模块（`checkin-hub`、`yjb-fund` 无） | 签到类/DNSHE：`*/5 8-10 * * *`；雷神：`0 3 * * *`；萤石：`0 8-20/2 * * *`；汇率：`0 9 * * *` | 标准 5 字段 Cron（`分 时 日 月 周`）。配合随机窗口时必须覆盖 `<PREFIX>_RANDOM_WINDOW` 时段。 |
-| `<PREFIX>_RANDOM_SCHEDULE` | 12 个签到 + `dnshe-renew` + `leigod-pause` | 签到与 DNSHE：`true`；雷神：`false` | `true` 时在随机窗口内随机挑 1 个目标时间点 + `0–14` 秒抖动执行；`false` 时按 Cron 每次触发直接执行。 |
-| `<PREFIX>_RANDOM_WINDOW` | 12 个签到 + `dnshe-renew` + `leigod-pause` + `checkin-hub` | 签到/DNSHE/总览：`08-11`；雷神：`03-04` | UTC+8 小时区间，格式 `开始小时-结束小时`（`0–24` 整数且开始 < 结束），如 `08-11` 表示 `08:00–10:59`。 |
-| `<PREFIX>_CAPTURE` / `YJB_AUTO_CAPTURE` | 12 个签到 + `leigod-pause` + `yjb-fund` | `true` | 开启 MITM 自动抓取凭证开关；每次进入匹配页面都会自动重新抓取并比对关键字段（关闭后保留已有凭据但不再更新）。 |
-| `<PREFIX>_CAPTURE_NOTIFY` | 12 个签到 + `leigod-pause` + `yjb-fund` | `true` | 统一抓取通知开关：首次捕获成功（或部分字段「抓取进行中」）及关键字段实质变化（「已更新」）才弹窗；相同数据（忽略顺序/时间戳/易变噪声）与 2 秒内并发重复请求静默，无效数据不覆盖不误报。关闭后全部静默保存。 |
-| `<PREFIX>_CHECKIN_ENABLED` / `LEIGOD_PAUSE_ENABLED` / `EZVIZ_CAPTURE_ENABLED` | 12 个签到 + 3 个工具 | `true` | 每日定时自动执行总开关（不影响手动脚本或网页触发）。 |
-| `<PREFIX>_CHECKIN_NOTIFY` / `LEIGOD_PAUSE_NOTIFY` / `EZVIZ_CAPTURE_NOTIFY` | 12 个签到 + 3 个工具 | `true` | 自动/定时执行结果系统通知开关。 |
+| `<PREFIX>_SYNC_CODE`（`exchange-rate` 为 `SYNC_CODE`） | 已声明该变量的模块 | 留空 → 纯本地 `ctx.storage` 模式，不发起任何 Davflare 请求 | **Davflare 跨设备同步授权码**。获取：登录自建 Davflare 管理后台 → 左侧 **「Egern 同步」（`#/egern`）** → 点击 **「生成授权码」** → 设置备注与允许模块范围（建议 `*` 或列出所需模块 ID）→ **立即复制仅展示一次的明文**（示例：`egc_demo_code_123`）。 |
+| `<PREFIX>_SYNC_URL`（`exchange-rate` 为 `SYNC_URL`） | 已声明该变量的模块 | `https://davflare.anixuan.org` | Davflare 服务基础地址（须为 `http://` 或 `https://`）；仅在填写对应 `*_SYNC_CODE` 后生效。若自建其他域名请统一改为你的地址（示例：`https://davflare.example.com`）。 |
+| `<PREFIX>_POLICY`（`exchange-rate` 为 `POLICY`） | 数据模块 | 留空 → 使用 Egern 默认路由/策略 | 填写 Egern 中**已存在的策略组名称**（如 `DIRECT`、`Proxy`、`香港节点`）。获取：Egern App → **策略** 页查看已有组名并精确复制。 |
+| `CHECKIN_CRON` / `ALERT_CRON` | 37 个定时模块（`checkin-hub`、`yjb-fund` 无） | 各模块默认值见下方签到表或对应 YAML；工具与行情默认值见各自小节 | 标准 5 字段 Cron（`分 时 日 月 周`），按设备时区运行。旧版随机调度模块须覆盖 `<PREFIX>_RANDOM_WINDOW` 时段。 |
+| `<PREFIX>_RANDOM_SCHEDULE` | 部分旧签到模块 + `dnshe-renew` + `leigod-pause` | 签到与 DNSHE：`true`；雷神：`false` | `true` 时在随机窗口内随机挑 1 个目标时间点 + `0–14` 秒抖动执行；`false` 时按 Cron 每次触发直接执行。 |
+| `<PREFIX>_RANDOM_WINDOW` | 部分旧签到模块 + `dnshe-renew` + `leigod-pause` + `checkin-hub` | 签到/DNSHE/总览：`08-11`；雷神：`03-04` | UTC+8 小时区间，格式 `开始小时-结束小时`（`0–24` 整数且开始 < 结束），如 `08-11` 表示 `08:00–10:59`。 |
+| `<PREFIX>_CAPTURE` / `YJB_AUTO_CAPTURE` | 有 MITM 凭据抓取的签到模块 + `leigod-pause` + `yjb-fund` | `true` | 开启 MITM 自动抓取凭证开关；关闭后保留已有凭据但不再更新。 |
+| `<PREFIX>_CAPTURE_NOTIFY` | 有 MITM 凭据抓取的签到模块 + `leigod-pause` + `yjb-fund` | `true` | 控制凭据抓取状态通知；具体提示策略按模块原生实现。 |
+| `<PREFIX>_CHECKIN_ENABLED` / `LEIGOD_PAUSE_ENABLED` / `EZVIZ_CAPTURE_ENABLED` | 签到模块 + 3 个工具 | `true` | 每日定时自动执行总开关（不影响手动脚本或网页触发）。 |
+| `<PREFIX>_CHECKIN_NOTIFY` / `LEIGOD_PAUSE_NOTIFY` / `EZVIZ_CAPTURE_NOTIFY` | 签到模块 + 3 个工具 | `true` | 自动/定时执行结果系统通知开关。 |
 
 ### 2.2 切勿混淆：同步授权码 vs 第三方业务凭据
 
@@ -69,7 +69,7 @@
 
 ---
 
-## 4. 全量 17 模块环境变量与获取方式
+## 4. 全量 39 模块环境变量与获取方式
 
 > 下表中「默认/不配行为」均与代码逻辑及 YAML `default_value` 一一对齐；标注「需要外部前置条件」的项无法由仓库推断，须在对应第三方产品账号/后台自行开通获取。
 
@@ -83,7 +83,7 @@
 
 | 变量名 | 必填 | 默认值 / 不配行为 | 格式与占位示例 | 用途与获取方式 |
 | :--- | :---: | :--- | :--- | :--- |
-| `CHECKIN_HUB_MODULES` | 否 | 全部 12 个签到模块 ID | 英文逗号分隔；`jd-checkin,taobao-hbqd-checkin` | 「每日签到」分区候选模块范围；填写模块目录名（slug），不存在的 ID 会被自动忽略；留空回退默认 12 个。 |
+| `CHECKIN_HUB_MODULES` | 否 | 全部 33 个签到模块 ID | 英文逗号分隔；`jd-checkin,taobao-hbqd-checkin` | 「每日签到」分区候选模块范围；填写模块目录名（slug），不存在的 ID 会被自动忽略；留空回退默认 33 个。 |
 | `CHECKIN_HUB_UTILITY_MODULES` | 否 | `dnshe-renew,leigod-pause,ezviz-capture` | 逗号分隔或 `none`；`dnshe-renew` | 「工具与自动化」分区候选范围；填 `none`/`off`/`false`/`0`/`-` 可隐藏该分区。 |
 | `CHECKIN_HUB_MARKET_MODULES` | 否 | `yjb-fund,exchange-rate` | 逗号分隔或 `none`；`yjb-fund` | 「行情与资产」分区候选范围；填 `none`/`off`/`false`/`0`/`-` 可隐藏该分区。 |
 | `CHECKIN_HUB_TITLE` | 否 | `综合任务总览` | 任意短文本；`我的任务总览` | 自定义桌面小组件与 Web 页面顶部标题。 |
@@ -93,9 +93,9 @@
 
 ---
 
-### 4.2 每日签到（12 个，全部需 MITM 自动捕获或手动填备用凭据）
+### 4.2 每日签到（33 个）
 
-> **通用说明**：以下 12 个模块均共用 `<PREFIX>_CAPTURE`（`true`）、`<PREFIX>_CAPTURE_NOTIFY`（`true`）、`<PREFIX>_CHECKIN_ENABLED`（`true`）、`<PREFIX>_CHECKIN_NOTIFY`（`true`）、`<PREFIX>_RANDOM_SCHEDULE`（`true`）、`<PREFIX>_RANDOM_WINDOW`（`08-11`）、`<PREFIX>_POLICY`（留空默认路由）、`<PREFIX>_SYNC_CODE`（留空纯本地）、`<PREFIX>_SYNC_URL`（`https://davflare.anixuan.org`）及模块参数 `CHECKIN_CRON`（`*/5 8-10 * * *`）。下文仅重点列出**各模块专属变量**、**MITM 域名**、**凭据获取入口**与**验证地址**。
+> **通用说明**：旧版 12 个签到模块保留随机时间窗口和 Davflare 同步配置。新增 Qx 适配模块共用 `<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_POLICY` 和模块参数 `CHECKIN_CRON`；默认 cron 沿用 Qx 原任务时间，不额外添加随机调度。凭据捕获入口和模块规则见每个模块 YAML。所有模块均提供 `/__egern/status` 与 `/__egern/checkin` 虚拟入口。
 
 #### 1. `hetune-checkin`（河图每日签到）
 - **MITM**：`hetune.top` · **验证入口**：`https://hetune.top/__egern/status`、`/checkin`
@@ -216,6 +216,34 @@
 | `LNJ_TOKEN` | 否 | *(留空)* → 仅用 MITM 捕获值 | 纯字符串；`lnj_demo_token` | 自动：开启 MITM 打开微信「老娘舅中式快餐」小程序首页。手动备用：抓包过滤 `webapi.qmai.cn/web/` 复制请求头 `Qm-User-Token`。 |
 | `LNJ_STORE_ID` | 否 | `32090` | 数字字符串；`32090` | 默认门店 ID（请求头 `store-id`）；自动捕获到新值后优先使用抓取结果。 |
 | `LNJ_ACTIVITY_ID` | 否 | `1211599998900015105` | 数字字符串 | 签到活动 ID；如活动升级变动可在此覆写。 |
+
+#### Qx 适配模块（21 个）
+
+以下模块沿用 Qx 原脚本默认执行时间。每个模块的 `CHECKIN_CRON`、`<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY` 默认均开启或使用表中 Cron；`<PREFIX>_POLICY` 留空时使用 Egern 默认策略。它们不使用旧版随机窗口或 Davflare 同步变量。完整捕获路径及配置入口见对应 YAML。
+
+| 模块 | 默认 `CHECKIN_CRON` | MITM 域名 | 配置前缀 |
+| :--- | :--- | :--- | :--- |
+| `teld`（特来电） | `25 8 * * *` | `sgi.teld.cn`、`sgi.teld.cc` | `TELD` |
+| `alittle`（一点点奶茶） | `38 8 * * *` | `crmapi.alittle-group.cn` | `ALITTLE` |
+| `cmcc-sign`（中国移动） | `5 8 * * *` | `wx.10086.cn`、`client.app.coc.10086.cn` | `CMCC` |
+| `wetalk`（WeTalk） | `55 8 * * *` | `api.wetalkapp.com` | `WETALK` |
+| `t3cx`（T3 打车） | `18 9 * * *` | `passenger.t3go.cn` | `T3` |
+| `pingme`（PingMe） | `25 8 * * *` | `api.pingmeapp.net` | `PINGME` |
+| `midea`（美的服务） | `10 9 * * *` | `mcsp.midea.com`、`mcsp-api.midea.com` | `MIDEA` |
+| `ymxk`（悦马星空） | `30 8 * * *` | `appapi.changan-mazda.com.cn` | `YMXK` |
+| `qqmusic`（QQ 音乐） | `0,5,10,15,20,25,30,35,40,45,50,55 * * * *` | `u6.y.qq.com` | `QQMUSIC` |
+| `wxnwhchd`（皖小能/芜湖充换电） | `35 8 * * *` | `ahzhyy-xcx.ahcce.com`、`ahzhyy.ahcce.com` | `WXNWHCHD` |
+| `wytc`（芜优停车） | `5 9 * * *` | `parking.whcsbc.com` | `WYTC` |
+| `guoquan`（锅圈食汇） | `20 8 * * *` | `apigw.zzgqsh.com` | `GUOQUAN` |
+| `xxcd`（星星充电） | `50 8 * * *` | `gateway.starcharge.com`、`gateway.sccncdn.com` | `XXCD` |
+| `laichong`（莱充） | `45 8 * * *` | `saas.laichon.com` | `LAICHONG` |
+| `nio`（蔚来） | `40 8 * * *` | `app.nio.com`、`gateway-front-external.nio.com` | `NIO` |
+| `hongze`（洪泽论坛） | `8 1 * * *` | `app.hongze.net` | `HONGZE` |
+| `calshot`（CalShot） | `1 8 * * *` | `calshotapi.sdtsdt.net` | `CALSHOT` |
+| `mixc`（一点万象） | `1 0 * * *` | `app.mixcapp.com` | `MIXC` |
+| `nodeseek`（NS 论坛） | `1 0 * * *` | `www.nodeseek.com` | `NODESEEK` |
+| `lbx`（老百姓大药房） | `1 0 * * *` | `mall.lbxcn.com` | `LBX` |
+| `suileyoo`（随乐游） | `1 0 * * *` | `m.suileyoo.com` | `SUILEYOO` |
 
 ---
 

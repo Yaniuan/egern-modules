@@ -30,6 +30,27 @@ const DEFAULT_MODULES = [
   'cloud189-checkin',
   'netease-checkin',
   'laoniangjiu-checkin',
+  'teld',
+  'alittle',
+  'cmcc-sign',
+  'wetalk',
+  't3cx',
+  'pingme',
+  'midea',
+  'ymxk',
+  'qqmusic',
+  'wxnwhchd',
+  'wytc',
+  'guoquan',
+  'xxcd',
+  'laichong',
+  'nio',
+  'hongze',
+  'calshot',
+  'mixc',
+  'nodeseek',
+  'lbx',
+  'suileyoo',
 ];
 
 const DEFAULT_UTILITY_MODULES = [
@@ -541,6 +562,405 @@ const MODULE_REGISTRY = {
       }
       if (points !== null) return `${points}积分`;
       if (signDays !== null && signDays > 0) return `连签${signDays}天`;
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'teld': {
+    id: 'teld',
+    name: '特来电签到',
+    statusUrl: 'https://sgi.teld.cn/__egern/status',
+    checkinUrl: 'https://sgi.teld.cn/__egern/checkin',
+    keys: {
+      lastSuccess: 'teld.last_success',
+      lastResult: 'teld.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'teld.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'alittle': {
+    id: 'alittle',
+    name: '一点点奶茶签到',
+    statusUrl: 'https://crmapi.alittle-group.cn/__egern/status',
+    checkinUrl: 'https://crmapi.alittle-group.cn/__egern/checkin',
+    keys: {
+      lastSuccess: 'alittle.last_success',
+      lastResult: 'alittle.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'alittle.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'cmcc-sign': {
+    id: 'cmcc-sign',
+    name: '中国移动签到',
+    statusUrl: 'https://wx.10086.cn/__egern/status',
+    checkinUrl: 'https://wx.10086.cn/__egern/checkin',
+    keys: {
+      lastSuccess: 'cmcc-sign.last_success',
+      lastResult: 'cmcc-sign.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'cmcc-sign.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'wetalk': {
+    id: 'wetalk',
+    name: 'WeTalk 签到与视频奖励',
+    statusUrl: 'https://api.wetalkapp.com/__egern/status',
+    checkinUrl: 'https://api.wetalkapp.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'wetalk.last_success',
+      lastResult: 'wetalk.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'wetalk.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  't3cx': {
+    id: 't3cx',
+    name: 'T3打车 签到与福气任务',
+    statusUrl: 'https://passenger.t3go.cn/__egern/status',
+    checkinUrl: 'https://passenger.t3go.cn/__egern/checkin',
+    keys: {
+      lastSuccess: 't3cx.last_success',
+      lastResult: 't3cx.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 't3cx.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'pingme': {
+    id: 'pingme',
+    name: 'PingMe 签到+视频奖励',
+    statusUrl: 'https://api.pingmeapp.net/__egern/status',
+    checkinUrl: 'https://api.pingmeapp.net/__egern/checkin',
+    keys: {
+      lastSuccess: 'pingme.last_success',
+      lastResult: 'pingme.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'pingme.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'midea': {
+    id: 'midea',
+    name: '美的服务签到',
+    statusUrl: 'https://mcsp.midea.com/__egern/status',
+    checkinUrl: 'https://mcsp.midea.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'midea.last_success',
+      lastResult: 'midea.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'midea.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'ymxk': {
+    id: 'ymxk',
+    name: '悦马星空 签到',
+    statusUrl: 'https://appapi.changan-mazda.com.cn/__egern/status',
+    checkinUrl: 'https://appapi.changan-mazda.com.cn/__egern/checkin',
+    keys: {
+      lastSuccess: 'ymxk.last_success',
+      lastResult: 'ymxk.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'ymxk.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'qqmusic': {
+    id: 'qqmusic',
+    name: 'QQ音乐 签到与金币领奖',
+    statusUrl: 'https://u6.y.qq.com/__egern/status',
+    checkinUrl: 'https://u6.y.qq.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'qqmusic.last_success',
+      lastResult: 'qqmusic.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'qqmusic.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'wxnwhchd': {
+    id: 'wxnwhchd',
+    name: '皖小能/芜湖充换电 签到',
+    statusUrl: 'https://ahzhyy-xcx.ahcce.com/__egern/status',
+    checkinUrl: 'https://ahzhyy-xcx.ahcce.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'wxnwhchd.last_success',
+      lastResult: 'wxnwhchd.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'wxnwhchd.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'wytc': {
+    id: 'wytc',
+    name: '芜优停车 签到与积分任务',
+    statusUrl: 'https://parking.whcsbc.com/__egern/status',
+    checkinUrl: 'https://parking.whcsbc.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'wytc.last_success',
+      lastResult: 'wytc.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'wytc.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'guoquan': {
+    id: 'guoquan',
+    name: '锅圈食汇 签到与积分任务',
+    statusUrl: 'https://apigw.zzgqsh.com/__egern/status',
+    checkinUrl: 'https://apigw.zzgqsh.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'guoquan.last_success',
+      lastResult: 'guoquan.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'guoquan.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'xxcd': {
+    id: 'xxcd',
+    name: '星星充电 签到与任务',
+    statusUrl: 'https://gateway.starcharge.com/__egern/status',
+    checkinUrl: 'https://gateway.starcharge.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'xxcd.last_success',
+      lastResult: 'xxcd.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'xxcd.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'laichong': {
+    id: 'laichong',
+    name: '莱充 签到与视频任务',
+    statusUrl: 'https://saas.laichon.com/__egern/status',
+    checkinUrl: 'https://saas.laichon.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'laichong.last_success',
+      lastResult: 'laichong.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'laichong.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'nio': {
+    id: 'nio',
+    name: '蔚来 签到与惊喜商城',
+    statusUrl: 'https://gateway-front-external.nio.com/__egern/status',
+    checkinUrl: 'https://gateway-front-external.nio.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'nio.last_success',
+      lastResult: 'nio.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'nio.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'hongze': {
+    id: 'hongze',
+    name: '洪泽论坛 签到（多账号）',
+    statusUrl: 'https://app.hongze.net/__egern/status',
+    checkinUrl: 'https://app.hongze.net/__egern/checkin',
+    keys: {
+      lastSuccess: 'hongze.last_success',
+      lastResult: 'hongze.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'hongze.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'calshot': {
+    id: 'calshot',
+    name: 'CalShot 每日打卡',
+    statusUrl: 'https://calshotapi.sdtsdt.net/__egern/status',
+    checkinUrl: 'https://calshotapi.sdtsdt.net/__egern/checkin',
+    keys: {
+      lastSuccess: 'calshot.last_success',
+      lastResult: 'calshot.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'calshot.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'mixc': {
+    id: 'mixc',
+    name: '一点万象 签到',
+    statusUrl: 'https://app.mixcapp.com/__egern/status',
+    checkinUrl: 'https://app.mixcapp.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'mixc.last_success',
+      lastResult: 'mixc.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'mixc.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'nodeseek': {
+    id: 'nodeseek',
+    name: 'NS论坛 签到',
+    statusUrl: 'https://www.nodeseek.com/__egern/status',
+    checkinUrl: 'https://www.nodeseek.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'nodeseek.last_success',
+      lastResult: 'nodeseek.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'nodeseek.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'lbx': {
+    id: 'lbx',
+    name: '老百姓大药房 签到',
+    statusUrl: 'https://mall.lbxcn.com/__egern/status',
+    checkinUrl: 'https://mall.lbxcn.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'lbx.last_success',
+      lastResult: 'lbx.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'lbx.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'suileyoo': {
+    id: 'suileyoo',
+    name: '随乐游 签到',
+    statusUrl: 'https://m.suileyoo.com/__egern/status',
+    checkinUrl: 'https://m.suileyoo.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'suileyoo.last_success',
+      lastResult: 'suileyoo.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'suileyoo.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
       return shortenMessage(lastSuccess?.message);
     },
   },

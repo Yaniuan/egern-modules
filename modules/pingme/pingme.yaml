@@ -1,0 +1,103 @@
+name: "PingMe 签到+视频奖励"
+description: "PingMe 每日签到 + 5 次视频奖励，自动获取 CK"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/pingme/README.md"
+icon: "checkmark.seal"
+compat_arguments:
+  CHECKIN_CRON: "25 8 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认沿用 Qx 原任务时间，按设备时区运行。"
+env_schema:
+  PINGME_CAPTURE:
+    name: "自动抓取登录信息"
+    description: "匹配页面请求或响应时保存原脚本所需的登录态。关闭后保留已保存凭据，但不再更新。"
+    default_value: "true"
+    options: ["true", "false"]
+  PINGME_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    description: "控制登录态抓取提示，不影响凭据保存。"
+    default_value: "true"
+    options: ["true", "false"]
+  PINGME_CHECKIN_ENABLED:
+    name: "每日自动签到"
+    description: "控制计划任务；手动运行仍可执行。"
+    default_value: "true"
+    options: ["true", "false"]
+  PINGME_CHECKIN_NOTIFY:
+    name: "签到结果通知"
+    description: "控制签到结果通知，不影响签到请求。"
+    default_value: "true"
+    options: ["true", "false"]
+  PINGME_POLICY:
+    name: "请求策略组（可选）"
+    description: "填写 Egern 中已有的策略组名称；留空使用默认策略。"
+mitm:
+  hostnames:
+    - "api.pingmeapp.net"
+scriptings:
+  - http_request:
+      name: "PingMe 签到+视频奖励 · 网页查看状态"
+      match: '^https://api\.pingmeapp\.net/__egern/status(?:[/?#]|$)'
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pingme/pingme.js?v=1.0.1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "PingMe 签到+视频奖励 · 网页立即签到"
+      match: '^https://api\.pingmeapp\.net/__egern/checkin(?:[/?#]|$)'
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pingme/pingme.js?v=1.0.1"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 180
+  - http_request:
+      name: "PingMe 签到+视频奖励 · request header"
+      match: "^https:\\/\\/api\\.pingmeapp\\.net\\/app\\/(queryBalanceAndBonus|getProfile|getInviteCode|queryInviteInfo)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pingme/pingme.js?v=1.0.1"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      timeout: 30
+  - http_response:
+      name: "PingMe 签到+视频奖励 · response body"
+      match: "^https:\\/\\/api\\.pingmeapp\\.net\\/app\\/getInviteCode"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pingme/pingme.js?v=1.0.1"
+      update_interval: 300
+      env:
+        MODE: "capture-response"
+      body_required: true
+      max_size: 65536
+      timeout: 30
+  - schedule:
+      name: "PingMe 签到+视频奖励 · 每日签到"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pingme/pingme.js?v=1.0.1"
+      update_interval: 300
+      env:
+        MODE: "schedule"
+      timeout: 180
+  - generic:
+      name: "PingMe 签到+视频奖励 · 状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pingme/pingme.js?v=1.0.1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "PingMe 签到+视频奖励 · 立即执行"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pingme/pingme.js?v=1.0.1"
+      update_interval: 300
+      env:
+        MODE: "manual"
+      timeout: 180
+  - generic:
+      name: "PingMe 签到+视频奖励 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pingme/pingme.js?v=1.0.1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "PingMe 签到+视频奖励 状态"
+    script_name: "PingMe 签到+视频奖励 · 状态"

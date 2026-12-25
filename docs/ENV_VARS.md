@@ -1,6 +1,6 @@
 # Egern Modules 环境变量与获取方式总手册
 
-本文档对照仓库全部 **39 个模块** 的 `*.yaml` 清单与 `*.js` 源码，梳理各模块的 `env_schema`、`compat_arguments` 及脚本内部注入变量 `MODE`。新增的 Qx 签到适配模块均采用独立前缀配置。
+本文档对照仓库全部 **42 个模块** 的 `*.yaml` 清单与 `*.js` 源码，梳理各模块的 `env_schema`、`compat_arguments` 及脚本内部注入变量 `MODE`。新增的 Qx 签到适配模块均采用独立前缀配置。
 
 > 所有示例值均为明显的占位格式（如 `demo_token_xxx`、`egc_demo_code_123`），**严禁写入或提交任何真实凭据**。如代码逻辑与某处旧文档不一致，以代码实际读取与校验为准（本次已同步修正 `taobao-hbqd-checkin` 与 `yjb-fund` README 中的遗漏）。
 
@@ -217,7 +217,7 @@
 | `LNJ_STORE_ID` | 否 | `32090` | 数字字符串；`32090` | 默认门店 ID（请求头 `store-id`）；自动捕获到新值后优先使用抓取结果。 |
 | `LNJ_ACTIVITY_ID` | 否 | `1211599998900015105` | 数字字符串 | 签到活动 ID；如活动升级变动可在此覆写。 |
 
-#### Qx 适配模块（21 个）
+#### Qx 适配模块（24 个）
 
 以下模块沿用 Qx 原脚本默认执行时间。每个模块的 `CHECKIN_CRON`、`<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY` 默认均开启或使用表中 Cron；`<PREFIX>_POLICY` 留空时使用 Egern 默认策略。它们不使用旧版随机窗口或 Davflare 同步变量。完整捕获路径及配置入口见对应 YAML。
 
@@ -244,6 +244,9 @@
 | `nodeseek`（NS 论坛） | `1 0 * * *` | `www.nodeseek.com` | `NODESEEK` |
 | `lbx`（老百姓大药房） | `1 0 * * *` | `mall.lbxcn.com` | `LBX` |
 | `suileyoo`（随乐游） | `1 0 * * *` | `m.suileyoo.com` | `SUILEYOO` |
+| `ncxs`（奶茶先生） | `35 7 * * *` | `pos.meituan.com`、`rms.meituan.com` | `NCXS`（另支持可选 `NCXS_ARGS`） |
+| `mlnb`（茉莉奶白） | `25 8,12,20 * * *` | `webapi.qmai.cn` | `MLNB` |
+| `pdddk`（拼多多打卡） | `18 8 * * *` | `m.pinduoduo.net`、`api.pinduoduo.com`、`mobile.yangkeduo.com` | `PDDDK` |
 
 ---
 

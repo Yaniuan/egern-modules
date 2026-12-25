@@ -1,0 +1,107 @@
+name: "奶茶先生"
+description: "奶茶先生小程序每日自动签到，通过 x-user 自动换取新 token 刷新短效 CK，自动捕获登录凭证与活动 ID"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/ncxs/README.md"
+icon: "cup.and.saucer"
+compat_arguments:
+  CHECKIN_CRON: "35 7 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认沿用 Qx 原任务时间，按设备时区运行。"
+env_schema:
+  NCXS_CAPTURE:
+    name: "自动抓取登录信息"
+    description: "匹配页面请求或响应时保存原脚本所需的登录态。关闭后保留已保存凭据，但不再更新。"
+    default_value: "true"
+    options: ["true", "false"]
+  NCXS_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    description: "控制登录态抓取提示，不影响凭据保存。"
+    default_value: "true"
+    options: ["true", "false"]
+  NCXS_CHECKIN_ENABLED:
+    name: "每日自动签到"
+    description: "控制计划任务；手动运行仍可执行。"
+    default_value: "true"
+    options: ["true", "false"]
+  NCXS_CHECKIN_NOTIFY:
+    name: "签到结果通知"
+    description: "控制签到结果通知，不影响签到请求。"
+    default_value: "true"
+    options: ["true", "false"]
+  NCXS_ARGS:
+    name: "脚本附加参数（可选）"
+    description: "格式同原圈 X $argument（留空使用默认值）。"
+  NCXS_POLICY:
+    name: "请求策略组（可选）"
+    description: "填写 Egern 中已有的策略组名称；留空使用默认策略。"
+mitm:
+  hostnames:
+    - "pos.meituan.com"
+    - "rms.meituan.com"
+scriptings:
+  - http_request:
+      name: "奶茶先生 · 网页查看状态"
+      match: '^https://pos\.meituan\.com/__egern/status(?:[/?#]|$)'
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ncxs/ncxs.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "奶茶先生 · 网页立即签到"
+      match: '^https://pos\.meituan\.com/__egern/checkin(?:[/?#]|$)'
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ncxs/ncxs.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 180
+  - http_request:
+      name: "奶茶先生 · request header"
+      match: "^https?:\\/\\/(?:pos|rms)\\.meituan\\.com\\/(?:api\\/v1\\/crm\\/|api\\/v1\\/rmsmina\\/|diancan\\/api\\/)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ncxs/ncxs.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      timeout: 30
+  - http_response:
+      name: "奶茶先生 · response body"
+      match: "^https?:\\/\\/pos\\.meituan\\.com\\/api\\/v1\\/adapters\\/crm\\/member\\/(?:login|register)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ncxs/ncxs.js?v=1.0.0"
+      update_interval: 300
+      body_required: true
+      max_size: 262144
+      env:
+        MODE: "capture-response"
+      timeout: 30
+  - schedule:
+      name: "奶茶先生 · 每日签到"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ncxs/ncxs.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "schedule"
+      timeout: 180
+  - generic:
+      name: "奶茶先生 · 状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ncxs/ncxs.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "奶茶先生 · 立即执行"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ncxs/ncxs.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "manual"
+      timeout: 180
+  - generic:
+      name: "奶茶先生 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ncxs/ncxs.js?v=1.0.0"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "奶茶先生 状态"
+    script_name: "奶茶先生 · 状态"

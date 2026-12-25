@@ -279,7 +279,7 @@ test('Davflare auth-code cross-device mode aggregates the default checkin and ut
     http: mockHttp,
   }, nowMs);
 
-  assert.equal(fetchedModules.length, 38);
+  assert.equal(fetchedModules.length, 41);
   const json = JSON.stringify(widget);
   assert.match(json, /12\/12 已签/);
   assert.match(json, /3\/3 正常/);
@@ -349,7 +349,7 @@ test('syncStatus distinguishes disabled, empty (404), error (500/network), unaut
 
 test('mixed states, subset filtering via CHECKIN_HUB_MODULES, and adaptive refreshAfter before/in/after window', async () => {
   assert.deepEqual(parseEnabledModules('jd-checkin, unknown-mod, taobao-hbqd-checkin'), ['jd-checkin', 'taobao-hbqd-checkin']);
-  assert.equal(parseEnabledModules('').length, 33);
+  assert.equal(parseEnabledModules('').length, 36);
 
   const nowMs = Date.parse('2026-12-20T09:00:00+08:00');
   const storage = createStorage({
@@ -477,7 +477,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
       ...Object.fromEntries([
         'teld', 'alittle', 'cmcc-sign', 'wetalk', 't3cx', 'pingme', 'midea', 'ymxk',
         'qqmusic', 'wxnwhchd', 'wytc', 'guoquan', 'xxcd', 'laichong', 'nio',
-        'hongze', 'calshot', 'mixc', 'nodeseek', 'lbx', 'suileyoo',
+        'hongze', 'calshot', 'mixc', 'nodeseek', 'lbx', 'suileyoo', 'ncxs', 'mlnb', 'pdddk',
       ].map((id) => [id, { lastSuccess: { ok: true, date: '2026-12-20', at: todayIso, message: `${id} ok` }, hasAuth: true }])),
     },
   });
@@ -489,7 +489,7 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
   }, nowMs);
   assert.equal(getCount, 0);
   assert.equal(fullCachedSnap.syncStatus, 'synced');
-  assert.equal(fullCachedSnap.checkedInCount, 33);
+  assert.equal(fullCachedSnap.checkedInCount, 36);
   assert.equal(fullCachedSnap.utilityOkCount, 3);
   assert.equal(fullCachedSnap.utilityTotalCount, 3);
   assert.equal(fullCachedSnap.marketOkCount, 2);
@@ -515,8 +515,8 @@ test('remote cache reuse skips redundant GETs, partial 404 keeps synced, null st
   assert.deepEqual(requested.sort(), [
     'alittle', 'bili-checkin', 'calshot', 'cloud189-checkin', 'cmcc-sign', 'dnshe-renew',
     'exchange-rate', 'ezviz-capture', 'guoquan', 'hongze', 'huazhu-checkin', 'jd-checkin',
-    'laichong', 'laoniangjiu-checkin', 'lbx', 'leigod-pause', 'midea', 'mixc',
-    'netease-checkin', 'nio', 'nodeseek', 'pdd-checkin', 'pingme', 'qqmusic',
+    'laichong', 'laoniangjiu-checkin', 'lbx', 'leigod-pause', 'midea', 'mixc', 'mlnb', 'ncxs',
+    'netease-checkin', 'nio', 'nodeseek', 'pdd-checkin', 'pdddk', 'pingme', 'qqmusic',
     'suileyoo', 't3cx', 'taobao-hbqd-checkin', 'teld', 'tieba-checkin', 'v2ex-checkin',
     'weibo-checkin', 'wetalk', 'wxnwhchd', 'wytc', 'xxcd', 'yjb-fund', 'ymxk',
   ]);
@@ -625,7 +625,7 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   }, nowMs);
   assert.equal(htmlRes.status, 200);
   assert.equal(htmlRes.headers['Content-Type'], 'text/html; charset=utf-8');
-  assert.match(htmlRes.body, /33\/33 已签/);
+  assert.match(htmlRes.body, /36\/36 已签/);
   assert.match(htmlRes.body, /工具与自动化/);
   assert.match(htmlRes.body, /DNSHE 续期/);
   assert.match(htmlRes.body, /雷神暂停/);
@@ -641,9 +641,9 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   assert.match(htmlRes.body, /https:\/\/music\.163\.com\/__egern\/checkin/);
   assert.match(htmlRes.body, /https:\/\/webapi\.qmai\.cn\/__egern\/checkin/);
   assert.doesNotMatch(htmlRes.body, /secret-ht-tok|never-leak-cookie|egc_hub_web_secret_888/);
-  assert.equal(getCount, 38);
+  assert.equal(getCount, 41);
 
-  // /refresh forces re-fetch of all 38 modules including locally valid hetune
+  // /refresh forces re-fetch of all 41 modules including locally valid hetune
   const savedDateNow = Date.now;
   let jsonRefresh;
   Date.now = () => nowMs;
@@ -660,12 +660,12 @@ test('handleHttpStatus serves zero-MITM HTML and JSON overview pages with second
   }
   assert.equal(jsonRefresh.headers['Content-Type'], 'application/json; charset=utf-8');
   const parsed = JSON.parse(jsonRefresh.body);
-  assert.equal(parsed.checkedInCount, 33);
+  assert.equal(parsed.checkedInCount, 36);
   assert.equal(parsed.utilityTotalCount, 3);
   assert.equal(parsed.utilityOkCount, 3);
   assert.equal(parsed.marketTotalCount, 2);
   assert.match(parsed.updatedDateTimeSeconds, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
-  assert.equal(getCount, 76);
+  assert.equal(getCount, 82);
 });
 
 test('market section aggregates yjb-fund and exchange-rate without token leaks, and utility propagates remote lastResult failures', async () => {

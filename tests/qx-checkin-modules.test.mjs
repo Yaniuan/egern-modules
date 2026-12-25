@@ -14,8 +14,11 @@ const modules = [
   ['lbx', '老百姓大药房 签到', 'mall.lbxcn.com'],
   ['midea', '美的服务签到', 'mcsp.midea.com'],
   ['mixc', '一点万象 签到', 'app.mixcapp.com'],
+  ['mlnb', '茉莉奶白', 'webapi.qmai.cn'],
+  ['ncxs', '奶茶先生', 'pos.meituan.com'],
   ['nio', '蔚来 签到与惊喜商城', 'gateway-front-external.nio.com'],
   ['nodeseek', 'NS论坛 签到', 'www.nodeseek.com'],
+  ['pdddk', '拼多多打卡（自动获取 CK）', 'api.pinduoduo.com'],
   ['pingme', 'PingMe 签到+视频奖励', 'api.pingmeapp.net'],
   ['qqmusic', 'QQ音乐 签到与金币领奖', 'u6.y.qq.com'],
   ['suileyoo', '随乐游 签到', 'm.suileyoo.com'],
@@ -135,7 +138,7 @@ test('all Qx adapted modules return status and notification-test results', async
 
 test('Qx request and response capture contexts finish without scheduled network calls', async () => {
   const responseCaptureModules = new Set([
-    'cmcc-sign', 'midea', 'pingme', 't3cx', 'wetalk', 'wxnwhchd', 'wytc', 'ymxk',
+    'cmcc-sign', 'midea', 'mlnb', 'ncxs', 'pingme', 't3cx', 'wetalk', 'wxnwhchd', 'wytc', 'ymxk',
   ]);
   for (const [slug, , host] of modules) {
     const module = await import(`../modules/${slug}/${slug}.js?capture=${slug}`);

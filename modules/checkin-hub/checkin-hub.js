@@ -51,6 +51,9 @@ const DEFAULT_MODULES = [
   'nodeseek',
   'lbx',
   'suileyoo',
+  'ncxs',
+  'mlnb',
+  'pdddk',
 ];
 
 const DEFAULT_UTILITY_MODULES = [
@@ -959,6 +962,63 @@ const MODULE_REGISTRY = {
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'suileyoo.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'ncxs': {
+    id: 'ncxs',
+    name: '奶茶先生',
+    statusUrl: 'https://pos.meituan.com/__egern/status',
+    checkinUrl: 'https://pos.meituan.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'ncxs.last_success',
+      lastResult: 'ncxs.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'ncxs.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'mlnb': {
+    id: 'mlnb',
+    name: '茉莉奶白',
+    statusUrl: 'https://webapi.qmai.cn/__egern/mlnb/status',
+    checkinUrl: 'https://webapi.qmai.cn/__egern/mlnb/checkin',
+    keys: {
+      lastSuccess: 'mlnb.last_success',
+      lastResult: 'mlnb.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'mlnb.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'pdddk': {
+    id: 'pdddk',
+    name: '拼多多打卡',
+    statusUrl: 'https://api.pinduoduo.com/__egern/pdddk/status',
+    checkinUrl: 'https://api.pinduoduo.com/__egern/pdddk/checkin',
+    keys: {
+      lastSuccess: 'pdddk.last_success',
+      lastResult: 'pdddk.legacy.last_result',
+      lastStats: null,
+      dailyPlan: null,
+      authUpdatedAt: null,
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'pdddk.auth_captured', '')) === 'true';
     },
     formatSummary(_stats, lastSuccess) {
       return shortenMessage(lastSuccess?.message);

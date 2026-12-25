@@ -1,5 +1,5 @@
 name: "综合任务总览"
-description: "仅展示已接入 Davflare 的模块（纯本地模式仅展示本机已有数据的模块），分「每日签到」「工具与自动化」「行情与资产」三区汇总全部 38 个数据模块，统计相互独立"
+description: "仅展示已接入 Davflare 的模块（纯本地模式仅展示本机已有数据的模块），分「每日签到」「工具与自动化」「行情与资产」三区汇总全部 41 个数据模块，统计相互独立"
 author: "Yaniuan"
 homepage: "https://github.com/Yaniuan/egern-modules"
 manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/checkin-hub/README.md"
@@ -7,8 +7,8 @@ icon: "checklist.checked"
 env_schema:
   CHECKIN_HUB_MODULES:
     name: "每日签到模块候选列表"
-    description: "英文逗号分隔的签到模块 ID 候选范围（默认包含仓库全部 33 个签到模块）；总览实际仅展示已接入 Davflare 的模块（纯本地模式仅展示本机已有数据的模块）。"
-    default_value: "hetune-checkin,huazhu-checkin,jd-checkin,pdd-checkin,taobao-hbqd-checkin,bili-checkin,tieba-checkin,v2ex-checkin,weibo-checkin,cloud189-checkin,netease-checkin,laoniangjiu-checkin,teld,alittle,cmcc-sign,wetalk,t3cx,pingme,midea,ymxk,qqmusic,wxnwhchd,wytc,guoquan,xxcd,laichong,nio,hongze,calshot,mixc,nodeseek,lbx,suileyoo"
+    description: "英文逗号分隔的签到模块 ID 候选范围（默认包含仓库全部 36 个签到模块）；总览实际仅展示已接入 Davflare 的模块（纯本地模式仅展示本机已有数据的模块）。"
+    default_value: "hetune-checkin,huazhu-checkin,jd-checkin,pdd-checkin,taobao-hbqd-checkin,bili-checkin,tieba-checkin,v2ex-checkin,weibo-checkin,cloud189-checkin,netease-checkin,laoniangjiu-checkin,teld,alittle,cmcc-sign,wetalk,t3cx,pingme,midea,ymxk,qqmusic,wxnwhchd,wytc,guoquan,xxcd,laichong,nio,hongze,calshot,mixc,nodeseek,lbx,suileyoo,ncxs,mlnb,pdddk"
   CHECKIN_HUB_UTILITY_MODULES:
     name: "工具与自动化模块候选列表"
     description: "英文逗号分隔的工具自动化模块 ID 候选范围（默认包含仓库全部 3 个）；实际仅展示已接入 Davflare 的模块（纯本地模式仅展示本机已有数据的模块），填 none 可隐藏该分区。"
@@ -36,14 +36,14 @@ scriptings:
   - http_request:
       name: "综合任务总览 · 状态页"
       match: "^http://checkin-hub\\.egern/(?:status|refresh)(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261224-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261225-1"
       update_interval: 300
       env:
         MODE: "http-status"
       timeout: 15
   - generic:
       name: "综合任务总览"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261224-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub/checkin-hub.js?v=20261225-1"
       update_interval: 300
       env:
         MODE: "status"

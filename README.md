@@ -1,13 +1,13 @@
 # Egern Modules
 
-个人自维护的 [Egern](https://egernapp.com) 模块仓库，采用 `modules/<slug>/<slug>.{yaml,js}`、`modules/<slug>/README.md`、`tests/<slug>.test.mjs` 的统一结构。共收录 **39 个模块**（**38 个数据模块** + **1 个综合任务总览模块 `checkin-hub`**），全部数据模块均已接入 `checkin-hub` 与 Davflare `#/egern` 三大分区：
+个人自维护的 [Egern](https://egernapp.com) 模块仓库，采用 `modules/<slug>/<slug>.{yaml,js}`、`modules/<slug>/README.md`、`tests/<slug>.test.mjs` 的统一结构。共收录 **42 个模块**（**41 个数据模块** + **1 个综合任务总览模块 `checkin-hub`**），全部数据模块均已接入 `checkin-hub` 与 Davflare `#/egern` 三大分区：
 
-- **每日签到（33 个）**：河图、华住会、京东、拼多多、淘宝红包、B站、贴吧、V2EX、微博超话、天翼云盘、网易云音乐、老娘舅、特来电、一点点奶茶、中国移动、WeTalk、T3打车、PingMe、美的服务、悦马星空、QQ音乐、皖小能/芜湖充换电、芜优停车、锅圈食汇、星星充电、莱充、蔚来、洪泽论坛、CalShot、一点万象、NS论坛、老百姓大药房、随乐游
+- **每日签到（36 个）**：河图、华住会、京东、拼多多、淘宝红包、B站、贴吧、V2EX、微博超话、天翼云盘、网易云音乐、老娘舅、奶茶先生、茉莉奶白、特来电、一点点奶茶、中国移动、WeTalk、T3打车、PingMe、美的服务、悦马星空、拼多多打卡、QQ音乐、皖小能/芜湖充换电、芜优停车、锅圈食汇、星星充电、莱充、蔚来、洪泽论坛、CalShot、一点万象、NS论坛、老百姓大药房、随乐游
 - **工具与自动化（3 个）**：DNSHE 域名续期、雷神加速器暂停、萤石定时抓拍
 - **行情与资产（2 个）**：养基宝持仓、实时汇率
-- **综合总览（1 个）**：`checkin-hub`（免 MITM，分区汇总以上 38 个数据模块；**仅展示已接入 Davflare 或纯本地有数据的模块**）
+- **综合总览（1 个）**：`checkin-hub`（免 MITM，分区汇总以上 41 个数据模块；**仅展示已接入 Davflare 或纯本地有数据的模块**）
 
-> 全部签到模块均提供 Egern 原生 YAML 配置、MITM 凭据捕获、计划任务、手动执行、状态小组件和通知测试入口。新增的 Qx 适配模块保留原脚本的接口调用、任务顺序和通知语义，并通过兼容层把 Qx 存储、网络和通知 API 映射到 Egern。全部 **35 个 MITM 数据抓取模块**的变量与获取方式详见 **[环境变量总手册（docs/ENV_VARS.md）](docs/ENV_VARS.md)**。
+> 全部签到模块均提供 Egern 原生 YAML 配置、MITM 凭据捕获、计划任务、手动执行、状态小组件和通知测试入口。新增的 Qx 适配模块保留原脚本的接口调用、任务顺序和通知语义，并通过兼容层把 Qx 存储、网络和通知 API 映射到 Egern。全部 **38 个 MITM 数据抓取模块**的变量与获取方式详见 **[环境变量总手册（docs/ENV_VARS.md）](docs/ENV_VARS.md)**。
 
 ## 目录结构
 
@@ -16,9 +16,9 @@ egern-modules/
 ├── package.json
 ├── README.md
 ├── docs/
-│   └── ENV_VARS.md           # 全量 39 模块环境变量与获取方式总手册
+│   └── ENV_VARS.md           # 全量 42 模块环境变量与获取方式总手册
 ├── modules/
-│   ├── checkin-hub/          # 综合任务总览（38 个数据模块三区汇总，免 MITM）
+│   ├── checkin-hub/          # 综合任务总览（41 个数据模块三区汇总，免 MITM）
 │   ├── hetune-checkin/       # 河图每日签到
 │   ├── huazhu-checkin/       # 华住会每日签到
 │   ├── jd-checkin/           # 京东每日签到
@@ -52,6 +52,9 @@ egern-modules/
 │   ├── nodeseek/             # NS 论坛签到（Qx 适配）
 │   ├── lbx/                  # 老百姓大药房签到（Qx 适配）
 │   ├── suileyoo/             # 随乐游签到（Qx 适配）
+│   ├── ncxs/                 # 奶茶先生签到（Qx 适配）
+│   ├── mlnb/                 # 茉莉奶白签到（Qx 适配）
+│   ├── pdddk/                # 拼多多打卡签到（Qx 适配，独立于 pdd-checkin）
 │   ├── dnshe-renew/          # DNSHE 域名自动续期（免 MITM）
 │   ├── leigod-pause/         # 雷神加速器定时暂停
 │   ├── ezviz-capture/        # 萤石定时抓拍（免 MITM）
@@ -98,6 +101,9 @@ egern-modules/
 | 签到 | `nodeseek` | NS 论坛签到 | 是 | 每日签到 | [README](modules/nodeseek/README.md) |
 | 签到 | `lbx` | 老百姓大药房签到 | 是 | 每日签到 | [README](modules/lbx/README.md) |
 | 签到 | `suileyoo` | 随乐游签到 | 是 | 每日签到 | [README](modules/suileyoo/README.md) |
+| 签到 | `ncxs` | 奶茶先生 | 是 | 每日签到 | [README](modules/ncxs/README.md) |
+| 签到 | `mlnb` | 茉莉奶白 | 是 | 每日签到 | [README](modules/mlnb/README.md) |
+| 签到 | `pdddk` | 拼多多打卡（自动获取 CK） | 是 | 每日签到 | [README](modules/pdddk/README.md) |
 | 工具 | `dnshe-renew` | DNSHE 域名自动续期 | 否 | 工具与自动化 | [README](modules/dnshe-renew/README.md) |
 | 工具 | `leigod-pause` | 雷神加速器定时暂停 | 是 | 工具与自动化 | [README](modules/leigod-pause/README.md) |
 | 工具 | `ezviz-capture` | 萤石定时抓拍 | 否 | 工具与自动化 | [README](modules/ezviz-capture/README.md) |
@@ -142,6 +148,9 @@ egern-modules/
 - **NS 论坛**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/nodeseek/nodeseek.yaml`
 - **老百姓大药房**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/lbx/lbx.yaml`
 - **随乐游**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/suileyoo/suileyoo.yaml`
+- **奶茶先生**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ncxs/ncxs.yaml`
+- **茉莉奶白**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.yaml`
+- **拼多多打卡**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdddk/pdddk.yaml`
 - **DNSHE 续期**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/dnshe-renew/dnshe-renew.yaml`
 - **雷神暂停**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.yaml`
 - **萤石抓拍**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.yaml`

@@ -1,8 +1,10 @@
 # 综合任务总览（`checkin-hub`）
 
-分区汇总本仓库全部 **17 个数据模块** 的运行状态与核心业务摘要，三大分区统计相互独立、互不干扰：
+分区汇总本仓库全部 **41 个数据模块** 的运行状态与核心业务摘要，三大分区统计相互独立、互不干扰：
 
-1. **每日签到**（候选 12 个）：河图（`hetune-checkin`）、华住会（`huazhu-checkin`）、京东（`jd-checkin`）、拼多多（`pdd-checkin`）、淘宝红包（`taobao-hbqd-checkin`）、B站（`bili-checkin`）、贴吧（`tieba-checkin`）、V2EX（`v2ex-checkin`）、微博超话（`weibo-checkin`）、天翼云盘（`cloud189-checkin`）、网易云音乐（`netease-checkin`）、老娘舅（`laoniangjiu-checkin`）。保留每日签到判定、计划时间与凭据有效性（`有效` / `已失效` / `未捕获`，与 24 点跨日解耦）。
+1. **每日签到**（候选 36 个）：
+   - **原生适配模块（12 个）**：河图（`hetune-checkin`）、华住会（`huazhu-checkin`）、京东（`jd-checkin`）、拼多多（`pdd-checkin`）、淘宝红包（`taobao-hbqd-checkin`）、B站（`bili-checkin`）、贴吧（`tieba-checkin`）、V2EX（`v2ex-checkin`）、微博超话（`weibo-checkin`）、天翼云盘（`cloud189-checkin`）、网易云音乐（`netease-checkin`）、老娘舅（`laoniangjiu-checkin`）。保留每日签到判定、计划时间与凭据有效性（`有效` / `已失效` / `未捕获`，与 24 点跨日解耦）。
+   - **Qx 适配模块（24 个）**：特来电（`teld`）、一点点奶茶（`alittle`）、中国移动（`cmcc-sign`）、WeTalk（`wetalk`）、T3打车（`t3cx`）、PingMe（`pingme`）、美的服务（`midea`）、悦马星空（`ymxk`）、QQ音乐（`qqmusic`）、皖小能/芜湖充换电（`wxnwhchd`）、芜优停车（`wytc`）、锅圈食汇（`guoquan`）、星星充电（`xxcd`）、莱充（`laichong`）、蔚来（`nio`）、洪泽论坛（`hongze`）、CalShot（`calshot`）、一点万象（`mixc`）、NS论坛（`nodeseek`）、老百姓大药房（`lbx`）、随乐游（`suileyoo`）、奶茶先生（`ncxs`）、茉莉奶白（`mlnb`）、拼多多打卡（`pdddk`）。
 2. **工具与自动化**（候选 3 个）：
    - `dnshe-renew`（DNSHE 续期）：展示域名数量、最短剩余天数、续期结果；跨日不视为过期（`正常` / `已续期` / `临期` / `失败` / `未配置` / `凭据失效` / `未运行`）。
    - `leigod-pause`（雷神暂停）：展示暂停状态与最近时间；跨日不视为过期（`已暂停` / `待确认` / `失败` / `未配置` / `凭据失效` / `未运行`）。
@@ -29,7 +31,7 @@ https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/checkin-hub
 
 | 参数名 | 必填 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `CHECKIN_HUB_MODULES` | 否 | `hetune-checkin,huazhu-checkin,jd-checkin,pdd-checkin,taobao-hbqd-checkin,bili-checkin,tieba-checkin,v2ex-checkin,weibo-checkin,cloud189-checkin,netease-checkin,laoniangjiu-checkin` | 每日签到候选模块 ID 列表（英文逗号分隔）；仅展示已接入 Davflare 或本地有数据的模块。 |
+| `CHECKIN_HUB_MODULES` | 否 | `hetune-checkin,huazhu-checkin,jd-checkin,pdd-checkin,taobao-hbqd-checkin,bili-checkin,tieba-checkin,v2ex-checkin,weibo-checkin,cloud189-checkin,netease-checkin,laoniangjiu-checkin,teld,alittle,cmcc-sign,wetalk,t3cx,pingme,midea,ymxk,qqmusic,wxnwhchd,wytc,guoquan,xxcd,laichong,nio,hongze,calshot,mixc,nodeseek,lbx,suileyoo,ncxs,mlnb,pdddk` | 每日签到候选模块 ID 列表（英文逗号分隔）；仅展示已接入 Davflare 或本地有数据的模块。 |
 | `CHECKIN_HUB_UTILITY_MODULES` | 否 | `dnshe-renew,leigod-pause,ezviz-capture` | 工具与自动化候选模块 ID 列表；填 `none` 可隐藏该分区。 |
 | `CHECKIN_HUB_MARKET_MODULES` | 否 | `yjb-fund,exchange-rate` | 行情与资产候选模块 ID 列表；填 `none` 可隐藏该分区。 |
 | `CHECKIN_HUB_TITLE` | 否 | `综合任务总览` | 自定义小组件与 Web 页面标题。 |

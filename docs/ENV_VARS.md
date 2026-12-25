@@ -38,7 +38,7 @@
 | `<PREFIX>_SYNC_CODE`（`exchange-rate` 为 `SYNC_CODE`） | 已声明该变量的模块 | 留空 → 纯本地 `ctx.storage` 模式，不发起任何 Davflare 请求 | **Davflare 跨设备同步授权码**。获取：登录自建 Davflare 管理后台 → 左侧 **「Egern 同步」（`#/egern`）** → 点击 **「生成授权码」** → 设置备注与允许模块范围（建议 `*` 或列出所需模块 ID）→ **立即复制仅展示一次的明文**（示例：`egc_demo_code_123`）。 |
 | `<PREFIX>_SYNC_URL`（`exchange-rate` 为 `SYNC_URL`） | 已声明该变量的模块 | `https://davflare.anixuan.org` | Davflare 服务基础地址（须为 `http://` 或 `https://`）；仅在填写对应 `*_SYNC_CODE` 后生效。若自建其他域名请统一改为你的地址（示例：`https://davflare.example.com`）。 |
 | `<PREFIX>_POLICY`（`exchange-rate` 为 `POLICY`） | 数据模块 | 留空 → 使用 Egern 默认路由/策略 | 填写 Egern 中**已存在的策略组名称**（如 `DIRECT`、`Proxy`、`香港节点`）。获取：Egern App → **策略** 页查看已有组名并精确复制。 |
-| `CHECKIN_CRON` / `ALERT_CRON` | 37 个定时模块（`checkin-hub`、`yjb-fund` 无） | 各模块默认值见下方签到表或对应 YAML；工具与行情默认值见各自小节 | 标准 5 字段 Cron（`分 时 日 月 周`），按设备时区运行。旧版随机调度模块须覆盖 `<PREFIX>_RANDOM_WINDOW` 时段。 |
+| `CHECKIN_CRON` / `ALERT_CRON` | 40 个定时模块（`checkin-hub`、`yjb-fund` 无） | 各模块默认值见下方签到表或对应 YAML；工具与行情默认值见各自小节 | 标准 5 字段 Cron（`分 时 日 月 周`），按设备时区运行。旧版随机调度模块须覆盖 `<PREFIX>_RANDOM_WINDOW` 时段。 |
 | `<PREFIX>_RANDOM_SCHEDULE` | 部分旧签到模块 + `dnshe-renew` + `leigod-pause` | 签到与 DNSHE：`true`；雷神：`false` | `true` 时在随机窗口内随机挑 1 个目标时间点 + `0–14` 秒抖动执行；`false` 时按 Cron 每次触发直接执行。 |
 | `<PREFIX>_RANDOM_WINDOW` | 部分旧签到模块 + `dnshe-renew` + `leigod-pause` + `checkin-hub` | 签到/DNSHE/总览：`08-11`；雷神：`03-04` | UTC+8 小时区间，格式 `开始小时-结束小时`（`0–24` 整数且开始 < 结束），如 `08-11` 表示 `08:00–10:59`。 |
 | `<PREFIX>_CAPTURE` / `YJB_AUTO_CAPTURE` | 有 MITM 凭据抓取的签到模块 + `leigod-pause` + `yjb-fund` | `true` | 开启 MITM 自动抓取凭证开关；关闭后保留已有凭据但不再更新。 |
@@ -69,7 +69,7 @@
 
 ---
 
-## 4. 全量 39 模块环境变量与获取方式
+## 4. 全量 42 模块环境变量与获取方式
 
 > 下表中「默认/不配行为」均与代码逻辑及 YAML `default_value` 一一对齐；标注「需要外部前置条件」的项无法由仓库推断，须在对应第三方产品账号/后台自行开通获取。
 
@@ -83,7 +83,7 @@
 
 | 变量名 | 必填 | 默认值 / 不配行为 | 格式与占位示例 | 用途与获取方式 |
 | :--- | :---: | :--- | :--- | :--- |
-| `CHECKIN_HUB_MODULES` | 否 | 全部 33 个签到模块 ID | 英文逗号分隔；`jd-checkin,taobao-hbqd-checkin` | 「每日签到」分区候选模块范围；填写模块目录名（slug），不存在的 ID 会被自动忽略；留空回退默认 33 个。 |
+| `CHECKIN_HUB_MODULES` | 否 | 全部 36 个签到模块 ID | 英文逗号分隔；`jd-checkin,taobao-hbqd-checkin` | 「每日签到」分区候选模块范围；填写模块目录名（slug），不存在的 ID 会被自动忽略；留空回退默认 36 个。 |
 | `CHECKIN_HUB_UTILITY_MODULES` | 否 | `dnshe-renew,leigod-pause,ezviz-capture` | 逗号分隔或 `none`；`dnshe-renew` | 「工具与自动化」分区候选范围；填 `none`/`off`/`false`/`0`/`-` 可隐藏该分区。 |
 | `CHECKIN_HUB_MARKET_MODULES` | 否 | `yjb-fund,exchange-rate` | 逗号分隔或 `none`；`yjb-fund` | 「行情与资产」分区候选范围；填 `none`/`off`/`false`/`0`/`-` 可隐藏该分区。 |
 | `CHECKIN_HUB_TITLE` | 否 | `综合任务总览` | 任意短文本；`我的任务总览` | 自定义桌面小组件与 Web 页面顶部标题。 |
@@ -93,9 +93,9 @@
 
 ---
 
-### 4.2 每日签到（33 个）
+### 4.2 每日签到（36 个）
 
-> **通用说明**：旧版 12 个签到模块保留随机时间窗口和 Davflare 同步配置。新增 Qx 适配模块共用 `<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_POLICY` 和模块参数 `CHECKIN_CRON`；默认 cron 沿用 Qx 原任务时间，不额外添加随机调度。凭据捕获入口和模块规则见每个模块 YAML。所有模块均提供 `/__egern/status` 与 `/__egern/checkin` 虚拟入口。
+> **通用说明**：原生 12 个签到模块保留随机时间窗口和 Davflare 同步配置。新增 24 个 Qx 适配模块共用 `<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_POLICY` 和模块参数 `CHECKIN_CRON`；默认 Cron 沿用 Qx 原任务时间，不额外添加随机调度。除 `mlnb`（`/__egern/mlnb/{status,checkin}`）和 `pdddk`（`/__egern/pdddk/{status,checkin}`）使用独立虚拟路径避免同域名冲突外，其余模块均提供 `/__egern/status` 与 `/__egern/checkin` 入口。完整捕获规则见各模块 `README.md` 与 YAML。
 
 #### 1. `hetune-checkin`（河图每日签到）
 - **MITM**：`hetune.top` · **验证入口**：`https://hetune.top/__egern/status`、`/checkin`
@@ -221,32 +221,32 @@
 
 以下模块沿用 Qx 原脚本默认执行时间。每个模块的 `CHECKIN_CRON`、`<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY` 默认均开启或使用表中 Cron；`<PREFIX>_POLICY` 留空时使用 Egern 默认策略。它们不使用旧版随机窗口或 Davflare 同步变量。完整捕获路径及配置入口见对应 YAML。
 
-| 模块 | 默认 `CHECKIN_CRON` | MITM 域名 | 配置前缀 |
-| :--- | :--- | :--- | :--- |
-| `teld`（特来电） | `25 8 * * *` | `sgi.teld.cn`、`sgi.teld.cc` | `TELD` |
-| `alittle`（一点点奶茶） | `38 8 * * *` | `crmapi.alittle-group.cn` | `ALITTLE` |
-| `cmcc-sign`（中国移动） | `5 8 * * *` | `wx.10086.cn`、`client.app.coc.10086.cn` | `CMCC` |
-| `wetalk`（WeTalk） | `55 8 * * *` | `api.wetalkapp.com` | `WETALK` |
-| `t3cx`（T3 打车） | `18 9 * * *` | `passenger.t3go.cn` | `T3` |
-| `pingme`（PingMe） | `25 8 * * *` | `api.pingmeapp.net` | `PINGME` |
-| `midea`（美的服务） | `10 9 * * *` | `mcsp.midea.com`、`mcsp-api.midea.com` | `MIDEA` |
-| `ymxk`（悦马星空） | `30 8 * * *` | `appapi.changan-mazda.com.cn` | `YMXK` |
-| `qqmusic`（QQ 音乐） | `0,5,10,15,20,25,30,35,40,45,50,55 * * * *` | `u6.y.qq.com` | `QQMUSIC` |
-| `wxnwhchd`（皖小能/芜湖充换电） | `35 8 * * *` | `ahzhyy-xcx.ahcce.com`、`ahzhyy.ahcce.com` | `WXNWHCHD` |
-| `wytc`（芜优停车） | `5 9 * * *` | `parking.whcsbc.com` | `WYTC` |
-| `guoquan`（锅圈食汇） | `20 8 * * *` | `apigw.zzgqsh.com` | `GUOQUAN` |
-| `xxcd`（星星充电） | `50 8 * * *` | `gateway.starcharge.com`、`gateway.sccncdn.com` | `XXCD` |
-| `laichong`（莱充） | `45 8 * * *` | `saas.laichon.com` | `LAICHONG` |
-| `nio`（蔚来） | `40 8 * * *` | `app.nio.com`、`gateway-front-external.nio.com` | `NIO` |
-| `hongze`（洪泽论坛） | `8 1 * * *` | `app.hongze.net` | `HONGZE` |
-| `calshot`（CalShot） | `1 8 * * *` | `calshotapi.sdtsdt.net` | `CALSHOT` |
-| `mixc`（一点万象） | `1 0 * * *` | `app.mixcapp.com` | `MIXC` |
-| `nodeseek`（NS 论坛） | `1 0 * * *` | `www.nodeseek.com` | `NODESEEK` |
-| `lbx`（老百姓大药房） | `1 0 * * *` | `mall.lbxcn.com` | `LBX` |
-| `suileyoo`（随乐游） | `1 0 * * *` | `m.suileyoo.com` | `SUILEYOO` |
-| `ncxs`（奶茶先生） | `35 7 * * *` | `pos.meituan.com`、`rms.meituan.com` | `NCXS`（另支持可选 `NCXS_ARGS`） |
-| `mlnb`（茉莉奶白） | `25 8,12,20 * * *` | `webapi.qmai.cn` | `MLNB` |
-| `pdddk`（拼多多打卡） | `18 8 * * *` | `m.pinduoduo.net`、`api.pinduoduo.com`、`mobile.yangkeduo.com` | `PDDDK` |
+| 模块 | 默认 `CHECKIN_CRON` | MITM 域名 | 配置前缀 | 状态页 / 立即签到入口 |
+| :--- | :--- | :--- | :--- | :--- |
+| `teld`（特来电） | `25 8 * * *` | `sgi.teld.cn`、`sgi.teld.cc` | `TELD` | `https://sgi.teld.cn/__egern/status`、`/checkin` |
+| `alittle`（一点点奶茶） | `38 8 * * *` | `crmapi.alittle-group.cn` | `ALITTLE` | `https://crmapi.alittle-group.cn/__egern/status`、`/checkin` |
+| `cmcc-sign`（中国移动） | `5 8 * * *` | `wx.10086.cn`、`client.app.coc.10086.cn` | `CMCC` | `https://wx.10086.cn/__egern/status`、`/checkin` |
+| `wetalk`（WeTalk） | `55 8 * * *` | `api.wetalkapp.com` | `WETALK` | `https://api.wetalkapp.com/__egern/status`、`/checkin` |
+| `t3cx`（T3 打车） | `18 9 * * *` | `passenger.t3go.cn` | `T3` | `https://passenger.t3go.cn/__egern/status`、`/checkin` |
+| `pingme`（PingMe） | `25 8 * * *` | `api.pingmeapp.net` | `PINGME` | `https://api.pingmeapp.net/__egern/status`、`/checkin` |
+| `midea`（美的服务） | `10 9 * * *` | `mcsp.midea.com`、`mcsp-api.midea.com` | `MIDEA` | `https://mcsp.midea.com/__egern/status`、`/checkin` |
+| `ymxk`（悦马星空） | `30 8 * * *` | `appapi.changan-mazda.com.cn` | `YMXK` | `https://appapi.changan-mazda.com.cn/__egern/status`、`/checkin` |
+| `qqmusic`（QQ 音乐） | `0,5,10,15,20,25,30,35,40,45,50,55 * * * *` | `u6.y.qq.com` | `QQMUSIC` | `https://u6.y.qq.com/__egern/status`、`/checkin` |
+| `wxnwhchd`（皖小能/芜湖充换电） | `35 8 * * *` | `ahzhyy-xcx.ahcce.com`、`ahzhyy.ahcce.com` | `WXNWHCHD` | `https://ahzhyy-xcx.ahcce.com/__egern/status`、`/checkin` |
+| `wytc`（芜优停车） | `5 9 * * *` | `parking.whcsbc.com` | `WYTC` | `https://parking.whcsbc.com/__egern/status`、`/checkin` |
+| `guoquan`（锅圈食汇） | `20 8 * * *` | `apigw.zzgqsh.com` | `GUOQUAN` | `https://apigw.zzgqsh.com/__egern/status`、`/checkin` |
+| `xxcd`（星星充电） | `50 8 * * *` | `gateway.starcharge.com`、`gateway.sccncdn.com` | `XXCD` | `https://gateway.starcharge.com/__egern/status`、`/checkin` |
+| `laichong`（莱充） | `45 8 * * *` | `saas.laichon.com` | `LAICHONG` | `https://saas.laichon.com/__egern/status`、`/checkin` |
+| `nio`（蔚来） | `40 8 * * *` | `app.nio.com`、`gateway-front-external.nio.com` | `NIO` | `https://app.nio.com/__egern/status`、`/checkin` |
+| `hongze`（洪泽论坛） | `8 1 * * *` | `app.hongze.net` | `HONGZE` | `https://app.hongze.net/__egern/status`、`/checkin` |
+| `calshot`（CalShot） | `1 8 * * *` | `calshotapi.sdtsdt.net` | `CALSHOT` | `https://calshotapi.sdtsdt.net/__egern/status`、`/checkin` |
+| `mixc`（一点万象） | `1 0 * * *` | `app.mixcapp.com` | `MIXC` | `https://app.mixcapp.com/__egern/status`、`/checkin` |
+| `nodeseek`（NS 论坛） | `1 0 * * *` | `www.nodeseek.com` | `NODESEEK` | `https://www.nodeseek.com/__egern/status`、`/checkin` |
+| `lbx`（老百姓大药房） | `1 0 * * *` | `mall.lbxcn.com` | `LBX` | `https://mall.lbxcn.com/__egern/status`、`/checkin` |
+| `suileyoo`（随乐游） | `1 0 * * *` | `m.suileyoo.com` | `SUILEYOO` | `https://m.suileyoo.com/__egern/status`、`/checkin` |
+| `ncxs`（奶茶先生） | `35 7 * * *` | `pos.meituan.com`、`rms.meituan.com` | `NCXS`（另支持可选 `NCXS_ARGS`） | `https://pos.meituan.com/__egern/status`、`/checkin` |
+| `mlnb`（茉莉奶白） | `25 8,12,20 * * *` | `webapi.qmai.cn` | `MLNB` | `https://webapi.qmai.cn/__egern/mlnb/status`、`/checkin` |
+| `pdddk`（拼多多打卡） | `18 8 * * *` | `m.pinduoduo.net`、`api.pinduoduo.com`、`mobile.yangkeduo.com` | `PDDDK` | `https://api.pinduoduo.com/__egern/pdddk/status`、`/checkin` |
 
 ---
 

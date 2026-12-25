@@ -60,7 +60,7 @@ egern-modules/
 │   ├── ezviz-capture/        # 萤石定时抓拍（免 MITM）
 │   ├── exchange-rate/        # 实时汇率小组件（免 MITM）
 │   └── yjb-fund/             # 养基宝持仓小组件
-└── tests/                    # 对应 18 套回归测试
+└── tests/                    # 18 套独立模块测试 + 1 套 Qx 适配总测试（覆盖 24 个 Qx 模块）
 ```
 
 ## 模块清单

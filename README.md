@@ -7,7 +7,7 @@
 - **行情与资产（2 个）**：养基宝持仓、实时汇率
 - **综合总览（1 个）**：`checkin-hub`（免 MITM，分区汇总以上 41 个数据模块；**仅展示已接入 Davflare 或纯本地有数据的模块**）
 
-> 全部签到模块均提供 Egern 原生 YAML 配置、MITM 凭据捕获、计划任务、手动执行、状态小组件和通知测试入口。新增的 Qx 适配模块保留原脚本的接口调用、任务顺序和通知语义，并通过兼容层把 Qx 存储、网络和通知 API 映射到 Egern。全部 **38 个 MITM 数据抓取模块**的变量与获取方式详见 **[环境变量总手册（docs/ENV_VARS.md）](docs/ENV_VARS.md)**。
+> 全部 **36 个签到模块**均已统一支持 Egern 原生 YAML 配置、MITM 凭据捕获与去重、随机时间窗口调度（`qqmusic` 因周期领金币默认 `false`）、Davflare 跨设备同步、计划任务、手动执行、认证失效与网络错误区分、HTML/JSON 状态页及 7 尺寸零 `flex` 状态小组件。全部 **38 个 MITM 数据抓取模块**的变量与获取方式详见 **[环境变量总手册（docs/ENV_VARS.md）](docs/ENV_VARS.md)**。
 
 ## 目录
 
@@ -178,7 +178,7 @@ npm test
 ## 安全约定
 
 - 所有 Cookie、Token、API Key、API Secret 与 Davflare 授权码仅在 Egern 本机环境变量或运行时存储中维护，**绝不写入代码、YAML 或提交至 Git 仓库**。
-- 工具类模块（`dnshe-renew`、`leigod-pause`、`ezviz-capture`）及 `checkin-hub` 仅向 Davflare 上传或缓存脱敏后的状态与业务统计。
+- 工具类模块（`dnshe-renew`、`leigod-pause`、`ezviz-capture`）、全部 24 个 Qx 适配签到模块及 `checkin-hub` 仅向 Davflare 上传或缓存脱敏后的状态与业务统计，**绝不上传 Cookie/Token/API Key**。
 
 ## 致谢
 

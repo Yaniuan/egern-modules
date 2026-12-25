@@ -5,8 +5,8 @@ homepage: "https://github.com/Yaniuan/egern-modules"
 manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/mlnb/README.md"
 icon: "cup.and.saucer.fill"
 compat_arguments:
-  CHECKIN_CRON: "25 8,12,20 * * *"
-compat_arguments_desc: "标准 5 字段 Cron，默认沿用 Qx 原任务时间，按设备时区运行。"
+  CHECKIN_CRON: "*/5 8-10 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–10:55 每 5 分钟轻检一次，配合随机时间窗口每天随机选点执行一次。"
 env_schema:
   MLNB_CAPTURE:
     name: "自动抓取登录信息"
@@ -28,25 +28,41 @@ env_schema:
     description: "控制签到结果通知，不影响签到请求。"
     default_value: "true"
     options: ["true", "false"]
+  MLNB_RANDOM_SCHEDULE:
+    name: "随机时间执行"
+    description: "是否在随机时间窗口内每天随机挑选时间点并附带 0–14 秒抖动执行一次；关闭后按 Cron 每次触发直接执行。"
+    default_value: "true"
+    options: ["true", "false"]
+  MLNB_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    description: "UTC+8 小时区间（格式 开始-结束，如 08-11），需与 CHECKIN_CRON 覆盖时段一致。"
+    default_value: "08-11"
   MLNB_POLICY:
     name: "请求策略组（可选）"
     description: "填写 Egern 中已有的策略组名称；留空使用默认策略。"
+  MLNB_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+    description: "填写 Davflare「Egern 同步」授权码以跨设备同步脱敏状态与结果（不上传 Cookie/Token）；留空仅本地使用。"
+  MLNB_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    description: "Davflare 同步服务基础地址；仅在填写授权码后生效。"
+    default_value: "https://davflare.anixuan.org"
 mitm:
   hostnames:
     - "webapi.qmai.cn"
 scriptings:
   - http_request:
       name: "茉莉奶白 · 网页查看状态"
-      match: '^https://webapi\.qmai\.cn/__egern/mlnb/status(?:[/?#]|$)'
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=1.0.0"
+      match: "^https://webapi\\.qmai\\.cn/__egern/mlnb/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "http-status"
       timeout: 10
   - http_request:
       name: "茉莉奶白 · 网页立即签到"
-      match: '^https://webapi\.qmai\.cn/__egern/mlnb/checkin(?:[/?#]|$)'
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=1.0.0"
+      match: "^https://webapi\\.qmai\\.cn/__egern/mlnb/checkin(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "http-checkin"
@@ -54,7 +70,7 @@ scriptings:
   - http_response:
       name: "茉莉奶白 · response body"
       match: "^https?:\\/\\/webapi\\.qmai\\.cn\\/web\\/account-center\\/oauth\\/(?:mini-app-login|bind-mobile)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=1.0.0"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=20261225-2"
       update_interval: 300
       body_required: true
       max_size: 262144
@@ -64,7 +80,7 @@ scriptings:
   - http_request:
       name: "茉莉奶白 · request header"
       match: "^https?:\\/\\/webapi\\.qmai\\.cn\\/web\\/(?!__egern/).*"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=1.0.0"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "capture-request"
@@ -72,28 +88,28 @@ scriptings:
   - schedule:
       name: "茉莉奶白 · 每日签到"
       cron: "{{{CHECKIN_CRON}}}"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=1.0.0"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "schedule"
       timeout: 180
   - generic:
       name: "茉莉奶白 · 状态"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=1.0.0"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "status"
       timeout: 10
   - generic:
       name: "茉莉奶白 · 立即执行"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=1.0.0"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "manual"
       timeout: 180
   - generic:
       name: "茉莉奶白 · 通知测试"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=1.0.0"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "notification-test"

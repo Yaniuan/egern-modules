@@ -6,7 +6,7 @@ manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/qqmusic/READ
 icon: "checkmark.seal"
 compat_arguments:
   CHECKIN_CRON: "0,5,10,15,20,25,30,35,40,45,50,55 * * * *"
-compat_arguments_desc: "标准 5 字段 Cron，默认沿用 Qx 原任务时间，按设备时区运行。"
+compat_arguments_desc: "标准 5 字段 Cron，QQ音乐默认每 5 分钟检查并领取可领金币；如需每日随机窗口单次执行，可将 QQMUSIC_RANDOM_SCHEDULE 设为 true。"
 env_schema:
   QQMUSIC_CAPTURE:
     name: "自动抓取登录信息"
@@ -28,25 +28,41 @@ env_schema:
     description: "控制签到结果通知，不影响签到请求。"
     default_value: "true"
     options: ["true", "false"]
+  QQMUSIC_RANDOM_SCHEDULE:
+    name: "随机时间执行"
+    description: "是否启用随机时间窗口单次执行；QQ音乐因需定时领取金币任务默认 false，开启后仅在窗口内每日执行一次。"
+    default_value: "false"
+    options: ["true", "false"]
+  QQMUSIC_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    description: "UTC+8 小时区间（格式 开始-结束，如 08-11），需与 CHECKIN_CRON 覆盖时段一致。"
+    default_value: "08-11"
   QQMUSIC_POLICY:
     name: "请求策略组（可选）"
     description: "填写 Egern 中已有的策略组名称；留空使用默认策略。"
+  QQMUSIC_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+    description: "填写 Davflare「Egern 同步」授权码以跨设备同步脱敏状态与结果（不上传 Cookie/Token）；留空仅本地使用。"
+  QQMUSIC_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    description: "Davflare 同步服务基础地址；仅在填写授权码后生效。"
+    default_value: "https://davflare.anixuan.org"
 mitm:
   hostnames:
     - "u6.y.qq.com"
 scriptings:
   - http_request:
       name: "QQ音乐 签到与金币领奖 · 网页查看状态"
-      match: '^https://u6\.y\.qq\.com/__egern/status(?:[/?#]|$)'
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=2.0.1"
+      match: "^https://u6\\.y\\.qq\\.com/__egern/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "http-status"
       timeout: 10
   - http_request:
       name: "QQ音乐 签到与金币领奖 · 网页立即签到"
-      match: '^https://u6\.y\.qq\.com/__egern/checkin(?:[/?#]|$)'
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=2.0.1"
+      match: "^https://u6\\.y\\.qq\\.com/__egern/checkin(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "http-checkin"
@@ -54,7 +70,7 @@ scriptings:
   - http_request:
       name: "QQ音乐 签到与金币领奖 · request body"
       match: "^https:\\/\\/u6\\.y\\.qq\\.com\\/cgi-bin\\/musics\\.fcg\\?(?:[^&]*&)*_webcgikey=GetSignInSummary(?:_[A-Za-z0-9_]+)?(?:&|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=2.0.1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "capture-request"
@@ -64,28 +80,28 @@ scriptings:
   - schedule:
       name: "QQ音乐 签到与金币领奖 · 每日签到"
       cron: "{{{CHECKIN_CRON}}}"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=2.0.1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "schedule"
       timeout: 180
   - generic:
       name: "QQ音乐 签到与金币领奖 · 状态"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=2.0.1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "status"
       timeout: 10
   - generic:
       name: "QQ音乐 签到与金币领奖 · 立即执行"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=2.0.1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "manual"
       timeout: 180
   - generic:
       name: "QQ音乐 签到与金币领奖 · 通知测试"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=2.0.1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/qqmusic/qqmusic.js?v=20261225-2"
       update_interval: 300
       env:
         MODE: "notification-test"

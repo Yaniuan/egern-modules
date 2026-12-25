@@ -163,3 +163,206 @@ test('Qx request and response capture contexts finish without scheduled network 
     }
   }
 });
+
+const assertNoFlex = (node) => {
+  if (!node || typeof node !== 'object') return;
+  assert.equal(node.flex, undefined);
+  if (Array.isArray(node.children)) node.children.forEach(assertNoFlex);
+};
+
+test('all 24 Qx YAMLs declare random schedule and Davflare sync env vars with expected defaults', () => {
+  for (const [slug] of modules) {
+    const yaml = fs.readFileSync(path.join(root, slug, `${slug}.yaml`), 'utf8');
+    const prefix = slug === 't3cx' ? 'T3' : slug.replace(/-sign$/, '').toUpperCase();
+    assert.match(yaml, new RegExp(`^  ${prefix}_RANDOM_SCHEDULE:`, 'm'), `${slug} missing RANDOM_SCHEDULE`);
+    assert.match(yaml, new RegExp(`^  ${prefix}_RANDOM_WINDOW:`, 'm'), `${slug} missing RANDOM_WINDOW`);
+    assert.match(yaml, new RegExp(`^  ${prefix}_SYNC_CODE:`, 'm'), `${slug} missing SYNC_CODE`);
+    assert.match(yaml, new RegExp(`^  ${prefix}_SYNC_URL:`, 'm'), `${slug} missing SYNC_URL`);
+    if (slug === 'qqmusic') {
+      assert.match(yaml, /QQMUSIC_RANDOM_SCHEDULE:[\s\S]*?default_value: "false"/);
+    } else {
+      assert.match(yaml, new RegExp(`${prefix}_RANDOM_SCHEDULE:[\\s\\S]*?default_value: "true"`));
+      assert.match(yaml, /CHECKIN_CRON: "\*\/5 8-10 \* \* \*"/);
+    }
+  }
+});
+
+test('Qx random schedule skips before target or when already signed today, and never blocks manual/http-checkin', async () => {
+  const mod = await import('../modules/alittle/alittle.js?sched=1');
+  const earlyMs = Date.parse('2026-12-25T08:01:00+08:00');
+  const ctxEarly = moduleContext();
+  const skipEarly = await mod.default({
+    ...ctxEarly,
+    env: { MODE: 'schedule', ALITTLE_RANDOM_SCHEDULE: 'true', ALITTLE_RANDOM_WINDOW: '08-11' },
+    _nowMs: earlyMs,
+    _randomFn: () => 0.9,
+    _sleepFn: async () => {},
+  });
+  assert.equal(skipEarly.skipped, true);
+  assert.equal(skipEarly.reason, 'before_random_target');
+  assert.equal(ctxEarly.state.networkCalls, 0);
+  const plan = JSON.parse(ctxEarly.values.get('alittle.daily_plan'));
+  assert.equal(plan.date, '2026-12-25');
+  assert.equal(plan.window, '08-11');
+
+  // Already checked in today skips immediately with 0 network calls
+  const ctxDone = moduleContext();
+  ctxDone.values.set('alittle.last_success', JSON.stringify({ at: new Date(earlyMs).toISOString(), date: '2026-12-25', ok: true, status: 'success', message: '今日已签到' }));
+  const skipDone = await mod.default({
+    ...ctxDone,
+    env: { MODE: 'schedule', ALITTLE_RANDOM_SCHEDULE: 'true', ALITTLE_RANDOM_WINDOW: '08-11' },
+    _nowMs: Date.parse('2026-12-25T10:30:00+08:00'),
+    _sleepFn: async () => {},
+  });
+  assert.equal(skipDone.skipped, true);
+  assert.equal(skipDone.reason, 'already_checked_in');
+  assert.equal(ctxDone.state.networkCalls, 0);
+
+  // RANDOM_SCHEDULE=false does not skip before window
+  const ctxOff = moduleContext();
+  const runOff = await withTimeout(mod.default({
+    ...ctxOff,
+    env: { MODE: 'schedule', ALITTLE_RANDOM_SCHEDULE: 'false' },
+    _nowMs: Date.parse('2026-12-25T07:00:00+08:00'),
+    _sleepFn: async () => {},
+  }), 'alittle schedule off');
+  assert.equal(runOff?.skipped, undefined);
+
+  // CHECKIN_ENABLED=false skips schedule but NEVER blocks manual
+  const ctxDis = moduleContext();
+  const skipDis = await mod.default({
+    ...ctxDis,
+    env: { MODE: 'schedule', ALITTLE_CHECKIN_ENABLED: 'false' },
+    _nowMs: earlyMs,
+  });
+  assert.equal(skipDis.skipped, true);
+  assert.equal(skipDis.reason, 'disabled');
+  const manRes = await withTimeout(mod.default({
+    ...ctxDis,
+    env: { MODE: 'manual', ALITTLE_CHECKIN_ENABLED: 'false', ALITTLE_RANDOM_SCHEDULE: 'true' },
+    _nowMs: earlyMs,
+    _sleepFn: async () => {},
+  }), 'alittle manual bypass');
+  assert.equal(manRes?.skipped, undefined);
+
+  // http-checkin reuses today valid cache unless ?force=1
+  const httpReuse = await mod.default({
+    ...ctxDone,
+    env: { MODE: 'http-checkin' },
+    _nowMs: Date.parse('2026-12-25T10:30:00+08:00'),
+    request: { url: 'https://crmapi.alittle-group.cn/__egern/checkin?format=json', headers: { accept: 'application/json' } },
+  });
+  assert.equal(JSON.parse(httpReuse.body).reusedCache, true);
+  assert.equal(ctxDone.state.networkCalls, 0);
+});
+
+test('Qx Davflare sync isolates per module, pulls valid remote cache, handles 401/network failures gracefully, and never leaks sync code', async () => {
+  const mod = await import('../modules/teld/teld.js?sync=1');
+  const nowMs = Date.parse('2026-12-25T09:15:00+08:00');
+  const syncCode = 'egc_secret_teld_123';
+
+  // 1) Pull valid remote cache skips duplicate scheduled run
+  const ctxPull = moduleContext();
+  const pulledUrls = [];
+  ctxPull.http = {
+    get: async (url) => {
+      pulledUrls.push(url);
+      return {
+        status: 200,
+        headers: {},
+        body: JSON.stringify({
+          ok: true,
+          data: {
+            version: 1,
+            lastSuccess: { at: new Date(nowMs - 60000).toISOString(), date: '2026-12-25', ok: true, status: 'success', message: '签到成功' },
+          },
+        }),
+      };
+    },
+    post: async () => ({ status: 200, headers: {}, body: '{"ok":true}' }),
+  };
+  const skipRemote = await mod.default({
+    ...ctxPull,
+    env: { MODE: 'schedule', TELD_SYNC_CODE: syncCode, TELD_SYNC_URL: 'https://dav.example.com' },
+    _nowMs: nowMs,
+    _sleepFn: async () => {},
+  });
+  assert.equal(skipRemote.skipped, true);
+  assert.equal(skipRemote.fromRemoteCache, true);
+  assert.equal(pulledUrls[0], 'https://dav.example.com/api/egern/sync?module=teld');
+  assert.equal(ctxPull.values.get('teld.sync_status'), 'synced');
+
+  // 2) 401 unauthorized sets sync_status=unauthorized without breaking http-status
+  const ctx401 = moduleContext();
+  ctx401.http = {
+    get: async () => ({ status: 401, headers: {}, body: '{"ok":false}' }),
+    post: async () => ({ status: 401, headers: {}, body: '{"ok":false}' }),
+  };
+  const st401 = await mod.default({
+    ...ctx401,
+    env: { MODE: 'http-status', TELD_SYNC_CODE: syncCode, TELD_SYNC_URL: 'https://dav.example.com' },
+    _nowMs: nowMs,
+    request: { url: 'https://sgi.teld.cn/__egern/status?format=json', headers: { accept: 'application/json' } },
+  });
+  assert.equal(st401.status, 200);
+  assert.equal(ctx401.values.get('teld.sync_status'), 'unauthorized');
+  assert.doesNotMatch(st401.body, /egc_secret_teld_123/);
+
+  // 3) Network error during sync pull degrades gracefully
+  const ctxNet = moduleContext();
+  ctxNet.http = {
+    get: async () => { throw new Error('network down'); },
+    post: async () => { throw new Error('network down'); },
+  };
+  const stNet = await mod.default({
+    ...ctxNet,
+    env: { MODE: 'http-status', TELD_SYNC_CODE: syncCode, TELD_SYNC_URL: 'https://dav.example.com' },
+    _nowMs: nowMs,
+    request: { url: 'https://sgi.teld.cn/__egern/status?format=json', headers: { accept: 'application/json' } },
+  });
+  assert.equal(stNet.status, 200);
+});
+
+test('Qx authExpired vs network_error consistency across HTML, JSON, and 7 zero-flex widget families', async () => {
+  const mod = await import('../modules/ncxs/ncxs.js?auth=1');
+  const nowMs = Date.parse('2026-12-25T10:00:00+08:00');
+  const ctxExp = moduleContext();
+  ctxExp.values.set('ncxs.auth_captured', 'true');
+  ctxExp.values.set('ncxs.auth_updated_at', new Date(nowMs - 3600_000).toISOString());
+  ctxExp.values.set('ncxs.legacy.last_result', JSON.stringify({ at: new Date(nowMs).toISOString(), date: '2026-12-25', ok: false, status: 'auth_expired', message: '登录态已失效' }));
+  const html = await mod.default({
+    ...ctxExp,
+    env: { MODE: 'http-status' },
+    _nowMs: nowMs,
+    request: { url: 'https://pos.meituan.com/__egern/status', headers: { accept: 'text/html' } },
+  });
+  assert.match(html.headers['Content-Type'], /text\/html/);
+  assert.match(html.body, /登录态已失效/);
+  const jsonRes = await mod.default({
+    ...ctxExp,
+    env: { MODE: 'http-status' },
+    _nowMs: nowMs,
+    request: { url: 'https://pos.meituan.com/__egern/status?format=json', headers: {} },
+  });
+  assert.equal(JSON.parse(jsonRes.body).authExpired, true);
+  assert.equal(JSON.parse(jsonRes.body).authShortStatus, '已失效');
+  for (const fam of ['accessoryInline', 'accessoryCircular', 'accessoryRectangular', 'systemSmall', 'systemMedium', 'systemLarge', 'systemExtraLarge']) {
+    const w = await mod.default({ ...ctxExp, env: { MODE: 'status' }, widgetFamily: fam, _nowMs: nowMs });
+    assertNoFlex(w);
+    if (fam !== 'accessoryInline') assert.match(JSON.stringify(w), /失效/);
+  }
+
+  // Network error must NOT mark authExpired
+  const ctxNet = moduleContext();
+  ctxNet.values.set('ncxs.auth_captured', 'true');
+  ctxNet.values.set('ncxs.auth_updated_at', new Date(nowMs - 3600_000).toISOString());
+  ctxNet.values.set('ncxs.legacy.last_result', JSON.stringify({ at: new Date(nowMs).toISOString(), date: '2026-12-25', ok: false, status: 'network_error', message: '网络超时' }));
+  const netJson = await mod.default({
+    ...ctxNet,
+    env: { MODE: 'http-status' },
+    _nowMs: nowMs,
+    request: { url: 'https://pos.meituan.com/__egern/status?format=json', headers: {} },
+  });
+  assert.equal(JSON.parse(netJson.body).authExpired, false);
+  assert.equal(JSON.parse(netJson.body).authShortStatus, '已捕获');
+});

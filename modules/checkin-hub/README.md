@@ -4,7 +4,7 @@
 
 1. **每日签到**（候选 36 个）：
    - **原生适配模块（12 个）**：河图（`hetune-checkin`）、华住会（`huazhu-checkin`）、京东（`jd-checkin`）、拼多多（`pdd-checkin`）、淘宝红包（`taobao-hbqd-checkin`）、B站（`bili-checkin`）、贴吧（`tieba-checkin`）、V2EX（`v2ex-checkin`）、微博超话（`weibo-checkin`）、天翼云盘（`cloud189-checkin`）、网易云音乐（`netease-checkin`）、老娘舅（`laoniangjiu-checkin`）。保留每日签到判定、计划时间与凭据有效性（`有效` / `已失效` / `未捕获`，与 24 点跨日解耦）。
-   - **Qx 适配模块（24 个）**：特来电（`teld`）、一点点奶茶（`alittle`）、中国移动（`cmcc-sign`）、WeTalk（`wetalk`）、T3打车（`t3cx`）、PingMe（`pingme`）、美的服务（`midea`）、悦马星空（`ymxk`）、QQ音乐（`qqmusic`）、皖小能/芜湖充换电（`wxnwhchd`）、芜优停车（`wytc`）、锅圈食汇（`guoquan`）、星星充电（`xxcd`）、莱充（`laichong`）、蔚来（`nio`）、洪泽论坛（`hongze`）、CalShot（`calshot`）、一点万象（`mixc`）、NS论坛（`nodeseek`）、老百姓大药房（`lbx`）、随乐游（`suileyoo`）、奶茶先生（`ncxs`）、茉莉奶白（`mlnb`）、拼多多打卡（`pdddk`）。
+   - **Qx 适配模块（24 个）**：特来电（`teld`）、一点点奶茶（`alittle`）、中国移动（`cmcc-sign`）、WeTalk（`wetalk`）、T3打车（`t3cx`）、PingMe（`pingme`）、美的服务（`midea`）、悦马星空（`ymxk`）、QQ音乐（`qqmusic`）、皖小能/芜湖充换电（`wxnwhchd`）、芜优停车（`wytc`）、锅圈食汇（`guoquan`）、星星充电（`xxcd`）、莱充（`laichong`）、蔚来（`nio`）、洪泽论坛（`hongze`）、CalShot（`calshot`）、一点万象（`mixc`）、NS论坛（`nodeseek`）、老百姓大药房（`lbx`）、随乐游（`suileyoo`）、奶茶先生（`ncxs`）、茉莉奶白（`mlnb`）、拼多多打卡（`pdddk`）。均已统一支持随机调度（`qqmusic` 默认 `false`）、Davflare 脱敏同步、`daily_plan` 与 `auth_updated_at`。
 2. **工具与自动化**（候选 3 个）：
    - `dnshe-renew`（DNSHE 续期）：展示域名数量、最短剩余天数、续期结果；跨日不视为过期（`正常` / `已续期` / `临期` / `失败` / `未配置` / `凭据失效` / `未运行`）。
    - `leigod-pause`（雷神暂停）：展示暂停状态与最近时间；跨日不视为过期（`已暂停` / `待确认` / `失败` / `未配置` / `凭据失效` / `未运行`）。

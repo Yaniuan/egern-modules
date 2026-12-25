@@ -577,8 +577,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'teld.last_success',
       lastResult: 'teld.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'teld.daily_plan',
+      authUpdatedAt: 'teld.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'teld.auth_captured', '')) === 'true';
@@ -596,8 +596,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'alittle.last_success',
       lastResult: 'alittle.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'alittle.daily_plan',
+      authUpdatedAt: 'alittle.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'alittle.auth_captured', '')) === 'true';
@@ -615,8 +615,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'cmcc-sign.last_success',
       lastResult: 'cmcc-sign.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'cmcc-sign.daily_plan',
+      authUpdatedAt: 'cmcc-sign.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'cmcc-sign.auth_captured', '')) === 'true';
@@ -634,8 +634,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'wetalk.last_success',
       lastResult: 'wetalk.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'wetalk.daily_plan',
+      authUpdatedAt: 'wetalk.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'wetalk.auth_captured', '')) === 'true';
@@ -653,8 +653,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 't3cx.last_success',
       lastResult: 't3cx.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 't3cx.daily_plan',
+      authUpdatedAt: 't3cx.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 't3cx.auth_captured', '')) === 'true';
@@ -672,8 +672,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'pingme.last_success',
       lastResult: 'pingme.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'pingme.daily_plan',
+      authUpdatedAt: 'pingme.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'pingme.auth_captured', '')) === 'true';
@@ -691,8 +691,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'midea.last_success',
       lastResult: 'midea.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'midea.daily_plan',
+      authUpdatedAt: 'midea.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'midea.auth_captured', '')) === 'true';
@@ -710,8 +710,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'ymxk.last_success',
       lastResult: 'ymxk.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'ymxk.daily_plan',
+      authUpdatedAt: 'ymxk.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'ymxk.auth_captured', '')) === 'true';
@@ -729,8 +729,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'qqmusic.last_success',
       lastResult: 'qqmusic.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'qqmusic.daily_plan',
+      authUpdatedAt: 'qqmusic.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'qqmusic.auth_captured', '')) === 'true';
@@ -748,8 +748,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'wxnwhchd.last_success',
       lastResult: 'wxnwhchd.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'wxnwhchd.daily_plan',
+      authUpdatedAt: 'wxnwhchd.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'wxnwhchd.auth_captured', '')) === 'true';
@@ -767,8 +767,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'wytc.last_success',
       lastResult: 'wytc.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'wytc.daily_plan',
+      authUpdatedAt: 'wytc.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'wytc.auth_captured', '')) === 'true';
@@ -786,8 +786,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'guoquan.last_success',
       lastResult: 'guoquan.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'guoquan.daily_plan',
+      authUpdatedAt: 'guoquan.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'guoquan.auth_captured', '')) === 'true';
@@ -805,8 +805,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'xxcd.last_success',
       lastResult: 'xxcd.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'xxcd.daily_plan',
+      authUpdatedAt: 'xxcd.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'xxcd.auth_captured', '')) === 'true';
@@ -824,8 +824,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'laichong.last_success',
       lastResult: 'laichong.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'laichong.daily_plan',
+      authUpdatedAt: 'laichong.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'laichong.auth_captured', '')) === 'true';
@@ -843,8 +843,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'nio.last_success',
       lastResult: 'nio.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'nio.daily_plan',
+      authUpdatedAt: 'nio.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'nio.auth_captured', '')) === 'true';
@@ -862,8 +862,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'hongze.last_success',
       lastResult: 'hongze.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'hongze.daily_plan',
+      authUpdatedAt: 'hongze.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'hongze.auth_captured', '')) === 'true';
@@ -881,8 +881,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'calshot.last_success',
       lastResult: 'calshot.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'calshot.daily_plan',
+      authUpdatedAt: 'calshot.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'calshot.auth_captured', '')) === 'true';
@@ -900,8 +900,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'mixc.last_success',
       lastResult: 'mixc.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'mixc.daily_plan',
+      authUpdatedAt: 'mixc.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'mixc.auth_captured', '')) === 'true';
@@ -919,8 +919,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'nodeseek.last_success',
       lastResult: 'nodeseek.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'nodeseek.daily_plan',
+      authUpdatedAt: 'nodeseek.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'nodeseek.auth_captured', '')) === 'true';
@@ -938,8 +938,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'lbx.last_success',
       lastResult: 'lbx.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'lbx.daily_plan',
+      authUpdatedAt: 'lbx.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'lbx.auth_captured', '')) === 'true';
@@ -957,8 +957,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'suileyoo.last_success',
       lastResult: 'suileyoo.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'suileyoo.daily_plan',
+      authUpdatedAt: 'suileyoo.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'suileyoo.auth_captured', '')) === 'true';
@@ -976,8 +976,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'ncxs.last_success',
       lastResult: 'ncxs.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'ncxs.daily_plan',
+      authUpdatedAt: 'ncxs.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'ncxs.auth_captured', '')) === 'true';
@@ -995,8 +995,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'mlnb.last_success',
       lastResult: 'mlnb.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'mlnb.daily_plan',
+      authUpdatedAt: 'mlnb.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'mlnb.auth_captured', '')) === 'true';
@@ -1014,8 +1014,8 @@ const MODULE_REGISTRY = {
       lastSuccess: 'pdddk.last_success',
       lastResult: 'pdddk.legacy.last_result',
       lastStats: null,
-      dailyPlan: null,
-      authUpdatedAt: null,
+      dailyPlan: 'pdddk.daily_plan',
+      authUpdatedAt: 'pdddk.auth_updated_at',
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'pdddk.auth_captured', '')) === 'true';

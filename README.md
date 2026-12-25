@@ -9,6 +9,17 @@
 
 > 全部签到模块均提供 Egern 原生 YAML 配置、MITM 凭据捕获、计划任务、手动执行、状态小组件和通知测试入口。新增的 Qx 适配模块保留原脚本的接口调用、任务顺序和通知语义，并通过兼容层把 Qx 存储、网络和通知 API 映射到 Egern。全部 **38 个 MITM 数据抓取模块**的变量与获取方式详见 **[环境变量总手册（docs/ENV_VARS.md）](docs/ENV_VARS.md)**。
 
+## 目录
+
+- [目录结构](#目录结构)
+- [模块清单](#模块清单)
+- [快速导入（Egern 远程模块 URL）](#快速导入egern-远程模块-url)
+- [开发与校验](#开发与校验)
+- [安全约定](#安全约定)
+- [致谢](#致谢)
+- [免责声明](#免责声明)
+- [Star History](#star-history)
+
 ## 目录结构
 
 ```text
@@ -169,6 +180,36 @@ npm test
 - 所有 Cookie、Token、API Key、API Secret 与 Davflare 授权码仅在 Egern 本机环境变量或运行时存储中维护，**绝不写入代码、YAML 或提交至 Git 仓库**。
 - 工具类模块（`dnshe-renew`、`leigod-pause`、`ezviz-capture`）及 `checkin-hub` 仅向 Davflare 上传或缓存脱敏后的状态与业务统计。
 
-### Star History
+## 致谢
+
+本仓库部分模块在编写与适配过程中参考或直接基于以下开源项目、公共接口与工具，特此致谢：
+
+- **[ZenmoFeiShi/Qx（鲸屿 · QX 规则库）](https://github.com/ZenmoFeiShi/Qx)**（规则站：[zenmofeishi.github.io/Qx](https://zenmofeishi.github.io/Qx/)，作者署名：`TG@ZenMoFiShi` / `怎么肥事`）：`laoniangjiu-checkin` 及仓库中全部 24 个 Qx 适配签到模块的原始脚本逻辑与抓取规则来源。
+- **[Ye-Yu-Mo/yjb-api](https://github.com/Ye-Yu-Mo/yjb-api)**：`yjb-fund`（养基宝持仓小组件）接口协议参考来源。
+- **公共免费汇率数据源**（`exchange-rate` 模块）：[ExchangeRate-API（Open Access）](https://open.er-api.com/)、[Frankfurter API](https://frankfurter.dev/) 与 [@fawazahmed0/exchange-api](https://github.com/fawazahmed0/exchange-api)（经由 jsDelivr 分发）。
+- **[CryptoJS](https://github.com/brix/crypto-js)**：`guoquan` 原脚本内嵌使用的开源加密算法库。
+- **[Egern](https://egernapp.com)**：提供 iOS 模块、HTTPS MITM 与桌面/锁屏小组件运行环境。
+
+所有第三方脚本、接口协议与开源组件均归其原作者或对应组织所有，并应遵循各自仓库声明的许可证及使用条款。
+
+## 免责声明
+
+1. **项目用途**：本仓库提供的全部 Egern 模块、脚本与文档仅用于个人学习、技术研究及自动化配置交流，不以任何商业盈利为目的。
+2. **第三方平台规则与账号风险**：部分模块涉及自动签到、任务执行或定时接口请求，可能受到各第三方平台服务条款、风控或反自动化策略的限制，存在任务失败、积分扣除、接口限流、账号冻结或封禁等风险。请在使用前自行评估并承担由此产生的一切后果。
+3. **MITM 与个人隐私安全**：需要登录态的模块依赖 HTTPS MITM 在本机捕获 Cookie、Token 或请求参数，相关数据仅保存于使用者本机 Egern 存储（或使用者主动配置并授权的自建同步服务）中。请妥善保管根证书、本机环境变量与同步授权码，切勿在公开 Issue、截图或抓包文件中泄露真实凭据。
+4. **第三方脚本版权归属**：本仓库中基于第三方开源项目适配或引用的模块，其原始脚本逻辑、接口定义与版权归原作者所有，本仓库仅维护 Egern 适配层、模块配置清单与说明文档；当前仓库未附带独立的根目录 `LICENSE` 文件，使用任何源自第三方的内容时请一并遵守原作者的许可要求。
+5. **服务变更与可用性**：因第三方平台接口调整、风控升级、客户端更新、网络异常或数据源停服等不可控因素导致模块失效、数据延迟或结果偏差的，本仓库不作持续可用性或准确性保证。
+6. **使用者责任**：使用者应严格遵守所在地法律法规及目标平台相关协议，不得将本仓库任何内容用于非法用途或超出个人合法授权范围的自动化操作。
+7. **侵权联系与处理**：如认为本仓库中的任何内容侵犯了您的合法权益或版权，请通过 [GitHub Issues](https://github.com/Yaniuan/egern-modules/issues) 联系并附上相关权属说明，核实后将第一时间修改或下架处理。
+
+## Star History
+
+<a href="https://www.star-history.com/#Yaniuan/egern-modules&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Yaniuan/egern-modules&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=Yaniuan/egern-modules&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=Yaniuan/egern-modules&type=Date" />
+  </picture>
+</a>
 
 

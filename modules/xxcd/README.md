@@ -9,10 +9,8 @@
 在 Egern **工具 → 模块 → + → 从链接导入（远程）** 填入以下模块 URL：
 
 ```text
-https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/xxcd/xxcd.yaml?v=1
+https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/xxcd/xxcd.yaml
 ```
-
-（也可直接导入不带版本参数的 URL：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/xxcd/xxcd.yaml`。）
 
 ## 文件
 

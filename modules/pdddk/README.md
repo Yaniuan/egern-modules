@@ -11,10 +11,8 @@
 在 Egern **工具 → 模块 → + → 从链接导入（远程）** 填入以下模块 URL：
 
 ```text
-https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdddk/pdddk.yaml?v=1.2.0
+https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdddk/pdddk.yaml
 ```
-
-（也可直接导入不带版本参数的 URL：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdddk/pdddk.yaml`。）
 
 ## 文件
 

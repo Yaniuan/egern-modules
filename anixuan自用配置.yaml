@@ -1,0 +1,325 @@
+# anixuan自用配置（脱敏公开版，人人可导入）
+# 本配置已移除作者的订阅链接、自用节点、全部模块与 MITM 证书，仅保留策略组结构、通用规则、DNS 与通用设置。
+# 导入后请先做两件事：
+# 1. 把「自行选择」策略组里的占位订阅 https://example.com/your-subscription 换成你自己的订阅链接（可添加多条）；
+# 2. 在 Egern 里生成并安装你自己的 MITM 证书（本配置不含任何证书）。
+# 本配置不含任何模块；如需签到等模块，可到 https://github.com/Yaniuan/egern-modules 按需自行添加，
+# Davflare 同步授权码可提 Issue 向作者申请，没有授权码不影响模块正常使用。
+# 配置中各策略组带有正则过滤（filter，如地区分组、排除电信节点等），是按作者订阅的节点命名习惯写的，
+# 导入后请按你自己订阅的节点命名自行修改这些正则，否则分组可能筛不到节点。
+# 「家宽自由线」组已只保留 DIRECT（作者自用节点已移除），有自己的住宅节点可自行添加。
+ipv6: false
+use_cellular_with_wifi: when_wifi_is_poor
+allow_external_connections: false
+vif_only: true
+block_quic: true
+close_connections_on_policy_change: true
+geoip_db_url: https://raw.githubusercontent.com/Loyalsoldier/geoip/release/Country.mmdb
+proxy_latency_test_url: https://www.gstatic.com/generate_204
+direct_latency_test_url: http://taobao.com/
+compat_route: false
+dns:
+  bootstrap:
+  - 223.5.5.5
+  - 119.29.29.29
+  upstreams:
+    EncryptedDNS:
+    - https://doh.pub/dns-query
+    - https://dns.alidns.com/dns-query
+  forward:
+  - domain_wildcard:
+      match: '*'
+      value: EncryptedDNS
+      disabled: false
+  proxy_nameservers:
+  - https://dns.alidns.com/dns-query
+  - https://doh.pub/dns-query
+  public_ip_lookup_url: https://ifconfig.me/ip
+proxies: []
+policy_groups:
+- select:
+    name: 自行选择
+    policies: []
+    flatten: false
+    filter: ^(?!.*电信).*$
+    urls:
+    - https://example.com/your-subscription
+    urls_disabled: []
+    update_interval: 86400
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Proxy.png
+    hidden: false
+- smart:
+    name: 自动选择
+    policies:
+    - 自行选择
+    flatten: true
+    filter: ^
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Speedtest.png
+    hidden: false
+- select:
+    name: AI服务
+    policies:
+    - 自行选择
+    - AI策略组
+    flatten: false
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/ChatGPT.png
+    hidden: false
+- select:
+    name: 苹果服务
+    policies:
+    - DIRECT
+    - 自行选择
+    - 自动选择
+    flatten: false
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Apple.png
+    hidden: false
+- select:
+    name: 谷歌服务
+    policies:
+    - 自行选择
+    - 自动选择
+    flatten: false
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Google.png
+    hidden: false
+- select:
+    name: 国内媒体
+    policies:
+    - DIRECT
+    - 自行选择
+    - 自动选择
+    flatten: false
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/DomesticMedia.png
+    hidden: false
+- select:
+    name: 国外媒体
+    policies:
+    - DIRECT
+    - 自行选择
+    - 自动选择
+    flatten: false
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/ForeignMedia.png
+    hidden: false
+- select:
+    name: 国外网站
+    policies:
+    - DIRECT
+    - 自行选择
+    - 自动选择
+    flatten: false
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Global.png
+    hidden: false
+- select:
+    name: 黑白名单
+    policies:
+    - DIRECT
+    - 自行选择
+    - 自动选择
+    flatten: false
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Filter.png
+    hidden: false
+- smart:
+    name: CF节点
+    policies: []
+    flatten: true
+    filter: ^(?!.*电信).*$
+    update_interval: 1800
+    latency_test_url: https://www.gstatic.com/generate_204
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Cloudflare.png
+    hidden: true
+- smart:
+    name: 香港节点
+    policies:
+    - 自行选择
+    flatten: true
+    filter: 香港|港|HK|🇭🇰|(?i)Hong
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/HK.png
+    hidden: true
+- smart:
+    name: 台湾节点
+    policies:
+    - 自行选择
+    flatten: true
+    filter: 台湾|台|TW|🇹🇼|(?i)Taiwan
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/TW.png
+    hidden: true
+- smart:
+    name: 日本节点
+    policies:
+    - 自行选择
+    flatten: true
+    filter: 日本|日|JP|🇯🇵|(?i)Japan
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/JP.png
+    hidden: true
+- smart:
+    name: 韩国节点
+    policies:
+    - 自行选择
+    flatten: true
+    filter: 韩国|韩|KR|🇰🇷|(?i)Korea
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/KR.png
+    hidden: true
+- smart:
+    name: 狮城节点
+    policies:
+    - 自行选择
+    flatten: true
+    filter: 新加坡|狮|SG|🇸🇬|(?i)Singapore
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/SG.png
+    hidden: true
+- smart:
+    name: 美国节点
+    policies:
+    - 自行选择
+    flatten: true
+    filter: 美国|美|US|🇺🇸|(?i)States
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/US.png
+    hidden: true
+- smart:
+    name: 英国节点
+    policies:
+    - 自行选择
+    flatten: true
+    filter: 英国|英|UK|🇬🇧|(?i)(Kingdom|Britain|London)
+    icon: https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/United_Kingdom.png
+    hidden: true
+- smart:
+    name: AI策略组
+    policies:
+    - 日本节点
+    - 美国节点
+    - 狮城节点
+    flatten: false
+    hidden: true
+- select:
+    name: 家宽自由线
+    policies:
+    - DIRECT
+    hidden: true
+rules:
+- rule_set:
+    name: AppleIntelligence
+    match: https://raw.githubusercontent.com/ddgksf2013/Filter/refs/heads/master/AppleIntelligence.list
+    policy: AI服务
+    disabled: false
+- rule_set:
+    name: AI
+    match: https://cdn.jsdelivr.net/gh/VPSDance/ai-proxy-rules@main/rules/egern/global.yaml
+    policy: AI服务
+    disabled: false
+- rule_set:
+    name: 谷歌AI
+    match: https://cdn.jsdelivr.net/gh/VPSDance/ai-proxy-rules@main/rules/egern/google-ai.yaml
+    policy: AI服务
+    disabled: false
+- rule_set:
+    name: 海外 AI IP
+    match: https://ruleset.skk.moe/List/ip/ai.conf
+    policy: AI服务
+    update_interval: 86400
+    disabled: false
+- rule_set:
+    name: 海外 AI 域名
+    match: https://ruleset.skk.moe/List/non_ip/ai.conf
+    policy: AI服务
+    update_interval: 86400
+    disabled: false
+- rule_set:
+    name: 海外 AI 原生补充
+    match: https://raw.githubusercontent.com/YUDIDIFEI/Scripts/master/rule/Egern/AI/AI.yaml
+    policy: AI服务
+    update_interval: 86400
+    disabled: false
+- rule_set:
+    name: 规则修正
+    match: https://raw.githubusercontent.com/Centralmatrix3/Matrix-io/master/Ruleset/Egern/Unbreak.yaml
+    policy: DIRECT
+    update_interval: 86400
+    disabled: false
+- rule_set:
+    name: 广告拦截
+    match: https://raw.githubusercontent.com/Centralmatrix3/Matrix-io/master/Ruleset/Egern/Advertising.yaml
+    policy: REJECT
+    update_interval: 86400
+    disabled: false
+- rule_set:
+    name: paypal
+    match: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Surge/PayPal/PayPal.list
+    policy: 英国节点
+    disabled: false
+- rule_set:
+    name: 交易所
+    match: https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/rule/Clash/Crypto/Crypto.list
+    policy: 台湾节点
+    disabled: false
+- rule_set:
+    name: 谷歌服务
+    match: https://raw.githubusercontent.com/Centralmatrix3/Matrix-io/master/Ruleset/Egern/Google.yaml
+    policy: 谷歌服务
+    update_interval: 86400
+    disabled: false
+- rule_set:
+    name: 国外媒体
+    match: https://raw.githubusercontent.com/Centralmatrix3/Matrix-io/master/Ruleset/Egern/GlobalMedia.yaml
+    policy: 国外媒体
+    update_interval: 86400
+    disabled: false
+- rule_set:
+    name: 国内媒体
+    match: https://raw.githubusercontent.com/Centralmatrix3/Matrix-io/master/Ruleset/Egern/ChinaMedia.yaml
+    policy: 国内媒体
+    update_interval: 86400
+    disabled: false
+- rule_set:
+    name: 国外网站
+    match: https://raw.githubusercontent.com/Centralmatrix3/Matrix-io/master/Ruleset/Egern/Global.yaml
+    policy: 国外网站
+    update_interval: 86400
+    disabled: false
+- rule_set:
+    name: 苹果服务
+    match: https://raw.githubusercontent.com/Centralmatrix3/Matrix-io/master/Ruleset/Egern/Apple.yaml
+    policy: 苹果服务
+    update_interval: 86400
+    disabled: false
+- rule_set:
+    name: 局域网络
+    match: https://raw.githubusercontent.com/Centralmatrix3/Matrix-io/master/Ruleset/Egern/LAN.yaml
+    policy: DIRECT
+    update_interval: 86400
+    disabled: false
+- rule_set:
+    name: 国内网站
+    match: https://raw.githubusercontent.com/Centralmatrix3/Matrix-io/master/Ruleset/Egern/GEOIPCN.yaml
+    policy: DIRECT
+    update_interval: 86400
+    disabled: false
+- default:
+    name: 黑白名单
+    policy: 黑白名单
+scriptings:
+- generic:
+    name: 油价
+    script_url: https://raw.githubusercontent.com/jnlaoshu/MySelf/master/Egern/Widget/GasPrice.js
+    env:
+      CITY: ''
+- generic:
+    name: 机场流量监控
+    script_url: https://raw.githubusercontent.com/Harley0214/Egern-widgest-SUBTraffic-monitor/refs/heads/main/ModernSubTraffic-Egern-Generic.js
+    env:
+      name2: ''
+      url2: ''
+      name3: ''
+      url3: ''
+mitm:
+  ca_p12: ''
+  ca_passphrase: ''
+  hostnames:
+    excludes:
+    - buy.itunes.apple.com
+widgets:
+- name: 油价
+  script_name: 油价
+- name: 机场流量监控
+  script_name: 机场流量监控
+modules: []
+default_subscription_group: 自行选择

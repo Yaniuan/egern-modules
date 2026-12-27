@@ -16,6 +16,7 @@
 - [快速导入（Egern 远程模块 URL）](#快速导入egern-远程模块-url)
 - [开发与校验](#开发与校验)
 - [安全约定](#安全约定)
+- [anixuan自用配置](#anixuan自用配置)
 - [授权码申请与问题反馈](#授权码申请与问题反馈)
 - [致谢](#致谢)
 - [免责声明](#免责声明)
@@ -183,6 +184,12 @@ npm test
 
 - 所有 Cookie、Token、API Key、API Secret 与 Davflare 授权码仅在 Egern 本机环境变量或运行时存储中维护，**绝不写入代码、YAML 或提交至 Git 仓库**。
 - 工具类模块（`dnshe-renew`、`leigod-pause`、`ezviz-capture`）、全部 25 个 Qx 适配签到模块及 `checkin-hub` 仅向 Davflare 上传或缓存脱敏后的状态与业务统计，**绝不上传 Cookie/Token/API Key**。
+
+## anixuan自用配置
+
+作者自用 Egern 配置的脱敏公开版，人人可导入：已移除作者的订阅链接、自用节点、全部模块与 MITM 证书，仅保留策略组结构、通用规则、DNS 与通用设置。导入后把占位订阅换成你自己的订阅链接、在 Egern 里生成自己的 MITM 证书即可使用；各策略组带有正则过滤（filter，如地区分组、排除电信节点等），是按作者订阅的节点命名习惯写的，请按你自己订阅的节点命名自行修改这些正则，否则分组可能筛不到节点。配置不含模块，如需签到等模块可按下方模块清单自行添加。
+
+导入链接：https://raw.githubusercontent.com/Yaniuan/egern-modules/main/anixuan%E8%87%AA%E7%94%A8%E9%85%8D%E7%BD%AE.yaml
 
 ## 授权码申请与问题反馈
 

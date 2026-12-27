@@ -1987,7 +1987,6 @@ function makeFixedTextCell(text, width, font, textColor, textAlign = 'left') {
     type: 'stack',
     direction: 'row',
     alignItems: 'center',
-    justifyContent: textAlign === 'right' ? 'end' : (textAlign === 'center' ? 'center' : 'start'),
     width,
     children,
   };
@@ -1998,12 +1997,11 @@ function makeFixedPill(text, width, font, tone, padding) {
     type: 'stack',
     direction: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     width,
     padding,
     borderRadius: 6,
     backgroundColor: tone.bg,
-    children: [makeText(text, font, tone.fg, { textAlign: 'center' })],
+    children: [{ type: 'spacer' }, makeText(text, font, tone.fg, { textAlign: 'center' }), { type: 'spacer' }],
   };
 }
 
@@ -2551,11 +2549,10 @@ export async function buildHubWidget(ctx = {}, nowMs = Date.now()) {
       type: 'stack',
       direction: 'row',
       alignItems: 'center',
-      justifyContent: 'center',
       padding: isSmall ? [10, 8, 10, 8] : (isLarge ? [18, 14, 18, 14] : [14, 11, 14, 11]),
       borderRadius: metrics.cardRadius,
       backgroundColor: cardBg,
-      children: [makeText(emptyHint, { size: isSmall ? 10 : (isLarge ? 12.5 : 11.5), weight: 'medium' }, secondaryFg, { textAlign: 'center', maxLines: 2 })],
+      children: [{ type: 'spacer' }, makeText(emptyHint, { size: isSmall ? 10 : (isLarge ? 12.5 : 11.5), weight: 'medium' }, secondaryFg, { textAlign: 'center', maxLines: 2 }), { type: 'spacer' }],
     });
   }
 

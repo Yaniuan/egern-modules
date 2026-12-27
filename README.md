@@ -1,13 +1,13 @@
 # Egern Modules
 
-个人自维护的 [Egern](https://egernapp.com) 模块仓库，采用 `modules/<slug>/<slug>.{yaml,js}`、`modules/<slug>/README.md`、`tests/<slug>.test.mjs` 的统一结构。共收录 **43 个模块**（**42 个数据模块** + **1 个综合任务总览模块 `checkin-hub`**），全部数据模块均已接入 `checkin-hub` 与 Davflare `#/egern` 三大分区：
+个人自维护的 [Egern](https://egernapp.com) 模块仓库，采用 `modules/<slug>/<slug>.{yaml,js}`、`modules/<slug>/README.md`、`tests/<slug>.test.mjs` 的统一结构。共收录 **44 个模块**（**43 个数据模块** + **1 个综合任务总览模块 `checkin-hub`**），全部数据模块均已接入 `checkin-hub` 与 Davflare `#/egern` 三大分区：
 
-- **每日签到（37 个）**：河图、华住会、京东、拼多多、淘宝红包、B站、贴吧、V2EX、微博超话、天翼云盘、网易云音乐、老娘舅、奶茶先生、茉莉奶白、特来电、一点点奶茶、中国移动、WeTalk、T3打车、PingMe、美的服务、悦马星空、拼多多打卡、QQ音乐、皖小能/芜湖充换电、芜优停车、锅圈食汇、星星充电、莱充、蔚来、洪泽论坛、CalShot、一点万象、NS论坛、老百姓大药房、随乐游、卫岗牛奶
+- **每日签到（38 个）**：河图、华住会、京东、拼多多、淘宝红包、B站、贴吧、V2EX、微博超话、天翼云盘、网易云音乐、老娘舅、奶茶先生、茉莉奶白、特来电、一点点奶茶、中国移动净化与签到、中国联通净化与签到、WeTalk、T3打车、PingMe、美的服务、悦马星空、拼多多打卡、QQ音乐、皖小能/芜湖充换电、芜优停车、锅圈食汇、星星充电、莱充、蔚来、洪泽论坛、CalShot、一点万象、NS论坛、老百姓大药房、随乐游、卫岗牛奶
 - **工具与自动化（3 个）**：DNSHE 域名续期、雷神加速器暂停、萤石定时抓拍
 - **行情与资产（2 个）**：养基宝持仓、实时汇率
-- **综合总览（1 个）**：`checkin-hub`（免 MITM，分区汇总以上 42 个数据模块；**仅展示已接入 Davflare 或纯本地有数据的模块**）
+- **综合总览（1 个）**：`checkin-hub`（免 MITM，分区汇总以上 43 个数据模块；**仅展示已接入 Davflare 或纯本地有数据的模块**）
 
-> 全部 **37 个签到模块**均已统一支持 Egern 原生 YAML 配置、MITM 凭据捕获与去重、随机时间窗口调度（`qqmusic` 因周期领金币默认 `false`）、Davflare 跨设备同步、计划任务、手动执行、认证失效与网络错误区分、HTML/JSON 状态页及 7 尺寸零 `flex` 状态小组件。全部 **39 个 MITM 数据抓取模块**的变量与获取方式详见 **[环境变量总手册（docs/ENV_VARS.md）](docs/ENV_VARS.md)**。
+> 全部 **38 个签到模块**均已统一支持 Egern 原生 YAML 配置、MITM 凭据捕获与去重、随机时间窗口调度（`qqmusic` 因周期领金币默认 `false`）、Davflare 跨设备同步、计划任务、手动执行、认证失效与网络错误区分、HTML/JSON 状态页及 7 尺寸零 `flex` 状态小组件。全部 **40 个 MITM 数据抓取模块**的变量与获取方式详见 **[环境变量总手册（docs/ENV_VARS.md）](docs/ENV_VARS.md)**。
 
 ## 目录
 
@@ -31,7 +31,7 @@ egern-modules/
 ├── docs/
 │   └── ENV_VARS.md           # 全量 43 模块环境变量与获取方式总手册
 ├── modules/
-│   ├── checkin-hub/          # 综合任务总览（42 个数据模块三区汇总，免 MITM）
+│   ├── checkin-hub/          # 综合任务总览（43 个数据模块三区汇总，免 MITM）
 │   ├── hetune-checkin/       # 河图每日签到
 │   ├── huazhu-checkin/       # 华住会每日签到
 │   ├── jd-checkin/           # 京东每日签到
@@ -46,7 +46,7 @@ egern-modules/
 │   ├── laoniangjiu-checkin/  # 老娘舅每日签到
 │   ├── teld/                 # 特来电签到（Qx 适配）
 │   ├── alittle/              # 一点点奶茶签到（Qx 适配）
-│   ├── cmcc-sign/            # 中国移动签到（Qx 适配）
+│   ├── cmcc-sign/            # 中国移动净化与签到（Surge 适配）
 │   ├── wetalk/               # WeTalk 签到与视频奖励（Qx 适配）
 │   ├── t3cx/                 # T3 打车签到与福气任务（Qx 适配）
 │   ├── pingme/               # PingMe 签到与视频奖励（Qx 适配）
@@ -69,12 +69,13 @@ egern-modules/
 │   ├── mlnb/                 # 茉莉奶白签到（Qx 适配）
 │   ├── pdddk/                # 拼多多打卡签到（Qx 适配，独立于 pdd-checkin）
 │   ├── weigang/              # 卫岗牛奶签到（Qx 适配）
+│   ├── unicom/               # 中国联通净化与签到（Surge 适配）
 │   ├── dnshe-renew/          # DNSHE 域名自动续期（免 MITM）
 │   ├── leigod-pause/         # 雷神加速器定时暂停
 │   ├── ezviz-capture/        # 萤石定时抓拍（免 MITM）
 │   ├── exchange-rate/        # 实时汇率小组件（免 MITM）
 │   └── yjb-fund/             # 养基宝持仓小组件
-└── tests/                    # 18 套独立模块测试 + 1 套 Qx 适配总测试（覆盖 25 个 Qx 模块）
+└── tests/                    # 18 套独立模块测试 + 1 套 Qx 适配总测试（覆盖 26 个 Qx/Surge 适配模块）
 ```
 
 ## 模块清单
@@ -96,7 +97,7 @@ egern-modules/
 | 签到 | `laoniangjiu-checkin` | 老娘舅每日签到 | 是 | 每日签到 | [README](modules/laoniangjiu-checkin/README.md) |
 | 签到 | `teld` | 特来电签到 | 是 | 每日签到 | [README](modules/teld/README.md) |
 | 签到 | `alittle` | 一点点奶茶签到 | 是 | 每日签到 | [README](modules/alittle/README.md) |
-| 签到 | `cmcc-sign` | 中国移动签到 | 是 | 每日签到 | [README](modules/cmcc-sign/README.md) |
+| 签到 | `cmcc-sign` | 中国移动净化与签到 | 是 | 每日签到 | [README](modules/cmcc-sign/README.md) |
 | 签到 | `wetalk` | WeTalk 签到与视频奖励 | 是 | 每日签到 | [README](modules/wetalk/README.md) |
 | 签到 | `t3cx` | T3 打车签到与福气任务 | 是 | 每日签到 | [README](modules/t3cx/README.md) |
 | 签到 | `pingme` | PingMe 签到与视频奖励 | 是 | 每日签到 | [README](modules/pingme/README.md) |
@@ -119,6 +120,7 @@ egern-modules/
 | 签到 | `mlnb` | 茉莉奶白 | 是 | 每日签到 | [README](modules/mlnb/README.md) |
 | 签到 | `pdddk` | 拼多多打卡（自动获取 CK） | 是 | 每日签到 | [README](modules/pdddk/README.md) |
 | 签到 | `weigang` | 卫岗牛奶签到 | 是 | 每日签到 | [README](modules/weigang/README.md) |
+| 签到 | `unicom` | 中国联通净化与签到 | 是 | 每日签到 | [README](modules/unicom/README.md) |
 | 工具 | `dnshe-renew` | DNSHE 域名自动续期 | 否 | 工具与自动化 | [README](modules/dnshe-renew/README.md) |
 | 工具 | `leigod-pause` | 雷神加速器定时暂停 | 是 | 工具与自动化 | [README](modules/leigod-pause/README.md) |
 | 工具 | `ezviz-capture` | 萤石定时抓拍 | 否 | 工具与自动化 | [README](modules/ezviz-capture/README.md) |
@@ -144,7 +146,7 @@ egern-modules/
 - **老娘舅**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/laoniangjiu-checkin/laoniangjiu-checkin.yaml`
 - **特来电**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/teld/teld.yaml`
 - **一点点奶茶**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/alittle/alittle.yaml`
-- **中国移动**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cmcc-sign/cmcc-sign.yaml`
+- **中国移动净化与签到**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/cmcc-sign/cmcc-sign.yaml`
 - **WeTalk**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/wetalk/wetalk.yaml`
 - **T3 打车**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/t3cx/t3cx.yaml`
 - **PingMe**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pingme/pingme.yaml`
@@ -167,6 +169,7 @@ egern-modules/
 - **茉莉奶白**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/mlnb/mlnb.yaml`
 - **拼多多打卡**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/pdddk/pdddk.yaml`
 - **卫岗牛奶**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/weigang/weigang.yaml`
+- **中国联通净化与签到**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/unicom/unicom.yaml`
 - **DNSHE 续期**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/dnshe-renew/dnshe-renew.yaml`
 - **雷神暂停**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/leigod-pause/leigod-pause.yaml`
 - **萤石抓拍**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.yaml`
@@ -183,7 +186,7 @@ npm test
 ## 安全约定
 
 - 所有 Cookie、Token、API Key、API Secret 与 Davflare 授权码仅在 Egern 本机环境变量或运行时存储中维护，**绝不写入代码、YAML 或提交至 Git 仓库**。
-- 工具类模块（`dnshe-renew`、`leigod-pause`、`ezviz-capture`）、全部 25 个 Qx 适配签到模块及 `checkin-hub` 仅向 Davflare 上传或缓存脱敏后的状态与业务统计，**绝不上传 Cookie/Token/API Key**。
+- 工具类模块（`dnshe-renew`、`leigod-pause`、`ezviz-capture`）、全部 26 个 Qx/Surge 适配签到模块及 `checkin-hub` 仅向 Davflare 上传或缓存脱敏后的状态与业务统计，**绝不上传 Cookie/Token/API Key**。
 
 ## anixuan自用配置
 
@@ -201,6 +204,7 @@ npm test
 
 本仓库部分模块在编写与适配过程中参考或直接基于以下开源项目、公共接口与工具，特此致谢：
 
+- **[Tag36/Surge](https://github.com/Tag36/Surge)**：`cmcc-sign`（中国移动净化与签到）与 `unicom`（中国联通净化与签到）的净化与多账号签到脚本来源（感谢 ccyykk666、ZenmoFeiShi）。
 - **[ZenmoFeiShi/Qx（鲸屿 · QX 规则库）](https://github.com/ZenmoFeiShi/Qx)**（规则站：[zenmofeishi.github.io/Qx](https://zenmofeishi.github.io/Qx/)，作者署名：`TG@ZenMoFiShi` / `怎么肥事`）：`laoniangjiu-checkin` 及仓库中全部 25 个 Qx 适配签到模块的原始脚本逻辑与抓取规则来源。
 - **[Ye-Yu-Mo/yjb-api](https://github.com/Ye-Yu-Mo/yjb-api)**：`yjb-fund`（养基宝持仓小组件）接口协议参考来源。
 - **公共免费汇率数据源**（`exchange-rate` 模块）：[ExchangeRate-API（Open Access）](https://open.er-api.com/)、[Frankfurter API](https://frankfurter.dev/) 与 [@fawazahmed0/exchange-api](https://github.com/fawazahmed0/exchange-api)（经由 jsDelivr 分发）。

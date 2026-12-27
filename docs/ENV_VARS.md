@@ -1,6 +1,6 @@
 # Egern Modules 环境变量与获取方式总手册
 
-本文档对照仓库全部 **43 个模块** 的 `*.yaml` 清单与 `*.js` 源码，梳理各模块的 `env_schema`、`compat_arguments` 及脚本内部注入变量 `MODE`。新增的 Qx 签到适配模块均采用独立前缀配置。
+本文档对照仓库全部 **44 个模块** 的 `*.yaml` 清单与 `*.js` 源码，梳理各模块的 `env_schema`、`compat_arguments` 及脚本内部注入变量 `MODE`。新增的 Qx 签到适配模块均采用独立前缀配置。
 
 > 所有示例值均为明显的占位格式（如 `demo_token_xxx`、`egc_demo_code_123`），**严禁写入或提交任何真实凭据**。如代码逻辑与某处旧文档不一致，以代码实际读取与校验为准（本次已同步修正 `taobao-hbqd-checkin` 与 `yjb-fund` README 中的遗漏）。
 
@@ -39,8 +39,8 @@
 | `<PREFIX>_SYNC_URL`（`exchange-rate` 为 `SYNC_URL`） | 已声明该变量的模块 | `https://davflare.anixuan.org` | Davflare 服务基础地址（须为 `http://` 或 `https://`）；仅在填写对应 `*_SYNC_CODE` 后生效。若自建其他域名请统一改为你的地址（示例：`https://davflare.example.com`）。 |
 | `<PREFIX>_POLICY`（`exchange-rate` 为 `POLICY`） | 数据模块 | 留空 → 使用 Egern 默认路由/策略 | 填写 Egern 中**已存在的策略组名称**（如 `DIRECT`、`Proxy`、`香港节点`）。获取：Egern App → **策略** 页查看已有组名并精确复制。 |
 | `CHECKIN_CRON` / `ALERT_CRON` | 41 个定时模块（`checkin-hub`、`yjb-fund` 无） | 各模块默认值见下方签到表或对应 YAML；工具与行情默认值见各自小节 | 标准 5 字段 Cron（`分 时 日 月 周`），按设备时区运行。旧版随机调度模块须覆盖 `<PREFIX>_RANDOM_WINDOW` 时段。 |
-| `<PREFIX>_RANDOM_SCHEDULE` | 全部 37 个签到模块 + `dnshe-renew` + `leigod-pause` | 36 个签到与 DNSHE：`true`；`qqmusic` 与雷神：`false` | `true` 时在随机窗口内随机挑 1 个目标时间点 + `0–14` 秒抖动执行；`false` 时按 Cron 每次触发直接执行（`ezviz-capture` 周期抓拍、`exchange-rate` 极值检查、`yjb-fund`/`checkin-hub` 无 Cron，不适用）。 |
-| `<PREFIX>_RANDOM_WINDOW` | 全部 37 个签到模块 + `dnshe-renew` + `leigod-pause` + `checkin-hub` | 签到/DNSHE/总览：`08-11`；雷神：`03-04` | UTC+8 小时区间，格式 `开始小时-结束小时`（`0–24` 整数且开始 < 结束），如 `08-11` 表示 `08:00–10:59`。 |
+| `<PREFIX>_RANDOM_SCHEDULE` | 全部 38 个签到模块 + `dnshe-renew` + `leigod-pause` | 37 个签到与 DNSHE：`true`；`qqmusic` 与雷神：`false` | `true` 时在随机窗口内随机挑 1 个目标时间点 + `0–14` 秒抖动执行；`false` 时按 Cron 每次触发直接执行（`ezviz-capture` 周期抓拍、`exchange-rate` 极值检查、`yjb-fund`/`checkin-hub` 无 Cron，不适用）。 |
+| `<PREFIX>_RANDOM_WINDOW` | 全部 38 个签到模块 + `dnshe-renew` + `leigod-pause` + `checkin-hub` | 签到/DNSHE/总览：`08-11`；雷神：`03-04` | UTC+8 小时区间，格式 `开始小时-结束小时`（`0–24` 整数且开始 < 结束），如 `08-11` 表示 `08:00–10:59`。 |
 | `<PREFIX>_CAPTURE` / `YJB_AUTO_CAPTURE` | 有 MITM 凭据抓取的签到模块 + `leigod-pause` + `yjb-fund` | `true` | 开启 MITM 自动抓取凭证开关；关闭后保留已有凭据但不再更新。 |
 | `<PREFIX>_CAPTURE_NOTIFY` | 有 MITM 凭据抓取的签到模块 + `leigod-pause` + `yjb-fund` | `true` | 控制凭据抓取状态通知；具体提示策略按模块原生实现。 |
 | `<PREFIX>_CHECKIN_ENABLED` / `LEIGOD_PAUSE_ENABLED` / `EZVIZ_CAPTURE_ENABLED` | 签到模块 + 3 个工具 | `true` | 每日定时自动执行总开关（不影响手动脚本或网页触发）。 |
@@ -60,7 +60,7 @@
 1. **本地持久化（`ctx.storage`）**：各模块仅在设备本地存储凭据与运行缓存；环境变量仅保存在本机 Egern 配置中，**绝不写入仓库 JS/YAML/README 或提交至 Git**。
 2. **Davflare 云端上传边界**：
    - **会同步登录态以供多设备复用的模块**：原生 12 个签到模块 + `yjb-fund`（仅在你主动填写对应 `*_SYNC_CODE` 且授权码通过验证后上传至你自建的 Davflare）。
-   - **仅上传脱敏状态/统计、绝不上传凭据的模块**：25 个 Qx 适配签到模块、`dnshe-renew`（不上传 API Key/Secret）、`leigod-pause`（不上传 `account_token`/Cookie）、`ezviz-capture`（不上传 `AppKey`/`AppSecret`/`accessToken`）、`exchange-rate`（无凭据）、`checkin-hub`（仅缓存脱敏汇总，不读取/缓存 `YJB_TOKEN` 或任何 Cookie）。
+   - **仅上传脱敏状态/统计、绝不上传凭据的模块**：26 个 Qx/Surge 适配签到模块、`dnshe-renew`（不上传 API Key/Secret）、`leigod-pause`（不上传 `account_token`/Cookie）、`ezviz-capture`（不上传 `AppKey`/`AppSecret`/`accessToken`）、`exchange-rate`（无凭据）、`checkin-hub`（仅缓存脱敏汇总，不读取/缓存 `YJB_TOKEN` 或任何 Cookie）。
 3. **日志、通知、小组件与 Web 页面脱敏**：脚本在报错消息、HTML/JSON 状态页、小组件与通知中均会对已配置密钥、Cookie、Token 与授权码执行 `***` 脱敏，并禁止在截图或反馈中附带完整 Cookie、Token、`.har` 抓包文件。
 4. **若怀疑凭据泄露的处理步骤**：
    - **Davflare 授权码**：打开 `#/egern` 点击 **「吊销」**（会自动清除该授权码关联的全部云端缓存），重新生成新授权码。
@@ -83,7 +83,7 @@
 
 | 变量名 | 必填 | 默认值 / 不配行为 | 格式与占位示例 | 用途与获取方式 |
 | :--- | :---: | :--- | :--- | :--- |
-| `CHECKIN_HUB_MODULES` | 否 | 全部 37 个签到模块 ID | 英文逗号分隔；`jd-checkin,taobao-hbqd-checkin` | 「每日签到」分区候选模块范围；填写模块目录名（slug），不存在的 ID 会被自动忽略；留空回退默认 37 个。 |
+| `CHECKIN_HUB_MODULES` | 否 | 全部 38 个签到模块 ID | 英文逗号分隔；`jd-checkin,taobao-hbqd-checkin` | 「每日签到」分区候选模块范围；填写模块目录名（slug），不存在的 ID 会被自动忽略；留空回退默认 38 个。 |
 | `CHECKIN_HUB_UTILITY_MODULES` | 否 | `dnshe-renew,leigod-pause,ezviz-capture` | 逗号分隔或 `none`；`dnshe-renew` | 「工具与自动化」分区候选范围；填 `none`/`off`/`false`/`0`/`-` 可隐藏该分区。 |
 | `CHECKIN_HUB_MARKET_MODULES` | 否 | `yjb-fund,exchange-rate` | 逗号分隔或 `none`；`yjb-fund` | 「行情与资产」分区候选范围；填 `none`/`off`/`false`/`0`/`-` 可隐藏该分区。 |
 | `CHECKIN_HUB_TITLE` | 否 | `综合任务总览` | 任意短文本；`我的任务总览` | 自定义桌面小组件与 Web 页面顶部标题。 |
@@ -93,9 +93,9 @@
 
 ---
 
-### 4.2 每日签到（37 个）
+### 4.2 每日签到（38 个）
 
-> **通用说明**：全部 **37 个签到模块**均已统一支持 `<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_RANDOM_SCHEDULE`、`<PREFIX>_RANDOM_WINDOW`（默认 `08-11`）、`<PREFIX>_POLICY`、`<PREFIX>_SYNC_CODE`、`<PREFIX>_SYNC_URL` 与模块参数 `CHECKIN_CRON`。其中 `qqmusic` 因周期领取金币默认 `QQMUSIC_RANDOM_SCHEDULE=false` 且保留每 5 分钟 Cron，其余 36 个签到模块默认 `RANDOM_SCHEDULE=true` + `CHECKIN_CRON="*/5 8-10 * * *"`。25 个 Qx 适配模块的 Davflare 同步**仅上传脱敏状态与结果（绝不上传 Cookie/Token/Secret）**。除 `mlnb`（`/__egern/mlnb/{status,checkin}`）、`pdddk`（`/__egern/pdddk/{status,checkin}`）和 `weigang`（`/__egern/weigang/{status,checkin}`）使用独立虚拟路径避免同域名冲突外，其余模块均提供 `/__egern/status` 与 `/__egern/checkin` 入口。
+> **通用说明**：全部 **38 个签到模块**均已统一支持 `<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_RANDOM_SCHEDULE`、`<PREFIX>_RANDOM_WINDOW`（默认 `08-11`）、`<PREFIX>_POLICY`、`<PREFIX>_SYNC_CODE`、`<PREFIX>_SYNC_URL` 与模块参数 `CHECKIN_CRON`。其中 `qqmusic` 因周期领取金币默认 `QQMUSIC_RANDOM_SCHEDULE=false` 且保留每 5 分钟 Cron，其余 37 个签到模块默认 `RANDOM_SCHEDULE=true` + `CHECKIN_CRON="*/5 8-10 * * *"`。26 个 Qx/Surge 适配模块的 Davflare 同步**仅上传脱敏状态与结果（绝不上传 Cookie/Token/Secret）**。除 `mlnb`（`/__egern/mlnb/{status,checkin}`）、`pdddk`（`/__egern/pdddk/{status,checkin}`）和 `weigang`（`/__egern/weigang/{status,checkin}`）使用独立虚拟路径避免同域名冲突外，其余模块均提供 `/__egern/status` 与 `/__egern/checkin` 入口。
 
 #### 1. `hetune-checkin`（河图每日签到）
 - **MITM**：`hetune.top` · **验证入口**：`https://hetune.top/__egern/status`、`/checkin`
@@ -217,15 +217,15 @@
 | `LNJ_STORE_ID` | 否 | `32090` | 数字字符串；`32090` | 默认门店 ID（请求头 `store-id`）；自动捕获到新值后优先使用抓取结果。 |
 | `LNJ_ACTIVITY_ID` | 否 | `1211599998900015105` | 数字字符串 | 签到活动 ID；如活动升级变动可在此覆写。 |
 
-#### Qx 适配模块（25 个，均已统一支持随机调度 + Davflare 脱敏同步 + 7 尺寸小组件）
+#### Qx/Surge 适配模块（26 个，均已统一支持随机调度 + Davflare 脱敏同步 + 7 尺寸小组件）
 
-以下 25 个模块均统一包含 `<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_RANDOM_SCHEDULE`、`<PREFIX>_RANDOM_WINDOW`（默认 `08-11`）、`<PREFIX>_POLICY`、`<PREFIX>_SYNC_CODE`、`<PREFIX>_SYNC_URL`（默认 `https://davflare.anixuan.org`）与 `CHECKIN_CRON`。除 `qqmusic` 默认 `RANDOM_SCHEDULE=false` 外，其余 24 个默认 `true` 且 `CHECKIN_CRON="*/5 8-10 * * *"`。
+以下 26 个模块均统一包含 `<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_RANDOM_SCHEDULE`、`<PREFIX>_RANDOM_WINDOW`（默认 `08-11`）、`<PREFIX>_POLICY`、`<PREFIX>_SYNC_CODE`、`<PREFIX>_SYNC_URL`（默认 `https://davflare.anixuan.org`）与 `CHECKIN_CRON`。除 `qqmusic` 默认 `RANDOM_SCHEDULE=false` 外，其余 25 个默认 `true` 且 `CHECKIN_CRON="*/5 8-10 * * *"`。
 
 | 模块 | 默认 `CHECKIN_CRON` | 默认随机 | MITM 域名 | 配置前缀 | 状态页 / 立即签到入口 |
 | :--- | :--- | :---: | :--- | :--- | :--- |
 | `teld`（特来电） | `*/5 8-10 * * *` | `true` | `sgi.teld.cn`、`sgi.teld.cc` | `TELD` | `https://sgi.teld.cn/__egern/status`、`/checkin` |
 | `alittle`（一点点奶茶） | `*/5 8-10 * * *` | `true` | `crmapi.alittle-group.cn` | `ALITTLE` | `https://crmapi.alittle-group.cn/__egern/status`、`/checkin` |
-| `cmcc-sign`（中国移动） | `*/5 8-10 * * *` | `true` | `wx.10086.cn`、`client.app.coc.10086.cn` | `CMCC` | `https://wx.10086.cn/__egern/status`、`/checkin` |
+| `cmcc-sign`（中国移动净化与签到） | `*/5 8-10 * * *` | `true` | `wx.10086.cn`、`client.app.coc.10086.cn`、`h.app.coc.10086.cn` | `CMCC`（另有 `CMCC_AD_CLEAN_ENABLED`、`CMCC_HIDE_*` 净化开关） | `https://wx.10086.cn/__egern/status`、`/checkin` |
 | `wetalk`（WeTalk） | `*/5 8-10 * * *` | `true` | `api.wetalkapp.com` | `WETALK` | `https://api.wetalkapp.com/__egern/status`、`/checkin` |
 | `t3cx`（T3 打车） | `*/5 8-10 * * *` | `true` | `passenger.t3go.cn` | `T3` | `https://passenger.t3go.cn/__egern/status`、`/checkin` |
 | `pingme`（PingMe） | `*/5 8-10 * * *` | `true` | `api.pingmeapp.net` | `PINGME` | `https://api.pingmeapp.net/__egern/status`、`/checkin` |
@@ -248,6 +248,7 @@
 | `mlnb`（茉莉奶白） | `*/5 8-10 * * *` | `true` | `webapi.qmai.cn` | `MLNB` | `https://webapi.qmai.cn/__egern/mlnb/status`、`/checkin` |
 | `pdddk`（拼多多打卡） | `*/5 8-10 * * *` | `true` | `m.pinduoduo.net`、`api.pinduoduo.com`、`mobile.yangkeduo.com` | `PDDDK` | `https://api.pinduoduo.com/__egern/pdddk/status`、`/checkin` |
 | `weigang`（卫岗牛奶） | `*/5 8-10 * * *` | `true` | `uic.youzan.com`、`h5.youzan.com` | `WEIGANG` | `https://h5.youzan.com/__egern/weigang/status`、`/checkin` |
+| `unicom`（中国联通净化与签到） | `*/5 8-10 * * *` | `true` | `m.client.10010.com`、`img.client.10010.com`、`activity.10010.com`、`act.10010.com`、`loginxx.10010.com` | `UNICOM`（另有 `UNICOM_AD_CLEAN_ENABLED`、`UNICOM_HIDE_*` 净化开关） | `https://act.10010.com/__egern/status`、`/checkin` |
 
 ---
 

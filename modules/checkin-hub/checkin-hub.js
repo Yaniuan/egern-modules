@@ -33,6 +33,7 @@ const DEFAULT_MODULES = [
   'teld',
   'alittle',
   'cmcc-sign',
+  'unicom',
   'wetalk',
   't3cx',
   'pingme',
@@ -609,7 +610,7 @@ const MODULE_REGISTRY = {
   },
   'cmcc-sign': {
     id: 'cmcc-sign',
-    name: '中国移动签到',
+    name: '中国移动净化与签到',
     statusUrl: 'https://wx.10086.cn/__egern/status',
     checkinUrl: 'https://wx.10086.cn/__egern/checkin',
     keys: {
@@ -621,6 +622,25 @@ const MODULE_REGISTRY = {
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'cmcc-sign.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'unicom': {
+    id: 'unicom',
+    name: '中国联通净化与签到',
+    statusUrl: 'https://act.10010.com/__egern/status',
+    checkinUrl: 'https://act.10010.com/__egern/checkin',
+    keys: {
+      lastSuccess: 'unicom.last_success',
+      lastResult: 'unicom.legacy.last_result',
+      lastStats: null,
+      dailyPlan: 'unicom.daily_plan',
+      authUpdatedAt: 'unicom.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'unicom.auth_captured', '')) === 'true';
     },
     formatSummary(_stats, lastSuccess) {
       return shortenMessage(lastSuccess?.message);

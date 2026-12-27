@@ -7,7 +7,8 @@ const root = path.resolve('modules');
 const modules = [
   ['alittle', '一点点奶茶签到', 'crmapi.alittle-group.cn'],
   ['calshot', 'CalShot 每日打卡', 'calshotapi.sdtsdt.net'],
-  ['cmcc-sign', '中国移动签到', 'wx.10086.cn'],
+  ['cmcc-sign', '中国移动净化与签到', 'wx.10086.cn'],
+  ['unicom', '中国联通净化与签到', 'act.10010.com'],
   ['guoquan', '锅圈食汇 签到与积分任务', 'apigw.zzgqsh.com'],
   ['hongze', '洪泽论坛 签到（多账号）', 'app.hongze.net'],
   ['laichong', '莱充 签到与视频任务', 'saas.laichon.com'],

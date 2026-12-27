@@ -54,6 +54,7 @@ const DEFAULT_MODULES = [
   'ncxs',
   'mlnb',
   'pdddk',
+  'weigang',
 ];
 
 const DEFAULT_UTILITY_MODULES = [
@@ -1019,6 +1020,25 @@ const MODULE_REGISTRY = {
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'pdddk.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'weigang': {
+    id: 'weigang',
+    name: '卫岗牛奶',
+    statusUrl: 'https://h5.youzan.com/__egern/weigang/status',
+    checkinUrl: 'https://h5.youzan.com/__egern/weigang/checkin',
+    keys: {
+      lastSuccess: 'weigang.last_success',
+      lastResult: 'weigang.legacy.last_result',
+      lastStats: null,
+      dailyPlan: 'weigang.daily_plan',
+      authUpdatedAt: 'weigang.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'weigang.auth_captured', '')) === 'true';
     },
     formatSummary(_stats, lastSuccess) {
       return shortenMessage(lastSuccess?.message);

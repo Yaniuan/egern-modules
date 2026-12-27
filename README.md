@@ -16,6 +16,7 @@
 - [快速导入（Egern 远程模块 URL）](#快速导入egern-远程模块-url)
 - [开发与校验](#开发与校验)
 - [安全约定](#安全约定)
+- [授权码申请与问题反馈](#授权码申请与问题反馈)
 - [致谢](#致谢)
 - [免责声明](#免责声明)
 - [Star History](#star-history)
@@ -182,6 +183,11 @@ npm test
 
 - 所有 Cookie、Token、API Key、API Secret 与 Davflare 授权码仅在 Egern 本机环境变量或运行时存储中维护，**绝不写入代码、YAML 或提交至 Git 仓库**。
 - 工具类模块（`dnshe-renew`、`leigod-pause`、`ezviz-capture`）、全部 25 个 Qx 适配签到模块及 `checkin-hub` 仅向 Davflare 上传或缓存脱敏后的状态与业务统计，**绝不上传 Cookie/Token/API Key**。
+
+## 授权码申请与问题反馈
+
+- **申请 Davflare 同步授权码**：模块的 Davflare 跨设备同步需要授权码（`<PREFIX>_SYNC_CODE`），授权码不公开分发，需要的请通过 [GitHub Issues](https://github.com/Yaniuan/egern-modules/issues) 提 Issue 向作者申请，写明想使用的模块和用途，审核后发放。申请时不要在 Issue 里贴任何真实 Cookie、Token 或其他凭据，发放方式以作者在 Issue 中的回复为准；拿到的授权码请妥善保管，不要转借或公开发布。
+- **使用问题反馈**：使用模块时遇到问题（抓取不到登录态、签到失败、状态页或小组件异常等），也请提 [Issue](https://github.com/Yaniuan/egern-modules/issues) 反馈，尽量写清模块名、Egern 与 iOS 版本、复现步骤和报错信息，日志与截图请先脱敏，不要包含真实凭据。
 
 ## 致谢
 

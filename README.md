@@ -187,6 +187,7 @@ npm test
 ## 授权码申请与问题反馈
 
 - **申请 Davflare 同步授权码**：授权码仅用于 Davflare 跨设备同步（`<PREFIX>_SYNC_CODE`），**没有授权码不影响模块正常使用**，抓取、签到、状态页与小组件等本地功能照常可用，只是不同步到 Davflare、综合总览里可能不展示该模块。授权码不公开分发，需要的请通过 [GitHub Issues](https://github.com/Yaniuan/egern-modules/issues) 提 Issue 向作者申请，写明想使用的模块和用途，审核后发放。申请时不要在 Issue 里贴任何真实 Cookie、Token 或其他凭据，发放方式以作者在 Issue 中的回复为准；拿到的授权码请妥善保管，不要转借或公开发布。
+- **欢迎提交模块**：欢迎提交其他 Egern 可用模块，一起把仓库做大。可以直接提 Pull Request 新增模块（请遵循仓库统一结构 `modules/<slug>/<slug>.{yaml,js}` + `modules/<slug>/README.md`，提交前跑通 `npm run check` 与 `npm test`，不要在代码里写真实凭据），也可以先提 [Issue](https://github.com/Yaniuan/egern-modules/issues) 说明模块用途和来源，确认后再提交。
 - **使用问题反馈**：使用模块时遇到问题（抓取不到登录态、签到失败、状态页或小组件异常等），也请提 [Issue](https://github.com/Yaniuan/egern-modules/issues) 反馈，尽量写清模块名、Egern 与 iOS 版本、复现步骤和报错信息，日志与截图请先脱敏，不要包含真实凭据。
 
 ## 致谢

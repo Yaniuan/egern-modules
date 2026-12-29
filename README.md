@@ -1,11 +1,11 @@
 # Egern Modules
 
-个人自维护的 [Egern](https://egernapp.com) 模块仓库，采用 `modules/<slug>/<slug>.{yaml,js}`、`modules/<slug>/README.md`、`tests/<slug>.test.mjs` 的统一结构。共收录 **46 个模块**（**45 个数据模块** + **1 个综合任务总览模块 `checkin-hub`**），全部数据模块均已接入 `checkin-hub` 与 Davflare `#/egern` 三大分区：
+个人自维护的 [Egern](https://egernapp.com) 模块仓库，采用 `modules/<slug>/<slug>.{yaml,js}`、`modules/<slug>/README.md`、`tests/<slug>.test.mjs` 的统一结构。共收录 **47 个模块**（**46 个数据模块** + **1 个综合任务总览模块 `checkin-hub`**），其中 45 个数据模块已接入 `checkin-hub` 与 Davflare `#/egern` 三大分区（`gas-price` 为独立行情小组件，支持 Davflare 可选同步）：
 
 - **每日签到（40 个）**：河图、华住会、京东、拼多多、淘宝红包、B站、贴吧、V2EX、微博超话、天翼云盘、网易云音乐、老娘舅、提现笔笔省、WorkBuddy、奶茶先生、茉莉奶白、特来电、一点点奶茶、中国移动净化与签到、中国联通净化与签到、WeTalk、T3打车、PingMe、美的服务、悦马星空、拼多多打卡、QQ音乐、皖小能/芜湖充换电、芜优停车、锅圈食汇、星星充电、莱充、蔚来、洪泽论坛、CalShot、一点万象、NS论坛、老百姓大药房、随乐游、卫岗牛奶
 - **工具与自动化（3 个）**：DNSHE 域名续期、雷神加速器暂停、萤石定时抓拍
-- **行情与资产（2 个）**：养基宝持仓、实时汇率
-- **综合总览（1 个）**：`checkin-hub`（免 MITM，分区汇总以上 45 个数据模块；**仅展示已接入 Davflare 或纯本地有数据的模块**）
+- **行情与资产（3 个）**：养基宝持仓、实时汇率、全国油价
+- **综合总览（1 个）**：`checkin-hub`（免 MITM，分区汇总以上 45 个已接入数据模块；**仅展示已接入 Davflare 或纯本地有数据的模块**）
 
 > 全部 **40 个签到模块**均已统一支持 Egern 原生 YAML 配置、随机时间窗口调度（`qqmusic` 因周期领金币默认 `false`）、Davflare 跨设备同步、计划任务、手动执行、认证失效与网络错误区分、HTML/JSON 状态页及 7 尺寸零 `flex` 状态小组件。全部 **41 个 MITM 数据抓取模块**的变量与获取方式详见 **[环境变量总手册（docs/ENV_VARS.md）](docs/ENV_VARS.md)**。
 
@@ -76,8 +76,9 @@ egern-modules/
 │   ├── leigod-pause/         # 雷神加速器定时暂停
 │   ├── ezviz-capture/        # 萤石定时抓拍（免 MITM）
 │   ├── exchange-rate/        # 实时汇率小组件（免 MITM）
+│   ├── gas-price/            # 全国油价小组件（免 MITM）
 │   └── yjb-fund/             # 养基宝持仓小组件
-└── tests/                    # 18 套独立模块测试 + 1 套 Qx 适配总测试（覆盖 26 个 Qx/Surge 适配模块）
+└── tests/                    # 19 套独立模块测试 + 1 套 Qx 适配总测试（覆盖 26 个 Qx/Surge 适配模块）
 ```
 
 ## 模块清单
@@ -130,6 +131,7 @@ egern-modules/
 | 工具 | `ezviz-capture` | 萤石定时抓拍 | 否 | 工具与自动化 | [README](modules/ezviz-capture/README.md) |
 | 行情 | `yjb-fund` | 养基宝持仓 | 是 | 行情与资产 | [README](modules/yjb-fund/README.md) |
 | 行情 | `exchange-rate` | 实时汇率 | 否 | 行情与资产 | [README](modules/exchange-rate/README.md) |
+| 行情 | `gas-price` | 全国油价 | 否 | 独立小组件 | [README](modules/gas-price/README.md) |
 
 ## 快速导入（Egern 远程模块 URL）
 
@@ -181,6 +183,7 @@ egern-modules/
 - **萤石抓拍**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/ezviz-capture/ezviz-capture.yaml`
 - **养基宝持仓**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/yjb-fund/yjb-fund.yaml`
 - **实时汇率**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/exchange-rate/exchange-rate.yaml`
+- **全国油价**：`https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/gas-price/gas-price.yaml`
 
 ## 开发与校验
 
@@ -213,6 +216,7 @@ npm test
 - **[CMToolbox/CF-Workers-WBDaily](https://github.com/CMToolbox/CF-Workers-WBDaily)**（及 Fork [Yaniuan/CF-Workers-WBDaily](https://github.com/Yaniuan/CF-Workers-WBDaily)）：`workbuddy-checkin` 模块的签到、积分摘要与 `refresh_token` 续期协议参考来源。
 - **[Tag36/Surge](https://github.com/Tag36/Surge)**：`cmcc-sign`（中国移动净化与签到）与 `unicom`（中国联通净化与签到）的净化与多账号签到脚本来源（感谢 ccyykk666、ZenmoFeiShi）。
 - **[ZenmoFeiShi/Qx（鲸屿 · QX 规则库）](https://github.com/ZenmoFeiShi/Qx)**（规则站：[zenmofeishi.github.io/Qx](https://zenmofeishi.github.io/Qx/)，作者署名：`TG@ZenMoFiShi` / `怎么肥事`）：`laoniangjiu-checkin` 及仓库中全部 25 个 Qx 适配签到模块的原始脚本逻辑与抓取规则来源。
+- **[jnlaoshu/MySelf](https://github.com/jnlaoshu/MySelf)**：`gas-price`（全国油价小组件）接口思路与参考脚本来源（`Egern/Widget/GasPrice.js`）。
 - **[Ye-Yu-Mo/yjb-api](https://github.com/Ye-Yu-Mo/yjb-api)**：`yjb-fund`（养基宝持仓小组件）接口协议参考来源。
 - **公共免费汇率数据源**（`exchange-rate` 模块）：[ExchangeRate-API（Open Access）](https://open.er-api.com/)、[Frankfurter API](https://frankfurter.dev/) 与 [@fawazahmed0/exchange-api](https://github.com/fawazahmed0/exchange-api)（经由 jsDelivr 分发）。
 - **[CryptoJS](https://github.com/brix/crypto-js)**：`guoquan` 原脚本内嵌使用的开源加密算法库。

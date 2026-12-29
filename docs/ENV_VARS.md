@@ -315,7 +315,7 @@
 
 ---
 
-### 4.4 行情与资产（2 个）
+### 4.4 行情与资产（3 个）
 
 #### 1. `yjb-fund`（养基宝持仓）
 - **MITM**：`app-api.yangjibao.com` · **Web 入口**：`https://app-api.yangjibao.com/__egern/status`、`/refresh`
@@ -359,6 +359,21 @@
 | `ALERT_TYPES` | 否 | `both` | `both` / `high` / `low` | 按当前 `DISPLAY_MODE` 判断：`high` 仅新高、`low` 仅新低、`both` 均提醒。 |
 | `SYNC_CODE` | 否 | *(留空)* | `egc_demo_code` | Davflare `#/egern` 授权码（同步汇率缓存与历史快照，不含凭据）。 |
 | `SYNC_URL` | 否 | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | 仅填 `SYNC_CODE` 后生效。 |
+
+#### 3. `gas-price`（全国油价 · 免 MITM、免密钥）
+- **说明**：开箱即用，无需注册账号或申请 API Key；非定时纯行情小组件，无 `CHECKIN_CRON` / 随机时间执行。
+
+| 变量名 | 必填 | 默认值 / 不配行为 | 格式与示例 | 用途与说明 |
+| :--- | :---: | :--- | :--- | :--- |
+| `GAS_PROVINCE` | 否 | `51` | 省份名或两位编码；`51`、`四川`、`陕西` | 目标省份（支持 31 省/直辖市/自治区）。 |
+| `GAS_CITY` | 否 | `成都` | 城市/地区名；`成都`、`重庆` | 多价区自动匹配及默认显示地区名。 |
+| `GAS_AREA_INDEX` | 否 | *(留空)* → 按 `GAS_CITY` 匹配 | 非负整数；`0` | 多价区手动索引，填写后优先于自动匹配。 |
+| `GAS_OFFSET_SCALE` | 否 | `1` | 正数；`1` | 涨跌幅系数缩放，通常无需修改。 |
+| `GAS_REFRESH_MINUTES` | 否 | `360` | `15`–`1440` 整数 | 本地缓存有效期与建议刷新间隔（分钟）。 |
+| `GAS_WIDGET_TITLE` | 否 | *(留空)* → `{地区}油价` | 任意文本 | 自定义小组件顶部标题。 |
+| `GAS_POLICY` | 否 | *(留空)* | Egern 策略组名 | 请求油价与预测接口的策略组（留空默认路由）。 |
+| `GAS_SYNC_CODE` | 否 | *(留空)* | `egc_demo_code` | Davflare `#/egern` 授权码（仅同步脱敏油价快照）。 |
+| `GAS_SYNC_URL` | 否 | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | 仅填 `GAS_SYNC_CODE` 后生效。 |
 
 ---
 

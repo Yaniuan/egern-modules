@@ -1,0 +1,51 @@
+name: 全国油价
+description: 在 Egern 小组件中查看中国各省市 92#、95#、98# 与 0# 柴油实时油价、涨跌幅、调价倒计时、临近预测及历史走势折线图。
+author: Yaniuan
+homepage: https://github.com/Yaniuan/egern-modules
+manual: https://github.com/Yaniuan/egern-modules/blob/main/modules/gas-price/README.md
+icon: fuelpump.circle
+
+env_schema:
+  GAS_PROVINCE:
+    name: 省份名称或编码
+    description: 填写省份名称（如「四川」「北京」「广东」「陕西」）或两位行政区编码（如「51」「11」「44」「61」），默认 51（四川）。
+    default_value: "51"
+  GAS_CITY:
+    name: 城市或地区名称
+    description: 用于在存在多个价区时自动匹配地区（如「成都」「重庆」），也作为小组件默认显示地区名，默认「成都」。
+    default_value: "成都"
+  GAS_AREA_INDEX:
+    name: 多区域索引（可选）
+    description: 当目标省份存在多个价区且自动匹配不准确时，填写非负整数索引手动指定价区；留空时按 GAS_CITY 自动匹配。
+  GAS_OFFSET_SCALE:
+    name: 涨跌幅系数缩放
+    description: 涨跌幅换算缩放系数（默认 1，通常无需修改）。
+    default_value: "1"
+  GAS_REFRESH_MINUTES:
+    name: 缓存与刷新间隔（分钟）
+    description: 本地缓存有效期与建议系统刷新的间隔分钟数（15-1440），默认 360（6 小时）。
+    default_value: "360"
+  GAS_WIDGET_TITLE:
+    name: 小组件标题（可选）
+    description: 自定义小组件顶部标题；留空时默认显示「{地区}油价」。
+  GAS_POLICY:
+    name: 请求策略组（可选）
+    description: 填写 Egern 中已有的策略组名称；留空时使用默认直连/代理策略。
+  GAS_SYNC_CODE:
+    name: 跨设备同步授权码（可选）
+    description: 填写在 Davflare「Egern 同步」页面生成的授权码以同步脱敏油价快照；留空时仅在本地使用。
+  GAS_SYNC_URL:
+    name: 跨设备同步地址（Davflare，可选）
+    description: Davflare 同步服务基础地址，默认 https://davflare.anixuan.org；仅在填写授权码后生效。
+    default_value: "https://davflare.anixuan.org"
+
+scriptings:
+  - generic:
+      name: gas-price
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/gas-price/gas-price.js?v=20261230-1
+      update_interval: 86400
+      timeout: 20
+
+widgets:
+  - name: 全国油价
+    script_name: gas-price

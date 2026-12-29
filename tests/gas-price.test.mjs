@@ -376,6 +376,70 @@ test('loadGasPrice handles 3-step fetch, TTL cache, stale fallback, cold error a
   assert.match(coldErr.error, /sinopec network failure/);
 });
 
+test('GAS_CITY takes priority over generic Sinopec zone names like 一价区', async () => {
+  // Province changed to 浙江 with empty GAS_CITY -> must NOT fall back to 成都
+  const zjNoCity = parseConfig({ GAS_PROVINCE: '浙江' });
+  assert.equal(zjNoCity.provinceCode, '33');
+  assert.equal(zjNoCity.cityName, '');
+
+  const zoneCurrent = {
+    data: {
+      area: [
+        {
+          areaCheck: {
+            AREA_NAME: '一价区',
+            PROVINCE_NAME: '浙江',
+            GAS_92: 'Y',
+            GAS_95: 'Y',
+            GAS_98: 'Y',
+            CHAI_0: 'Y',
+          },
+          areaData: {
+            GAS_92: '7.89',
+            GAS_92_STATUS: '-0.22',
+            GAS_95: '8.43',
+            GAS_95_STATUS: '-0.24',
+            GAS_98: '9.63',
+            GAS_98_STATUS: '-0.26',
+            CHECHAI_0: '7.50',
+            CHECHAI_0_STATUS: '-0.23',
+          },
+        },
+      ],
+    },
+  };
+  const zoneHistory = { data: { area: [{ areaData: [] }] } };
+  const mock = makeHttpMock({ current: zoneCurrent, history: zoneHistory });
+  const storage = createMemoryStorage();
+  const cfg = parseConfig({ GAS_PROVINCE: '浙江', GAS_CITY: '金华' });
+  const t0 = Date.UTC(2026, 11, 29, 20, 22, 0);
+
+  const live = await loadGasPrice({ http: mock.http, storage, env: { GAS_PROVINCE: '浙江', GAS_CITY: '金华' } }, cfg, t0);
+  assert.equal(live.data.regionLabel, '金华');
+
+  const medTree = renderWidget(live, 'systemMedium', cfg, t0);
+  const medTexts = collectNodes(medTree).filter((n) => n.type === 'text').map((n) => n.text);
+  assert.ok(medTexts.includes('金华油价'), `expected 金华油价, got ${medTexts.join(' | ')}`);
+
+  // Older cached snapshot with regionLabel: '一价区' must still show 金华油价
+  const oldCacheState = {
+    ...live,
+    data: { ...live.data, regionLabel: '一价区' },
+  };
+  const oldCacheMed = renderWidget(oldCacheState, 'systemMedium', cfg, t0);
+  const oldCacheTexts = collectNodes(oldCacheMed).filter((n) => n.type === 'text').map((n) => n.text);
+  assert.ok(oldCacheTexts.includes('金华油价'));
+
+  const oldCacheInline = renderWidget(oldCacheState, 'accessoryInline', cfg, t0);
+  const inlineText = collectNodes(oldCacheInline).filter((n) => n.type === 'text').map((n) => n.text).join('');
+  assert.ok(inlineText.startsWith('金华 '));
+
+  // Empty GAS_CITY with 浙江 renders 浙江油价 (not 成都油价)
+  const noCityTree = renderWidget(oldCacheState, 'systemMedium', zjNoCity, t0);
+  const noCityTexts = collectNodes(noCityTree).filter((n) => n.type === 'text').map((n) => n.text);
+  assert.ok(noCityTexts.includes('浙江油价'));
+});
+
 test('renderWidget satisfies all 7 families and egern-widget-kit constraints', () => {
   const sampleData = {
     regionKey: '51:成都',

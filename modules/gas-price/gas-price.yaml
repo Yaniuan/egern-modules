@@ -42,7 +42,7 @@ env_schema:
 scriptings:
   - generic:
       name: gas-price
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/gas-price/gas-price.js?v=20261230-1
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/gas-price/gas-price.js?v=20261230-2
       update_interval: 86400
       timeout: 20
 

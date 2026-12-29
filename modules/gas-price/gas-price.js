@@ -172,7 +172,7 @@ export function parseConfig(env = {}) {
   const rawProvince = String(safeEnv.GAS_PROVINCE ?? '').trim();
   const provinceCode = normalizeProvince(rawProvince || DEFAULT_PROVINCE);
   const rawCity = String(safeEnv.GAS_CITY ?? '').trim();
-  const cityName = rawCity || DEFAULT_CITY;
+  const cityName = rawCity || (provinceCode === DEFAULT_PROVINCE ? DEFAULT_CITY : '');
 
   const rawArea = String(safeEnv.GAS_AREA_INDEX ?? '').trim();
   let areaIndex = null;
@@ -860,9 +860,9 @@ export async function loadGasPrice(ctx, config = parseConfig(), nowMs = Date.now
     }
 
     const regionLabel = config.widgetTitle
-      || payload.areaName
       || config.cityName
       || payload.provinceName
+      || payload.areaName
       || '全国';
 
     let prediction = null;
@@ -986,7 +986,7 @@ function formatDelta(fuel) {
 
 function buildDisplayTitle(data, config) {
   if (config.widgetTitle) return config.widgetTitle;
-  const region = data?.regionLabel || config.cityName || PROVINCES[config.provinceCode] || '全国';
+  const region = config.cityName || data?.provinceName || data?.regionLabel || PROVINCES[config.provinceCode] || '全国';
   return region.endsWith('油价') ? region : `${region}油价`;
 }
 
@@ -1067,7 +1067,7 @@ function renderAccessoryInline(result, config) {
       children: [mkText('油价加载失败', 12, 'medium', PALETTE.main, { maxLines: 1 })],
     };
   }
-  const region = config.widgetTitle || result.data.regionLabel || config.cityName || '油价';
+  const region = config.widgetTitle || config.cityName || result.data.provinceName || result.data.regionLabel || PROVINCES[config.provinceCode] || '油价';
   const p92 = formatPrice(result.data.fuels?.p92?.price);
   const p95 = formatPrice(result.data.fuels?.p95?.price);
   const prefix = result.stale ? '[缓存]' : '';

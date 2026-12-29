@@ -3,8 +3,9 @@
  * 参考思路与接口来源: https://raw.githubusercontent.com/jnlaoshu/MySelf/master/Egern/Widget/GasPrice.js
  *
  * - 零 MITM、免密钥，直连中石化油价接口（含历史走势）并在调价临近时参考汽油价格网预测
+ * - 严格地区识别与价区匹配：仅填城市自动反查唯一省份；省市冲突、歧义或价区未确认时明确报错，绝不静默回退错误地区
  * - 内置 2026 年发改委调价日历，支持 2027+ 自动从预测页提取日期或优雅回退「待更新」
- * - 单键 KV 缓存（gas_price.cache，最多保留 8 个地区）+ 离线回退 + Davflare 脱敏同步
+ * - 单键 KV 缓存（gas_price.cache v2，按省+地区严格隔离，最多保留 8 个地区）+ 同地区离线回退 + Davflare 脱敏同步
  * - 全 7 档小组件零 flex 布局，遵循 egern-widget-kit 真机防崩与锁屏单色规范
  */
 
@@ -12,7 +13,7 @@ const BASE = 'https://cx.sinopecsales.com/yjkqiantai';
 const QYJ_BASE = 'http://m.qiyoujiage.com';
 
 const CACHE_KEY = 'gas_price.cache';
-const CACHE_SCHEMA_VERSION = 1;
+const CACHE_SCHEMA_VERSION = 2;
 const MAX_CACHE_REGIONS = 8;
 
 const SYNC_MODULE_ID = 'gas-price';
@@ -33,6 +34,8 @@ const FALLBACK_RETRY_MINUTES = 15;
 const URGENT_WINDOW_MINUTES = 72 * 60;
 const UTC8_OFFSET_MS = 8 * 60 * 60 * 1000;
 
+const MUNICIPALITIES = new Set(['11', '12', '31', '50']);
+
 export const PROVINCES = {
   '11': '北京', '12': '天津', '13': '河北', '14': '山西', '15': '内蒙古',
   '21': '辽宁', '22': '吉林', '23': '黑龙江',
@@ -42,7 +45,108 @@ export const PROVINCES = {
   '61': '陕西', '62': '甘肃', '63': '青海', '64': '宁夏', '65': '新疆',
 };
 
-export const QYJ_SLUGS = {
+// 全国 31 省/直辖市/自治区地级行政区清单（用于仅填城市时唯一反查省份及省市冲突校验）
+export const PROVINCE_CITIES = {
+  '11': ['北京'],
+  '12': ['天津'],
+  '13': ['石家庄', '唐山', '秦皇岛', '邯郸', '邢台', '保定', '张家口', '承德', '沧州', '廊坊', '衡水'],
+  '14': ['太原', '大同', '阳泉', '长治', '晋城', '朔州', '晋中', '运城', '忻州', '临汾', '吕梁'],
+  '15': ['呼和浩特', '包头', '乌海', '赤峰', '通辽', '鄂尔多斯', '呼伦贝尔', '巴彦淖尔', '乌兰察布', '兴安盟', '锡林郭勒', '阿拉善'],
+  '21': ['沈阳', '大连', '鞍山', '抚顺', '本溪', '丹东', '锦州', '营口', '阜新', '辽阳', '盘锦', '铁岭', '朝阳', '葫芦岛'],
+  '22': ['长春', '吉林', '四平', '辽源', '通化', '白山', '松原', '白城', '延边'],
+  '23': ['哈尔滨', '齐齐哈尔', '鸡西', '鹤岗', '双鸭山', '大庆', '伊春', '佳木斯', '七台河', '牡丹江', '黑河', '绥化', '大兴安岭'],
+  '31': ['上海'],
+  '32': ['南京', '无锡', '徐州', '常州', '苏州', '南通', '连云港', '淮安', '盐城', '扬州', '镇江', '泰州', '宿迁'],
+  '33': ['杭州', '宁波', '温州', '嘉兴', '湖州', '绍兴', '金华', '衢州', '舟山', '台州', '丽水'],
+  '34': ['合肥', '芜湖', '蚌埠', '淮南', '马鞍山', '淮北', '铜陵', '安庆', '黄山', '滁州', '阜阳', '宿州', '六安', '亳州', '池州', '宣城'],
+  '35': ['福州', '厦门', '莆田', '三明', '泉州', '漳州', '南平', '龙岩', '宁德'],
+  '36': ['南昌', '景德镇', '萍乡', '九江', '新余', '鹰潭', '赣州', '吉安', '宜春', '抚州', '上饶'],
+  '37': ['济南', '青岛', '淄博', '枣庄', '东营', '烟台', '潍坊', '济宁', '泰安', '威海', '日照', '临沂', '德州', '聊城', '滨州', '菏泽'],
+  '41': ['郑州', '开封', '洛阳', '平顶山', '安阳', '鹤壁', '新乡', '焦作', '濮阳', '许昌', '漯河', '三门峡', '南阳', '商丘', '信阳', '周口', '驻马店', '济源'],
+  '42': ['武汉', '黄石', '十堰', '宜昌', '襄阳', '鄂州', '荆门', '孝感', '荆州', '黄冈', '咸宁', '随州', '恩施', '仙桃', '潜江', '天门', '神农架'],
+  '43': ['长沙', '株洲', '湘潭', '衡阳', '邵阳', '岳阳', '常德', '张家界', '益阳', '郴州', '永州', '怀化', '娄底', '湘西'],
+  '44': ['广州', '韶关', '深圳', '珠海', '汕头', '佛山', '江门', '湛江', '茂名', '肇庆', '惠州', '梅州', '汕尾', '河源', '阳江', '清远', '东莞', '中山', '潮州', '揭阳', '云浮'],
+  '45': ['南宁', '柳州', '桂林', '梧州', '北海', '防城港', '钦州', '贵港', '玉林', '百色', '贺州', '河池', '来宾', '崇左'],
+  '46': ['海口', '三亚', '三沙', '儋州', '五指山', '琼海', '文昌', '万宁', '东方', '定安', '屯昌', '澄迈', '临高', '白沙', '昌江', '乐东', '陵水', '保亭', '琼中'],
+  '50': ['重庆'],
+  '51': ['成都', '自贡', '攀枝花', '泸州', '德阳', '绵阳', '广元', '遂宁', '内江', '乐山', '南充', '眉山', '宜宾', '广安', '达州', '雅安', '巴中', '资阳', '阿坝', '甘孜', '凉山'],
+  '52': ['贵阳', '六盘水', '遵义', '安顺', '毕节', '铜仁', '黔西南', '黔东南', '黔南'],
+  '53': ['昆明', '曲靖', '玉溪', '保山', '昭通', '丽江', '普洱', '临沧', '楚雄', '红河', '文山', '西双版纳', '大理', '德宏', '怒江', '迪庆'],
+  '54': ['拉萨', '日喀则', '昌都', '林芝', '山南', '那曲', '阿里'],
+  '61': ['西安', '铜川', '宝鸡', '咸阳', '渭南', '延安', '汉中', '榆林', '安康', '商洛'],
+  '62': ['兰州', '嘉峪关', '金昌', '白银', '天水', '武威', '张掖', '平凉', '酒泉', '庆阳', '定西', '陇南', '临夏', '甘南'],
+  '63': ['西宁', '海东', '海北', '黄南', '海南州', '果洛', '玉树', '海西'],
+  '64': ['银川', '石嘴山', '吴忠', '固原', '中卫'],
+  '65': ['乌鲁木齐', '克拉玛依', '吐鲁番', '哈密', '昌吉', '博尔塔拉', '巴音郭楞', '阿克苏', '克孜勒苏', '喀什', '和田', '伊犁', '塔城', '阿勒泰', '石河子', '阿拉尔', '图木舒克', '五家渠'],
+};
+
+const CITY_ALIASES = {
+  版纳: '西双版纳',
+  巴州: '巴音郭楞',
+  博州: '博尔塔拉',
+  克州: '克孜勒苏',
+  兴安: '兴安盟',
+  锡盟: '锡林郭勒',
+  阿盟: '阿拉善',
+};
+
+const SHAANXI_GAS_NORTH = ['西安', '铜川', '宝鸡', '咸阳', '渭南', '延安', '榆林'];
+const SHAANXI_GAS_SOUTH = ['汉中', '安康', '商洛'];
+
+const NON_TRANSIENT_ERROR_CODES = new Set([
+  'invalid_province',
+  'unknown_city',
+  'ambiguous_city',
+  'province_city_conflict',
+  'province_mismatch',
+  'invalid_area_index',
+  'zone_city_required',
+  'ambiguous_zone',
+  'unmatched_zone',
+]);
+
+function normalizeCityKey(raw) {
+  let s = String(raw ?? '').trim().replace(/\s+/g, '');
+  if (!s) return '';
+  if (CITY_ALIASES[s]) return CITY_ALIASES[s];
+  s = s.replace(
+    /(特别行政区|壮族自治区|回族自治区|维吾尔自治区|自治区|藏族羌族自治州|哈萨克自治州|朝鲜族自治州|苗族侗族自治州|布依族苗族自治州|彝族自治州|白族自治州|傣族自治州|景颇族自治州|藏族自治州|蒙古族藏族自治州|蒙古自治州|柯尔克孜自治州|哈尼族彝族自治州|壮族苗族自治州|傈僳族自治州|土家族苗族自治州|自治州|地区|市)$/g,
+    '',
+  );
+  if (s === '海南州') return s;
+  if (s.endsWith('州') && s.length >= 3) {
+    s = s.slice(0, -1);
+  }
+  if (CITY_ALIASES[s]) return CITY_ALIASES[s];
+  return s;
+}
+
+const CITY_TO_PROVINCES = (() => {
+  const map = new Map();
+  const add = (key, pid) => {
+    if (!key) return;
+    if (!map.has(key)) map.set(key, new Set());
+    map.get(key).add(pid);
+  };
+  for (const [pid, cities] of Object.entries(PROVINCE_CITIES)) {
+    for (const city of cities) {
+      add(city, pid);
+      add(normalizeCityKey(city), pid);
+      if (city.endsWith('盟') && city.length >= 3) {
+        add(city.slice(0, -1), pid);
+      }
+    }
+  }
+  for (const [alias, canonical] of Object.entries(CITY_ALIASES)) {
+    const pids = map.get(canonical);
+    if (pids) {
+      for (const pid of pids) add(alias, pid);
+    }
+  }
+  return map;
+})();
+
+const QYJ_SLUGS = {
   '11': 'beijing', '12': 'tianjin', '13': 'hebei', '14': 'shanxi', '15': 'neimenggu',
   '21': 'liaoning', '22': 'jilin', '23': 'heilongjiang',
   '31': 'shanghai', '32': 'jiangsu', '33': 'zhejiang', '34': 'anhui', '35': 'fujian', '36': 'jiangxi', '37': 'shandong',
@@ -69,7 +173,7 @@ const KEY_MAP = {
   AIPAOE98: 'AIPAO_GAS_E98',
 };
 
-export const TARGET_FUELS = ['GAS_92', 'GAS_95', 'GAS_98', 'AIPAO98', 'CHAI_0'];
+export const TARGET_FUELS = ['GAS_92', 'GAS_95', 'GAS_98', 'E92', 'E95', 'AIPAO98', 'AIPAOE98', 'CHAI_0'];
 
 export const CALENDAR_2026 = [
   [1, 12], [1, 23], [2, 9], [2, 23], [3, 9], [3, 23], [4, 7], [4, 21],
@@ -98,7 +202,6 @@ const PALETTE = {
   blue: { light: '#2563EB', dark: '#60A5FA' },
   staleBg: { light: '#FEF3C7', dark: '#3D2B10' },
   staleFg: { light: '#B45309', dark: '#FBBF24' },
-  errBg: { light: '#FEE2E2', dark: '#451A1A' },
   errFg: { light: '#B91C1C', dark: '#F87171' },
 };
 
@@ -108,6 +211,12 @@ const FUEL_STYLES = [
   { key: 'p98', label: '98号', short: '98#', color: PALETTE.blue, hex: '#3B82F6' },
   { key: 'diesel', label: '柴油', short: '0#', color: PALETTE.teal, hex: '#30D158' },
 ];
+
+function makeTaggedError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
 
 function pad2(n) {
   return String(n).padStart(2, '0');
@@ -158,7 +267,7 @@ export function normalizeProvince(value) {
   if (!raw) return DEFAULT_PROVINCE;
   if (PROVINCES[raw]) return raw;
   const cleaned = raw.replace(/省|市|自治区|壮族|回族|维吾尔/g, '');
-  if (!cleaned) return DEFAULT_PROVINCE;
+  if (!cleaned) return '';
   const exact = Object.entries(PROVINCES).find(([, name]) => name === cleaned);
   if (exact) return exact[0];
   const partial = Object.entries(PROVINCES).find(
@@ -167,12 +276,158 @@ export function normalizeProvince(value) {
   return partial ? partial[0] : raw;
 }
 
-export function parseConfig(env = {}) {
+function lookupStrictProvinceCode(rawProvince) {
+  const raw = String(rawProvince ?? '').trim();
+  if (!raw) return '';
+  if (PROVINCES[raw]) return raw;
+  const cleaned = raw.replace(/省|市|自治区|壮族|回族|维吾尔/g, '');
+  if (!cleaned) return '';
+  const exact = Object.entries(PROVINCES).find(([, name]) => name === cleaned);
+  return exact ? exact[0] : '';
+}
+
+function extractCityDistrict(rawCity) {
+  const s = String(rawCity ?? '').trim().replace(/\s+/g, '');
+  if (!s) return { city: '', district: '' };
+  const m = s.match(/^(.{2,6}?)(?:市|州|地区|盟)(.{1,6}?)(?:区|县|市)?$/);
+  if (m && m[2]) {
+    return { city: normalizeCityKey(m[1]), district: m[2] };
+  }
+  return { city: normalizeCityKey(s), district: '' };
+}
+
+/**
+ * 严格解析 GAS_PROVINCE / GAS_CITY，防止省市冲突或仅填城市时错落到默认四川。
+ */
+export function resolveRegionConfig(env = {}) {
   const safeEnv = env && typeof env === 'object' ? env : {};
   const rawProvince = String(safeEnv.GAS_PROVINCE ?? '').trim();
-  const provinceCode = normalizeProvince(rawProvince || DEFAULT_PROVINCE);
   const rawCity = String(safeEnv.GAS_CITY ?? '').trim();
-  const cityName = rawCity || (provinceCode === DEFAULT_PROVINCE ? DEFAULT_CITY : '');
+
+  // 两者皆空：默认四川·成都
+  if (!rawProvince && !rawCity) {
+    return {
+      provinceCode: DEFAULT_PROVINCE,
+      provinceName: PROVINCES[DEFAULT_PROVINCE],
+      cityName: DEFAULT_CITY,
+      normalizedCity: DEFAULT_CITY,
+      configError: null,
+      configErrorCode: null,
+    };
+  }
+
+  // 仅填写 GAS_CITY：自动反查所属省份，禁止落回默认 51
+  if (!rawProvince && rawCity) {
+    const directProv = lookupStrictProvinceCode(rawCity);
+    if (directProv) {
+      return {
+        provinceCode: directProv,
+        provinceName: PROVINCES[directProv],
+        cityName: MUNICIPALITIES.has(directProv) ? PROVINCES[directProv] : '',
+        normalizedCity: MUNICIPALITIES.has(directProv) ? PROVINCES[directProv] : '',
+        configError: null,
+        configErrorCode: null,
+      };
+    }
+
+    const { city: parsedCity } = extractCityDistrict(rawCity);
+    const matches = Array.from(CITY_TO_PROVINCES.get(parsedCity) || []);
+    if (matches.length === 1) {
+      const code = matches[0];
+      return {
+        provinceCode: code,
+        provinceName: PROVINCES[code],
+        cityName: rawCity,
+        normalizedCity: parsedCity,
+        configError: null,
+        configErrorCode: null,
+      };
+    }
+    if (matches.length > 1) {
+      const names = matches.map((c) => PROVINCES[c] || c).join('、');
+      return {
+        provinceCode: '',
+        provinceName: '',
+        cityName: rawCity,
+        normalizedCity: parsedCity,
+        configErrorCode: 'ambiguous_city',
+        configError: `地区存在歧义：「${rawCity}」可能属于 ${names}，请同时填写 GAS_PROVINCE 明确省份。`,
+      };
+    }
+    return {
+      provinceCode: '',
+      provinceName: '',
+      cityName: rawCity,
+      normalizedCity: parsedCity,
+      configErrorCode: 'unknown_city',
+      configError: `未匹配到当地油价：无法识别城市「${rawCity}」所属省份，请同时填写 GAS_PROVINCE（如「浙江」或「33」）。`,
+    };
+  }
+
+  // 填写了 GAS_PROVINCE：必须有效，若同时填写 GAS_CITY 则校验省市是否冲突
+  const provCode = lookupStrictProvinceCode(rawProvince);
+  if (!provCode) {
+    return {
+      provinceCode: '',
+      provinceName: '',
+      cityName: rawCity,
+      normalizedCity: normalizeCityKey(rawCity),
+      configErrorCode: 'invalid_province',
+      configError: `省份配置无效：无法识别 GAS_PROVINCE「${rawProvince}」，请填写有效省份名或两位编码（如「浙江」或「33」）。`,
+    };
+  }
+
+  const provName = PROVINCES[provCode];
+  if (!rawCity) {
+    return {
+      provinceCode: provCode,
+      provinceName: provName,
+      cityName: MUNICIPALITIES.has(provCode) ? provName : '',
+      normalizedCity: MUNICIPALITIES.has(provCode) ? provName : '',
+      configError: null,
+      configErrorCode: null,
+    };
+  }
+
+  // 允许把 GAS_CITY 写成同省名本身
+  if (lookupStrictProvinceCode(rawCity) === provCode) {
+    return {
+      provinceCode: provCode,
+      provinceName: provName,
+      cityName: MUNICIPALITIES.has(provCode) ? provName : '',
+      normalizedCity: MUNICIPALITIES.has(provCode) ? provName : '',
+      configError: null,
+      configErrorCode: null,
+    };
+  }
+
+  const { city: parsedCity } = extractCityDistrict(rawCity);
+  const cityMatches = Array.from(CITY_TO_PROVINCES.get(parsedCity) || []);
+  if (cityMatches.length > 0 && !cityMatches.includes(provCode)) {
+    const belongNames = cityMatches.map((c) => PROVINCES[c] || c).join('、');
+    return {
+      provinceCode: '',
+      provinceName: provName,
+      cityName: rawCity,
+      normalizedCity: parsedCity,
+      configErrorCode: 'province_city_conflict',
+      configError: `省市冲突：「${rawCity}」属于${belongNames}，与 GAS_PROVINCE（${provName}）不一致，请修正配置。`,
+    };
+  }
+
+  return {
+    provinceCode: provCode,
+    provinceName: provName,
+    cityName: rawCity,
+    normalizedCity: parsedCity,
+    configError: null,
+    configErrorCode: null,
+  };
+}
+
+export function parseConfig(env = {}) {
+  const safeEnv = env && typeof env === 'object' ? env : {};
+  const region = resolveRegionConfig(safeEnv);
 
   const rawArea = String(safeEnv.GAS_AREA_INDEX ?? '').trim();
   let areaIndex = null;
@@ -197,8 +452,7 @@ export function parseConfig(env = {}) {
   const policy = String(safeEnv.GAS_POLICY ?? '').trim();
 
   return {
-    provinceCode,
-    cityName,
+    ...region,
     areaIndex,
     offsetScale,
     refreshMinutes,
@@ -208,8 +462,11 @@ export function parseConfig(env = {}) {
 }
 
 export function getRegionKey(config) {
-  const areaPart = config.areaIndex !== null ? `idx${config.areaIndex}` : (config.cityName || 'default');
-  return `${config.provinceCode}:${areaPart}`;
+  const prov = config.provinceCode || 'invalid';
+  const areaPart = config.areaIndex !== null
+    ? `idx${config.areaIndex}`
+    : (config.normalizedCity || 'province');
+  return `${prov}:${areaPart}`;
 }
 
 function getSyncConfig(ctx) {
@@ -309,7 +566,6 @@ function buildAdjustResult(targetMs, nowMs, source) {
 
 /**
  * 计算下一轮调价时间（UTC+8）。
- * 优先使用 2026 年发改委法定日历；若无未来条目（如进入 2027 年）且传入了 HTML 提取的真实日期，则使用之，否则返回「待更新」。
  */
 export function getNextAdjust(nowMs = Date.now(), parsedDateInfo = null) {
   const { year } = getUtc8Parts(nowMs);
@@ -392,53 +648,246 @@ export function parsePredictionHtml(html, nowMs = Date.now()) {
   return null;
 }
 
+function getZoneSearchTokens(normalizedCity) {
+  const tokens = new Set();
+  if (!normalizedCity) return [];
+  tokens.add(normalizedCity);
+  for (const [alias, canonical] of Object.entries(CITY_ALIASES)) {
+    if (canonical === normalizedCity) tokens.add(alias);
+    if (alias === normalizedCity) tokens.add(canonical);
+  }
+  return Array.from(tokens).filter(Boolean);
+}
+
+function areaTextMatchesToken(areaItem, token) {
+  if (!token) return false;
+  const check = areaItem?.areaCheck || {};
+  const haystack = [
+    check.AREA_NAME || '',
+    check.CITY_NAME || '',
+    check.AREA_DESC || '',
+    areaItem?.areaName || '',
+  ].join(' ');
+  return haystack.includes(token);
+}
+
+/**
+ * 严格校验中石化返回省份与多价区匹配结果。
+ * 绝不静默取 area[0]；无法唯一确认目标城市所属价区时抛出带 code 的明确错误。
+ */
+export function resolvePriceZone(current, config) {
+  const root = current?.data || current || {};
+  const area = Array.isArray(root.area) ? root.area : [];
+  const provName = config.provinceName || PROVINCES[config.provinceCode] || String(config.provinceCode);
+
+  const returnedProvinceId = root.provinceCheck?.PROVINCE_ID ?? area[0]?.areaCheck?.PROVINCE_ID;
+  if (returnedProvinceId !== undefined && returnedProvinceId !== null && String(returnedProvinceId).trim() !== '') {
+    if (Number(returnedProvinceId) !== Number(config.provinceCode)) {
+      throw makeTaggedError(
+        'province_mismatch',
+        `未匹配到当地油价：接口返回省份 ID(${returnedProvinceId}) 与目标省份 ${provName}(${config.provinceCode}) 不一致。`,
+      );
+    }
+  }
+
+  // 全省/全市统一油价
+  if (area.length === 0) {
+    if (!root.provinceData || typeof root.provinceData !== 'object') {
+      throw makeTaggedError(
+        'unmatched_zone',
+        `未匹配到当地油价：${provName}接口未返回有效的省级统一油价数据。`,
+      );
+    }
+    return {
+      matched: true,
+      unified: true,
+      areaIndex: -1,
+      dieselAreaIndex: -1,
+      zoneName: MUNICIPALITIES.has(String(config.provinceCode)) ? '全市统一价' : '全省统一价',
+      zoneDesc: String(root.provinceCheck?.AREA_DESC || ''),
+      areaId: root.provinceCheck?.AREA_ID ?? null,
+    };
+  }
+
+  // 显式指定 GAS_AREA_INDEX
+  if (config.areaIndex !== null && Number.isFinite(config.areaIndex)) {
+    if (config.areaIndex < 0 || config.areaIndex >= area.length) {
+      throw makeTaggedError(
+        'invalid_area_index',
+        `未匹配到当地油价：GAS_AREA_INDEX(${config.areaIndex}) 超出${provName}价区范围（0-${area.length - 1}）。`,
+      );
+    }
+    const check = area[config.areaIndex]?.areaCheck || {};
+    return {
+      matched: true,
+      unified: false,
+      areaIndex: config.areaIndex,
+      dieselAreaIndex: config.areaIndex,
+      zoneName: check.AREA_NAME || `价区${config.areaIndex}`,
+      zoneDesc: String(check.AREA_DESC || ''),
+      areaId: check.AREA_ID ?? null,
+    };
+  }
+
+  // 多价区必须提供 GAS_CITY 或 GAS_AREA_INDEX
+  if (!config.cityName) {
+    const zoneList = area.map((a, i) => `${i}:${a?.areaCheck?.AREA_NAME || '未命名'}`).join('、');
+    throw makeTaggedError(
+      'zone_city_required',
+      `未匹配到当地油价：${provName}存在多个价区（${zoneList}），请填写 GAS_CITY 或 GAS_AREA_INDEX。`,
+    );
+  }
+
+  const { city: parsedCity, district } = extractCityDistrict(config.cityName);
+  const cityKey = parsedCity || config.normalizedCity || normalizeCityKey(config.cityName);
+
+  // 陕西（61）：汽油与柴油分表（4 条记录）
+  if (String(config.provinceCode) === '61') {
+    const isNorth = SHAANXI_GAS_NORTH.includes(cityKey);
+    const isSouth = SHAANXI_GAS_SOUTH.includes(cityKey);
+    if (!isNorth && !isSouth) {
+      throw makeTaggedError(
+        'unmatched_zone',
+        `未匹配到当地油价：无法确认陕西「${config.cityName}」所属汽油价区，请填写正确地市名或 GAS_AREA_INDEX。`,
+      );
+    }
+    const gasIdx = area.findIndex((a) => {
+      const name = String(a?.areaCheck?.AREA_NAME || '');
+      return isNorth ? name.includes('中北部') : name.includes('陕南');
+    });
+    const dieselIdx = area.findIndex((a) => {
+      const name = String(a?.areaCheck?.AREA_NAME || '');
+      return cityKey === '西安' ? name.includes('西安绕城') : name.includes('其他地区');
+    });
+    if (gasIdx < 0) {
+      throw makeTaggedError(
+        'unmatched_zone',
+        `未匹配到当地油价：陕西接口结构变化，未找到「${config.cityName}」对应汽油价区。`,
+      );
+    }
+    const gasName = area[gasIdx]?.areaCheck?.AREA_NAME || '';
+    const dieselName = dieselIdx >= 0 ? (area[dieselIdx]?.areaCheck?.AREA_NAME || '') : '';
+    return {
+      matched: true,
+      unified: false,
+      areaIndex: gasIdx,
+      dieselAreaIndex: dieselIdx >= 0 ? dieselIdx : gasIdx,
+      zoneName: dieselName ? `${gasName} / ${dieselName}` : gasName,
+      zoneDesc: '',
+      areaId: area[gasIdx]?.areaCheck?.AREA_ID ?? null,
+    };
+  }
+
+  // 若用户传入了更具体的区县（如「贵阳市云岩区」），优先用区县匹配
+  if (district) {
+    const districtMatches = area
+      .map((item, idx) => ({ item, idx }))
+      .filter(({ item }) => areaTextMatchesToken(item, district));
+    if (districtMatches.length === 1) {
+      const m = districtMatches[0];
+      const check = m.item?.areaCheck || {};
+      return {
+        matched: true,
+        unified: false,
+        areaIndex: m.idx,
+        dieselAreaIndex: m.idx,
+        zoneName: check.AREA_NAME || `价区${m.idx}`,
+        zoneDesc: String(check.AREA_DESC || ''),
+        areaId: check.AREA_ID ?? null,
+      };
+    }
+  }
+
+  // 通用多价区检索 AREA_NAME / CITY_NAME / AREA_DESC
+  const tokens = getZoneSearchTokens(cityKey);
+  const matches = area
+    .map((item, idx) => ({ item, idx }))
+    .filter(({ item }) => tokens.some((tok) => areaTextMatchesToken(item, tok)));
+
+  if (matches.length === 1) {
+    const m = matches[0];
+    const check = m.item?.areaCheck || {};
+    return {
+      matched: true,
+      unified: false,
+      areaIndex: m.idx,
+      dieselAreaIndex: m.idx,
+      zoneName: check.AREA_NAME || `价区${m.idx}`,
+      zoneDesc: String(check.AREA_DESC || ''),
+      areaId: check.AREA_ID ?? null,
+    };
+  }
+
+  if (matches.length > 1) {
+    const names = matches.map((m) => `${m.idx}:${m.item?.areaCheck?.AREA_NAME || '未命名'}`).join('、');
+    throw makeTaggedError(
+      'ambiguous_zone',
+      `未匹配到当地油价：${provName}「${config.cityName}」同时命中多个价区（${names}），请填写具体区县或设置 GAS_AREA_INDEX。`,
+    );
+  }
+
+  // 四川（51）特例：中石化仅在二价区 AREA_DESC 写明「含凉山州、攀枝花」，一价区 AREA_DESC 为空；
+  // 仅当目标确属四川地市且未命中二价区时，才确认归属一价区。
+  if (String(config.provinceCode) === '51' && area.length >= 2) {
+    const zone1 = area[0]?.areaCheck || {};
+    const zone2 = area[1]?.areaCheck || {};
+    const isSichuanCity = (PROVINCE_CITIES['51'] || []).includes(cityKey);
+    if (
+      isSichuanCity
+      && String(zone1.AREA_NAME || '').includes('一价区')
+      && !String(zone1.AREA_DESC || '').trim()
+      && /凉山|攀枝花/.test(String(zone2.AREA_DESC || ''))
+      && cityKey !== '凉山'
+      && cityKey !== '攀枝花'
+    ) {
+      return {
+        matched: true,
+        unified: false,
+        areaIndex: 0,
+        dieselAreaIndex: 0,
+        zoneName: zone1.AREA_NAME || '一价区',
+        zoneDesc: '除凉山州、攀枝花外四川地市',
+        areaId: zone1.AREA_ID ?? null,
+      };
+    }
+  }
+
+  const available = area.map((a, i) => `${i}:${a?.areaCheck?.AREA_NAME || '未命名'}`).join('、');
+  throw makeTaggedError(
+    'unmatched_zone',
+    `未匹配到当地油价：${provName}多价区（${available}）中无法确认「${config.cityName}」所属价区，请核对地区或手动设置 GAS_AREA_INDEX。`,
+  );
+}
+
+/**
+ * 保留向后兼容的索引解析函数（严格模式优先走 resolvePriceZone）。
+ */
 export function resolveAreaIndex(current, cityName, explicitIndex = null) {
   if (explicitIndex !== null && Number.isFinite(explicitIndex) && explicitIndex >= 0) {
     return explicitIndex;
   }
   const area = (current?.data || current)?.area || [];
   if (!area.length || !cityName) return 0;
-  const target = String(cityName).trim();
-  const idx = area.findIndex((a) => {
-    const name = a?.areaCheck?.AREA_NAME
-      || a?.areaCheck?.CITY_NAME
-      || a?.areaCheck?.PROVINCE_NAME
-      || a?.areaName
-      || '';
-    return name && (name.includes(target) || target.includes(name));
+  const provId = (current?.data || current)?.provinceCheck?.PROVINCE_ID ?? area[0]?.areaCheck?.PROVINCE_ID;
+  const zone = resolvePriceZone(current, {
+    provinceCode: provId != null ? String(provId) : '',
+    provinceName: area[0]?.areaCheck?.PROVINCE_NAME || '',
+    cityName,
+    normalizedCity: normalizeCityKey(cityName),
+    areaIndex: explicitIndex,
   });
-  return idx >= 0 ? idx : 0;
+  return zone.areaIndex >= 0 ? zone.areaIndex : 0;
 }
 
-export function extractItems(current, history, provinceCode, areaIndex = 0, targetKeys = TARGET_FUELS, offsetScale = 1) {
-  const root = current?.data || current || {};
-  let provinceCheck = root.provinceCheck || {};
-  let provinceData = root.provinceData || {};
-  const area = Array.isArray(root.area) ? root.area : [];
-  let areaName = '';
-
-  if (area.length > 0) {
-    const idx = Math.max(0, Math.min(area.length - 1, areaIndex));
-    provinceCheck = area[idx]?.areaCheck || {};
-    provinceData = area[idx]?.areaData || {};
-    areaName = provinceCheck.AREA_NAME || provinceCheck.CITY_NAME || area[idx]?.areaName || '';
-  }
-
-  const histRoot = history?.data || {};
-  const histArea = Array.isArray(histRoot.area) ? histRoot.area : [];
-  const rawHistory = (histArea.length > 0
-    ? histArea[Math.max(0, Math.min(histArea.length - 1, areaIndex))]?.areaData
-    : histRoot.provinceData) || [];
-  const historyData = Array.isArray(rawHistory) ? rawHistory.slice().reverse() : [];
-
+function readFuelsFromSource(sourceCheck, sourceData, historyData, targetKeys, offsetScale) {
   const items = [];
   for (const [rawKey, name] of NAMES) {
     if (!targetKeys.includes(rawKey)) continue;
-    if (provinceCheck?.[rawKey] === 'Y') {
+    if (sourceCheck?.[rawKey] === 'Y') {
       const key = KEY_MAP[rawKey] || rawKey;
-      const rawPrice = provinceData?.[key];
+      const rawPrice = sourceData?.[key];
       const price = toFiniteNumber(rawPrice, null);
-      const rawOffset = Number(provinceData?.[`${key}_STATUS`] ?? 0);
+      const rawOffset = Number(sourceData?.[`${key}_STATUS`] ?? 0);
       const offset = Number.isFinite(rawOffset) ? rawOffset * offsetScale : 0;
       const series = historyData
         .map((it) => Number(it?.[key]))
@@ -455,10 +904,59 @@ export function extractItems(current, history, provinceCode, areaIndex = 0, targ
       });
     }
   }
+  return items;
+}
+
+export function extractItems(current, history, provinceCode, zoneOrIndex = 0, targetKeys = TARGET_FUELS, offsetScale = 1) {
+  const root = current?.data || current || {};
+  const area = Array.isArray(root.area) ? root.area : [];
+  const histRoot = history?.data || {};
+  const histArea = Array.isArray(histRoot.area) ? histRoot.area : [];
+
+  const isZoneObj = zoneOrIndex && typeof zoneOrIndex === 'object';
+  const unified = isZoneObj ? Boolean(zoneOrIndex.unified) : area.length === 0;
+  const areaIndex = isZoneObj ? zoneOrIndex.areaIndex : zoneOrIndex;
+  const dieselAreaIndex = isZoneObj && Number.isFinite(zoneOrIndex.dieselAreaIndex)
+    ? zoneOrIndex.dieselAreaIndex
+    : areaIndex;
+
+  let provinceCheck = root.provinceCheck || {};
+  let provinceData = root.provinceData || {};
+  let areaName = '';
+  let startDate = '';
+
+  if (!unified && area.length > 0) {
+    const idx = Math.max(0, Math.min(area.length - 1, areaIndex));
+    provinceCheck = area[idx]?.areaCheck || {};
+    provinceData = area[idx]?.areaData || {};
+    areaName = provinceCheck.AREA_NAME || provinceCheck.CITY_NAME || area[idx]?.areaName || '';
+  }
+  startDate = String(provinceData?.START_DATE || '');
+
+  const rawHistory = (!unified && histArea.length > 0
+    ? histArea[Math.max(0, Math.min(histArea.length - 1, areaIndex))]?.areaData
+    : histRoot.provinceData) || [];
+  const historyData = Array.isArray(rawHistory) ? rawHistory.slice().reverse() : [];
+
+  let items = readFuelsFromSource(provinceCheck, provinceData, historyData, targetKeys, offsetScale);
+
+  // 陕西等汽油/柴油分价区省份：从匹配到的柴油价区补充柴油数据
+  if (!unified && dieselAreaIndex !== areaIndex && area[dieselAreaIndex]) {
+    const dCheck = area[dieselAreaIndex]?.areaCheck || {};
+    const dData = area[dieselAreaIndex]?.areaData || {};
+    const rawDieselHist = histArea[dieselAreaIndex]?.areaData || [];
+    const dieselHistoryData = Array.isArray(rawDieselHist) ? rawDieselHist.slice().reverse() : [];
+    const dieselKeys = targetKeys.filter((k) => k.startsWith('CHAI_'));
+    const dieselItems = readFuelsFromSource(dCheck, dData, dieselHistoryData, dieselKeys, offsetScale);
+    if (dieselItems.length > 0) {
+      items = items.filter((it) => !it.rawKey.startsWith('CHAI_')).concat(dieselItems);
+    }
+  }
 
   return {
     provinceName: provinceCheck?.PROVINCE_NAME || PROVINCES[provinceCode] || String(provinceCode),
     areaName,
+    startDate,
     items,
   };
 }
@@ -471,15 +969,17 @@ function summarizeFuels(payload) {
   const pick = (item) => {
     if (!item) return null;
     return {
+      rawKey: item.rawKey,
+      name: item.name,
       price: item.price !== null && Number.isFinite(Number(item.price)) ? Number(item.price) : null,
       offset: Number.isFinite(Number(item.offset)) ? Number(item.offset) : 0,
       series: Array.isArray(item.series) ? item.series.map(Number).filter(Number.isFinite).slice(-12) : [],
     };
   };
   return {
-    p92: pick(byKey.GAS_92),
-    p95: pick(byKey.GAS_95),
-    p98: pick(byKey.GAS_98 || byKey.AIPAO98),
+    p92: pick(byKey.GAS_92 || byKey.E92),
+    p95: pick(byKey.GAS_95 || byKey.E95),
+    p98: pick(byKey.GAS_98 || byKey.AIPAO98 || byKey.AIPAOE98),
     diesel: pick(byKey.CHAI_0),
   };
 }
@@ -669,7 +1169,13 @@ function sanitizeSnapshot(raw) {
     provinceCode: String(raw.provinceCode || ''),
     provinceName: String(raw.provinceName || ''),
     areaName: String(raw.areaName || ''),
+    zoneName: String(raw.zoneName || ''),
+    zoneDesc: String(raw.zoneDesc || ''),
+    unified: Boolean(raw.unified),
+    areaId: raw.areaId ?? null,
     regionLabel: String(raw.regionLabel || ''),
+    startDate: String(raw.startDate || ''),
+    source: String(raw.source || 'sinopec'),
     fuels: raw.fuels,
     prediction: raw.prediction || null,
     adjustDateInfo: raw.adjustDateInfo || null,
@@ -677,12 +1183,17 @@ function sanitizeSnapshot(raw) {
   };
 }
 
-async function readCacheEntry(ctx, regionKey) {
+async function readCacheEntry(ctx, regionKey, expectedProvinceCode) {
   const store = await readStorageJson(ctx, CACHE_KEY);
   if (!store || typeof store !== 'object' || store.v !== CACHE_SCHEMA_VERSION || !store.m) {
     return null;
   }
-  return sanitizeSnapshot(store.m[regionKey]);
+  const entry = sanitizeSnapshot(store.m[regionKey]);
+  if (!entry) return null;
+  if (entry.regionKey !== regionKey || String(entry.provinceCode) !== String(expectedProvinceCode)) {
+    return null;
+  }
+  return entry;
 }
 
 async function writeCacheEntry(ctx, regionKey, snapshot) {
@@ -776,7 +1287,7 @@ export async function pushRemoteCache(ctx, snapshot, nowMs = Date.now()) {
   }
 }
 
-export async function pullRemoteCache(ctx, regionKey) {
+export async function pullRemoteCache(ctx, regionKey, expectedProvinceCode = '') {
   const syncCfg = getSyncConfig(ctx);
   if (!syncCfg || !ctx?.http || typeof ctx.http.get !== 'function') {
     return { used: false, unauthorized: false, reason: 'unconfigured' };
@@ -810,8 +1321,11 @@ export async function pullRemoteCache(ctx, regionKey) {
       return { used: false, unauthorized: false, reason: 'invalid_snapshot' };
     }
     const remoteEntry = sanitizeSnapshot(payload.regions?.[regionKey]);
-    if (!remoteEntry) {
+    if (!remoteEntry || remoteEntry.regionKey !== regionKey) {
       return { used: false, unauthorized: false, reason: 'region_not_found' };
+    }
+    if (expectedProvinceCode && String(remoteEntry.provinceCode) !== String(expectedProvinceCode)) {
+      return { used: false, unauthorized: false, reason: 'province_mismatch' };
     }
     await writeCacheEntry(ctx, regionKey, remoteEntry);
     await writeSyncStatus(ctx, 'synced');
@@ -822,17 +1336,28 @@ export async function pullRemoteCache(ctx, regionKey) {
 }
 
 export async function loadGasPrice(ctx, config = parseConfig(), nowMs = Date.now()) {
-  const regionKey = getRegionKey(config);
   const syncConfigured = Boolean(getSyncConfig(ctx));
-  const ttlMs = config.refreshMinutes * 60 * 1000;
-
   const attachSync = async (result) => ({
     ...result,
     syncConfigured,
     syncStatus: syncConfigured ? ((await readSyncStatus(ctx)) || 'ready') : 'disabled',
   });
 
-  const cached = await readCacheEntry(ctx, regionKey);
+  // 配置错误（省市冲突 / 未知城市 / 歧义 / 无效省份）直接报错，绝不发起错误请求或读旧缓存
+  if (config.configError) {
+    return attachSync({
+      status: 'error',
+      errorCode: config.configErrorCode || 'invalid_config',
+      stale: false,
+      error: config.configError,
+      data: null,
+      refreshAfterMs: nowMs + FALLBACK_RETRY_MINUTES * 60 * 1000,
+    });
+  }
+
+  const regionKey = getRegionKey(config);
+  const ttlMs = config.refreshMinutes * 60 * 1000;
+  const cached = await readCacheEntry(ctx, regionKey, config.provinceCode);
   if (cached && nowMs - cached.fetchedAt < ttlMs && cached.fetchedAt <= nowMs + 5 * 60 * 1000) {
     return attachSync({
       status: 'cache_fresh',
@@ -845,24 +1370,24 @@ export async function loadGasPrice(ctx, config = parseConfig(), nowMs = Date.now
 
   try {
     const { current, history } = await fetchSinopecData(ctx, config);
-    const areaIndex = resolveAreaIndex(current, config.cityName, config.areaIndex);
+    const zone = resolvePriceZone(current, config);
     const payload = extractItems(
       current,
       history,
       config.provinceCode,
-      areaIndex,
+      zone,
       TARGET_FUELS,
       config.offsetScale,
     );
     const fuels = summarizeFuels(payload);
     if (!hasAnyPrice(fuels)) {
-      throw new Error('接口未返回有效油价数据');
+      throw makeTaggedError('unmatched_zone', '未匹配到当地油价：目标价区未返回有效油品价格。');
     }
 
     const regionLabel = config.widgetTitle
       || config.cityName
       || payload.provinceName
-      || payload.areaName
+      || zone.zoneName
       || '全国';
 
     let prediction = null;
@@ -884,10 +1409,16 @@ export async function loadGasPrice(ctx, config = parseConfig(), nowMs = Date.now
 
     const snapshot = {
       regionKey,
-      provinceCode: config.provinceCode,
+      provinceCode: String(config.provinceCode),
       provinceName: payload.provinceName,
       areaName: payload.areaName,
+      zoneName: zone.zoneName,
+      zoneDesc: zone.zoneDesc,
+      unified: zone.unified,
+      areaId: zone.areaId,
       regionLabel,
+      startDate: payload.startDate,
+      source: 'sinopec',
       fuels,
       prediction,
       adjustDateInfo,
@@ -907,7 +1438,19 @@ export async function loadGasPrice(ctx, config = parseConfig(), nowMs = Date.now
       refreshAfterMs: nowMs + ttlMs,
     });
   } catch (error) {
+    const code = error?.code || '';
     const message = error?.message || String(error);
+    // 地区/价区不匹配属于确定性错误：禁止回退到任何缓存数据
+    if (NON_TRANSIENT_ERROR_CODES.has(code)) {
+      return attachSync({
+        status: 'error',
+        errorCode: code,
+        stale: false,
+        error: message,
+        data: null,
+        refreshAfterMs: nowMs + FALLBACK_RETRY_MINUTES * 60 * 1000,
+      });
+    }
     if (cached) {
       return attachSync({
         status: 'cache_stale',
@@ -919,6 +1462,7 @@ export async function loadGasPrice(ctx, config = parseConfig(), nowMs = Date.now
     }
     return attachSync({
       status: 'error',
+      errorCode: code || 'fetch_error',
       stale: false,
       error: message,
       data: null,
@@ -988,6 +1532,14 @@ function buildDisplayTitle(data, config) {
   if (config.widgetTitle) return config.widgetTitle;
   const region = config.cityName || data?.provinceName || data?.regionLabel || PROVINCES[config.provinceCode] || '全国';
   return region.endsWith('油价') ? region : `${region}油价`;
+}
+
+function buildErrorTitle(result, config) {
+  if (result.errorCode === 'province_city_conflict') return '地区配置冲突';
+  if (result.errorCode === 'invalid_province' || result.errorCode === 'ambiguous_city') return '地区配置有误';
+  if (NON_TRANSIENT_ERROR_CODES.has(result.errorCode)) return '未匹配到当地油价';
+  const region = config.widgetTitle || config.cityName || PROVINCES[config.provinceCode] || '全国';
+  return `${region.endsWith('油价') ? region : `${region}油价`}加载失败`;
 }
 
 function buildCardItems(data) {
@@ -1064,7 +1616,7 @@ function renderAccessoryInline(result, config) {
     return {
       type: 'widget',
       refreshAfter: new Date(result.refreshAfterMs).toISOString(),
-      children: [mkText('油价加载失败', 12, 'medium', PALETTE.main, { maxLines: 1 })],
+      children: [mkText(buildErrorTitle(result, config), 12, 'medium', PALETTE.main, { maxLines: 1 })],
     };
   }
   const region = config.widgetTitle || config.cityName || result.data.provinceName || result.data.regionLabel || PROVINCES[config.provinceCode] || '油价';
@@ -1106,9 +1658,8 @@ function renderAccessoryRectangular(result, config, nextAdjust) {
       refreshAfter: new Date(result.refreshAfterMs).toISOString(),
       children: [
         mkCol([
-          mkRow([mkIcon('fuelpump.fill', PALETTE.main, 12), mkText('全国油价', 12, 'bold', PALETTE.main, { maxLines: 1 })], 4),
-          mkText('数据暂不可用', 11, 'medium', PALETTE.main, { opacity: 0.72, maxLines: 1 }),
-          mkText('稍后自动重试', 10, 'medium', PALETTE.main, { opacity: 0.5, maxLines: 1 }),
+          mkRow([mkIcon('fuelpump.fill', PALETTE.main, 12), mkText(buildErrorTitle(result, config), 11, 'bold', PALETTE.main, { maxLines: 1 })], 4),
+          mkText(result.error || '数据暂不可用', 10, 'medium', PALETTE.main, { opacity: 0.72, maxLines: 2 }),
         ], 2, { alignItems: 'start' }),
       ],
     };
@@ -1144,7 +1695,6 @@ function renderAccessoryRectangular(result, config, nextAdjust) {
 }
 
 function renderErrorWidget(result, config) {
-  const title = config.widgetTitle || `${config.cityName || PROVINCES[config.provinceCode] || '全国'}油价`;
   return {
     type: 'widget',
     padding: 16,
@@ -1154,11 +1704,19 @@ function renderErrorWidget(result, config) {
     children: [
       mkRow([
         mkIcon('fuelpump.circle.fill', PALETTE.errFg, 16),
-        mkText(`${title}加载失败`, 14, 'heavy', PALETTE.main, { maxLines: 1 }),
+        mkText(buildErrorTitle(result, config), 14, 'heavy', PALETTE.main, { maxLines: 1 }),
       ], 6),
       mkText(result.error || '网络连接异常，请稍后重试', 11, 'medium', PALETTE.secondary, { maxLines: 3 }),
       { type: 'spacer' },
-      mkText(`将于 ${FALLBACK_RETRY_MINUTES} 分钟后自动重试`, 10, 'medium', PALETTE.muted, { maxLines: 1 }),
+      mkText(
+        NON_TRANSIENT_ERROR_CODES.has(result.errorCode)
+          ? '请检查 GAS_PROVINCE / GAS_CITY / GAS_AREA_INDEX 配置'
+          : `将于 ${FALLBACK_RETRY_MINUTES} 分钟后自动重试`,
+        10,
+        'medium',
+        PALETTE.muted,
+        { maxLines: 1, minScale: 0.85 },
+      ),
     ],
   };
 }

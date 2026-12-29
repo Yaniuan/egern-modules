@@ -7,16 +7,14 @@ icon: fuelpump.circle
 
 env_schema:
   GAS_PROVINCE:
-    name: 省份名称或编码
-    description: 填写省份名称（如「四川」「北京」「广东」「陕西」）或两位行政区编码（如「51」「11」「44」「61」），默认 51（四川）。
-    default_value: "51"
+    name: 省份名称或编码（可选）
+    description: 填写省份名称（如「浙江」「四川」「北京」「陕西」）或两位行政区编码（如「33」「51」「11」「61」）。留空且填写 GAS_CITY 时会自动识别所属省份；两者均留空时默认「四川·成都」。
   GAS_CITY:
-    name: 城市或地区名称
-    description: 用于在存在多个价区时自动匹配地区（如「成都」「重庆」），也作为小组件默认显示地区名，默认「成都」。
-    default_value: "成都"
+    name: 城市或地区名称（可选）
+    description: 填写城市或地区（如「金华」「成都」「攀枝花」「大理」），用于自动识别省份与多价区匹配并作为小组件标题；仅填写本项即可自动定位唯一所属省份。
   GAS_AREA_INDEX:
     name: 多区域索引（可选）
-    description: 当目标省份存在多个价区且自动匹配不准确时，填写非负整数索引手动指定价区；留空时按 GAS_CITY 自动匹配。
+    description: 当目标省份存在多个价区且无法仅凭城市名唯一确认（如青海价区无地区说明或贵阳跨价区）时，填写非负整数索引手动指定价区；留空时严格按 GAS_CITY 匹配，不盲取首条数据。
   GAS_OFFSET_SCALE:
     name: 涨跌幅系数缩放
     description: 涨跌幅换算缩放系数（默认 1，通常无需修改）。
@@ -42,7 +40,7 @@ env_schema:
 scriptings:
   - generic:
       name: gas-price
-      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/gas-price/gas-price.js?v=20261230-2
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/gas-price/gas-price.js?v=20261230-3
       update_interval: 86400
       timeout: 20
 

@@ -909,29 +909,35 @@ test('renderWidget aligns codes, mean pills, extreme pills, and Menlo rate colum
   assert.match(collectNodeText(degraded).join(' '), /均 --/);
   assert.match(collectNodeText(degraded).join(' '), /近14日历史不足/);
 
-  // systemLarge & systemExtraLarge: uniform 5-child rows and uniform rate font sizes
+  // systemLarge & systemExtraLarge: 2-line range blocks showing N-day min/avg/max and uncluttered rate line
   for (const family of ['systemLarge', 'systemExtraLarge']) {
     const large = renderWidget(result, cfg, family, extremeMap);
     assertValidWidgetDsl(large);
     const largeText = collectNodeText(large).join(' ');
+    assert.match(largeText, /近14日/);
+    assert.match(largeText, /低 /);
     assert.match(largeText, /均 6\.6800/);
     assert.match(largeText, /均 0\.8600/);
     assert.match(largeText, /近14日新高/);
     assert.match(largeText, /近14日新低/);
     assert.match(largeText, /均 7\.2134/);
     assert.match(largeText, /均     --/);
-    const lRows = large.children[1].children;
-    const lRateSizes = lRows.map((r) => r.children[4].font.size);
+    assert.match(largeText, /高 /);
+    const lBlocks = large.children[1].children;
+    assert.equal(lBlocks.length, 4);
+    const lRateSizes = lBlocks.map((b) => b.children[0].children.at(-1).font.size);
     assert.ok(lRateSizes.every((s) => s === lRateSizes[0]));
-    for (const r of lRows) {
-      assert.equal(r.children[4].font.family, 'Menlo');
-      assert.equal(r.children[4].textAlign, 'right');
-      assert.equal(r.children[4].minScale, 0.9);
-      const bg = r.children[2];
-      if (bg.children.length === 2) {
-        assert.equal(bg.children[0].children[0].font.size, bg.children[1].children[0].font.size);
-        assert.deepEqual(bg.children[0].padding, bg.children[1].padding);
-      }
+    for (const b of lBlocks) {
+      assert.equal(b.direction, 'column');
+      assert.equal(b.children.length, 2);
+      const top = b.children[0];
+      const range = b.children[1];
+      assert.equal(top.children.at(-1).font.family, 'Menlo');
+      assert.equal(top.children.at(-1).textAlign, 'right');
+      assert.equal(top.children.at(-1).minScale, 0.88);
+      assert.equal(range.children[0].text, '近14日');
+      assert.equal(range.children[2].font.family, 'Menlo');
+      assert.equal(range.children[2].textAlign, 'right');
     }
   }
 
@@ -956,6 +962,79 @@ test('renderWidget aligns codes, mean pills, extreme pills, and Menlo rate colum
   assert.match(smallText, /均7\.2134/);
   assert.match(smallText, /均    --/);
   assert.match(smallText, /显示 4\/5 种/);
+
+  // Multi-window range checks (7 / 14 / 30 / 90 days) for inclusive windowMin/windowMax & dates
+  const makeDailySeries = (endDate, totalDays, fn) => {
+    const out = [];
+    for (let i = totalDays - 1; i >= 0; i -= 1) {
+      const date = shiftIsoDate(endDate, -i);
+      out.push({ date, rates: { USD: fn(i) } });
+    }
+    return out;
+  };
+  const endDate = '2026-12-30';
+  // i = days ago (0 = today). Plant extreme spikes outside 7d/30d windows to confirm exact boundary filtering.
+  const series90 = makeDailySeries(endDate, 100, (daysAgo) => {
+    if (daysAgo === 0) return 1 / 7.10; // current breaks 7d & 30d high
+    if (daysAgo === 3) return 1 / 6.50; // inside 7d/14d/30d/90d
+    if (daysAgo === 10) return 1 / 6.20; // inside 14d/30d/90d, outside 7d
+    if (daysAgo === 29) return 1 / 6.90; // exact start of 30d window
+    if (daysAgo === 30) return 1 / 9.99; // JUST outside 30d window!
+    if (daysAgo === 60) return 1 / 5.50; // inside 90d only
+    if (daysAgo === 90) return 1 / 8.88; // JUST outside 90d window!
+    return 1 / 6.70;
+  });
+  const e7 = evaluateCurrencyExtreme({ code: 'USD', displayMode: 'to_base', lookbackDays: 7, series: series90, source: 'local' });
+  assert.equal(e7.windowStartDate, '2026-12-24');
+  assert.ok(Math.abs(e7.windowMin - 6.50) < 1e-10);
+  assert.ok(Math.abs(e7.windowMax - 7.10) < 1e-10);
+  assert.equal(e7.windowMaxDate, endDate);
+  assert.equal(e7.windowMinDate, '2026-12-27');
+
+  const e30 = evaluateCurrencyExtreme({ code: 'USD', displayMode: 'to_base', lookbackDays: 30, series: series90, source: 'local' });
+  assert.equal(e30.windowStartDate, '2026-12-01');
+  assert.ok(Math.abs(e30.windowMin - 6.20) < 1e-10);
+  assert.ok(Math.abs(e30.windowMax - 7.10) < 1e-10); // excludes day-30 spike (9.99)
+  assert.equal(e30.windowMaxDate, endDate);
+
+  const e90 = evaluateCurrencyExtreme({ code: 'USD', displayMode: 'to_base', lookbackDays: 90, series: series90, source: 'local' });
+  assert.equal(e90.windowStartDate, '2026-10-02');
+  assert.ok(Math.abs(e90.windowMin - 5.50) < 1e-10);
+  assert.ok(Math.abs(e90.windowMax - 9.99) < 1e-10); // includes day-30 (9.99), excludes day-90 (8.88)
+
+  // from_base direction inverts min/max properly
+  const e30FromBase = evaluateCurrencyExtreme({ code: 'USD', displayMode: 'from_base', lookbackDays: 30, series: series90, source: 'local' });
+  assert.ok(Math.abs(e30FromBase.windowMin - (1 / 7.10)) < 1e-10);
+  assert.ok(Math.abs(e30FromBase.windowMax - (1 / 6.20)) < 1e-10);
+
+  // systemLarge renders configured 30d range cleanly for 5 currencies
+  const cfg30 = parseConfig({ BASE_CURRENCY: 'CNY', CURRENCIES: 'USD,HKD,EUR,JPY,GBP', ALERT_LOOKBACK_DAYS: '30' });
+  const w30 = renderWidget(res5, cfg30, 'systemLarge', {
+    USD: e30,
+    HKD: { status: 'low', lookbackDays: 30, windowAverage: 0.8531, windowMin: 0.848, windowMax: 0.861, currentDate: endDate, source: 'frankfurter' },
+    EUR: { status: 'normal', lookbackDays: 30, windowAverage: 7.2043, windowMin: 7.1425, windowMax: 7.289, source: 'frankfurter' },
+    JPY: { status: 'unknown', lookbackDays: 30, windowAverage: null, windowMin: null, windowMax: null, source: 'frankfurter' },
+    GBP: { status: 'normal', lookbackDays: 30, windowAverage: 8.6198, windowMin: 8.5442, windowMax: 8.712, source: 'frankfurter' },
+  });
+  assertValidWidgetDsl(w30);
+  const w30Text = collectNodeText(w30).join(' ');
+  assert.match(w30Text, /近30日区间/);
+  assert.match(w30Text, /低 6\.2000 · 均 /);
+  assert.match(w30Text, /高 7\.1000/);
+  assert.match(w30Text, /低     -- · 均     -- · 高     --/);
+
+  // 8 and 12 currencies remain valid in systemLarge (<=10 uses 2-line unified card, >10 uses compact 1-line)
+  const cfg8 = parseConfig({ BASE_CURRENCY: 'CNY', CURRENCIES: 'USD,HKD,EUR,JPY,GBP,AUD,CAD,CHF', ALERT_LOOKBACK_DAYS: '30' });
+  const w8 = renderWidget({ ...result, rates: Object.fromEntries(cfg8.currencies.map((c) => [c, 0.15])) }, cfg8, 'systemLarge', { USD: e30 });
+  assertValidWidgetDsl(w8);
+  assert.equal(w8.children[1].children.length, 8);
+  assert.equal(w8.children[1].children[0].direction, 'column');
+
+  const cfg12 = parseConfig({ BASE_CURRENCY: 'CNY', CURRENCIES: 'USD,HKD,EUR,JPY,GBP,AUD,CAD,CHF,SGD,NZD,KRW,THB', ALERT_LOOKBACK_DAYS: '30' });
+  const w12 = renderWidget({ ...result, rates: Object.fromEntries(cfg12.currencies.map((c) => [c, 0.15])) }, cfg12, 'systemLarge', { USD: e30 });
+  assertValidWidgetDsl(w12);
+  assert.equal(w12.children[1].children.length, 12);
+  assert.equal(w12.children[1].children[0].direction, 'row');
 
   // systemMedium 2-column grid (9 currencies caps at 8 stacked 2-line cells)
   const cfg9 = parseConfig({

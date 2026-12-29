@@ -669,6 +669,10 @@ export function evaluateCurrencyExtreme({
     prevMaxDate: '',
     prevMin: null,
     prevMinDate: '',
+    windowMax: null,
+    windowMaxDate: '',
+    windowMin: null,
+    windowMinDate: '',
     windowAverage: null,
     windowStartDate: '',
     earliestDate: '',
@@ -747,6 +751,10 @@ export function evaluateCurrencyExtreme({
   }
 
   const windowPoints = [...baselinePoints, current];
+  let windowMax = prevMax;
+  let windowMin = prevMin;
+  if (current.value > windowMax.value) windowMax = current;
+  if (current.value < windowMin.value) windowMin = current;
   const windowAverage = windowPoints.reduce((sum, pt) => sum + pt.value, 0) / windowPoints.length;
 
   return {
@@ -759,6 +767,10 @@ export function evaluateCurrencyExtreme({
     prevMaxDate: prevMax.date,
     prevMin: prevMin.value,
     prevMinDate: prevMin.date,
+    windowMax: windowMax.value,
+    windowMaxDate: windowMax.date,
+    windowMin: windowMin.value,
+    windowMinDate: windowMin.date,
     windowAverage: Number.isFinite(windowAverage) && windowAverage > 0 ? windowAverage : null,
     windowStartDate,
     earliestDate: baselinePoints[0].date,
@@ -1467,6 +1479,19 @@ function normalizeHistoryBadge(raw, fallbackLookbackDays = DEFAULT_ALERT_LOOKBAC
   const validAvg = rawStatus !== 'unknown' && Number.isFinite(raw.windowAverage) && raw.windowAverage > 0
     ? raw.windowAverage
     : null;
+  const validCurrent = Number.isFinite(raw.currentValue) && raw.currentValue > 0 ? raw.currentValue : null;
+  const validPrevMin = Number.isFinite(raw.prevMin) && raw.prevMin > 0 ? raw.prevMin : null;
+  const validPrevMax = Number.isFinite(raw.prevMax) && raw.prevMax > 0 ? raw.prevMax : null;
+  const validMin = rawStatus !== 'unknown'
+    ? (Number.isFinite(raw.windowMin) && raw.windowMin > 0
+      ? raw.windowMin
+      : (validPrevMin !== null && validCurrent !== null ? Math.min(validPrevMin, validCurrent) : (validPrevMin ?? validCurrent)))
+    : null;
+  const validMax = rawStatus !== 'unknown'
+    ? (Number.isFinite(raw.windowMax) && raw.windowMax > 0
+      ? raw.windowMax
+      : (validPrevMax !== null && validCurrent !== null ? Math.max(validPrevMax, validCurrent) : (validPrevMax ?? validCurrent)))
+    : null;
   let status = 'unknown';
   if (rawStatus === 'high' || rawStatus === 'low') {
     status = rawStatus;
@@ -1477,6 +1502,10 @@ function normalizeHistoryBadge(raw, fallbackLookbackDays = DEFAULT_ALERT_LOOKBAC
     status,
     lookbackDays,
     windowAverage: validAvg,
+    windowMin: validMin,
+    windowMax: validMax,
+    windowMinDate: raw.windowMinDate || '',
+    windowMaxDate: raw.windowMaxDate || '',
     currentDate: raw.currentDate || '',
     prevMax: raw.prevMax ?? null,
     prevMin: raw.prevMin ?? null,
@@ -1531,6 +1560,89 @@ function computeMaxAvgWidth(rows) {
     }
   }
   return maxLen;
+}
+
+function hasValidRowRange(info) {
+  return Boolean(
+    info
+    && info.status !== 'unknown'
+    && Number.isFinite(info.windowMin)
+    && info.windowMin > 0
+    && Number.isFinite(info.windowMax)
+    && info.windowMax > 0,
+  );
+}
+
+function computeMaxRangeWidths(rows) {
+  let maxMinWidth = 2;
+  let maxAvgWidth = 2;
+  let maxMaxWidth = 2;
+  for (const row of rows) {
+    const info = row?.extreme;
+    if (!info) continue;
+    if (hasValidRowAverage(info)) {
+      maxAvgWidth = Math.max(maxAvgWidth, formatRate(info.windowAverage).length);
+    }
+    if (hasValidRowRange(info)) {
+      maxMinWidth = Math.max(maxMinWidth, formatRate(info.windowMin).length);
+      maxMaxWidth = Math.max(maxMaxWidth, formatRate(info.windowMax).length);
+    }
+  }
+  return { maxMinWidth, maxAvgWidth, maxMaxWidth };
+}
+
+function makeExtremeOnlyBadge(info) {
+  if (!info || (info.status !== 'high' && info.status !== 'low')) return null;
+  const isHigh = info.status === 'high';
+  const tone = PALETTE.extreme[info.status];
+  return {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    padding: [2, 6, 2, 6],
+    borderRadius: 999,
+    backgroundColor: tone.bg,
+    children: [
+      makeText(
+        `近${info.lookbackDays}日${isHigh ? '新高' : '新低'}`,
+        { size: 8, weight: 'semibold' },
+        tone.fg,
+        { minScale: 0.78 },
+      ),
+    ],
+  };
+}
+
+function makeLargeRangeLine(row, metrics, lookbackDays, widths) {
+  const info = row?.extreme;
+  const n = info?.lookbackDays || lookbackDays;
+  const hasRange = hasValidRowRange(info);
+  const hasAvg = hasValidRowAverage(info);
+  const minStr = (hasRange ? formatRate(info.windowMin) : '--').padStart(widths.maxMinWidth, ' ');
+  const avgStr = (hasAvg ? formatRate(info.windowAverage) : '--').padStart(widths.maxAvgWidth, ' ');
+  const maxStr = (hasRange ? formatRate(info.windowMax) : '--').padStart(widths.maxMaxWidth, ' ');
+  const rangeSize = metrics.rangeSize || 10;
+  return {
+    type: 'stack',
+    direction: 'row',
+    alignItems: 'center',
+    gap: 6,
+    children: [
+      makeText(
+        `近${n}日`,
+        { size: rangeSize, weight: 'medium' },
+        PALETTE.muted,
+        { minScale: 0.85 },
+      ),
+      { type: 'spacer' },
+      makeText(
+        `低 ${minStr} · 均 ${avgStr} · 高 ${maxStr}`,
+        { size: rangeSize, weight: 'medium', family: 'Menlo' },
+        (hasRange || hasAvg) ? PALETTE.secondary : PALETTE.extreme.unknown.fg,
+        { textAlign: 'right', minScale: 0.76 },
+      ),
+    ],
+  };
 }
 
 function makeHistoryBadgeGroup(info, variant = 'pill', maxAvgWidth = 2) {
@@ -1848,53 +1960,79 @@ export function resolveLayoutMetrics(family, rowCount) {
         maxRows: 14,
         columns: 1,
         separateCards: true,
-        nameSize: 15,
-        codeSize: 13,
-        rateSize: 15,
-        rowGap: 10,
-        cardPadV: 12,
+        nameSize: 14,
+        codeSize: 12,
+        rateSize: 14,
+        rangeSize: 10,
+        innerGap: 4,
+        rowGap: 8,
+        cardPadV: 8,
         cardPadH: 12,
-        widgetPad: 14,
-        widgetGap: 8,
+        widgetPad: 12,
+        widgetGap: 6,
         headerTitleSize: 15,
         iconSize: 16,
-        footerSize: 11,
+        footerSize: 10,
       };
     }
-    if (visibleCount <= 6) {
+    if (visibleCount === 5) {
       return {
         maxRows: 14,
         columns: 1,
         separateCards: true,
         nameSize: 14,
-        codeSize: 12.5,
+        codeSize: 12,
         rateSize: 14,
-        rowGap: 8,
-        cardPadV: 9,
+        rangeSize: 10,
+        innerGap: 4,
+        rowGap: 6,
+        cardPadV: 6,
         cardPadH: 12,
-        widgetPad: 14,
-        widgetGap: 8,
+        widgetPad: 12,
+        widgetGap: 6,
         headerTitleSize: 15,
         iconSize: 16,
-        footerSize: 11,
+        footerSize: 10,
+      };
+    }
+    if (visibleCount === 6) {
+      return {
+        maxRows: 14,
+        columns: 1,
+        separateCards: true,
+        nameSize: 14,
+        codeSize: 12,
+        rateSize: 14,
+        rangeSize: 10,
+        innerGap: 2,
+        rowGap: 4,
+        cardPadV: 4,
+        cardPadH: 12,
+        widgetPad: 12,
+        widgetGap: 6,
+        headerTitleSize: 15,
+        iconSize: 16,
+        footerSize: 10,
       };
     }
     if (visibleCount <= 8) {
       return {
         maxRows: 14,
         columns: 1,
-        separateCards: true,
-        nameSize: 13,
-        codeSize: 12,
-        rateSize: 13,
-        rowGap: 6,
-        cardPadV: 6.5,
-        cardPadH: 10,
-        widgetPad: 14,
-        widgetGap: 7,
-        headerTitleSize: 15,
+        separateCards: false,
+        nameSize: 12,
+        codeSize: 10,
+        rateSize: 12,
+        rangeSize: 10,
+        innerGap: 2,
+        rowGap: 4,
+        cardPadV: 6,
+        cardPadH: 12,
+        widgetPad: 12,
+        widgetGap: 6,
+        headerTitleSize: 14,
         iconSize: 16,
-        footerSize: 11,
+        footerSize: 10,
       };
     }
     if (visibleCount <= 10) {
@@ -1902,17 +2040,19 @@ export function resolveLayoutMetrics(family, rowCount) {
         maxRows: 14,
         columns: 1,
         separateCards: false,
-        nameSize: 12.5,
-        codeSize: 11,
-        rateSize: 12.5,
-        rowGap: 5,
-        cardPadV: 8,
+        nameSize: 12,
+        codeSize: 10,
+        rateSize: 12,
+        rangeSize: 8,
+        innerGap: 0,
+        rowGap: 2,
+        cardPadV: 4,
         cardPadH: 12,
-        widgetPad: 14,
-        widgetGap: 7,
-        headerTitleSize: 14.5,
+        widgetPad: 12,
+        widgetGap: 6,
+        headerTitleSize: 14,
         iconSize: 16,
-        footerSize: 10.5,
+        footerSize: 10,
       };
     }
     return {
@@ -1922,6 +2062,8 @@ export function resolveLayoutMetrics(family, rowCount) {
       nameSize: 11,
       codeSize: 10,
       rateSize: 11,
+      rangeSize: 8,
+      innerGap: 0,
       rowGap: 3,
       cardPadV: 6,
       cardPadH: 10,
@@ -2056,9 +2198,11 @@ function renderStandardWidget(result, config, rows, family) {
   const hasVisibleHistory = visibleRows.some((r) => Boolean(r.extreme));
   const hasVisibleExtreme = visibleRows.some((r) => r.extreme && (r.extreme.status === 'high' || r.extreme.status === 'low'));
 
+  const useLargeRangeLines = isLarge && hasVisibleHistory && visibleRows.length <= 10;
+
   // 同卡片内所有行使用统一字号与间距，避免仅极值行因宽度不足单独缩小造成右侧汇率列漂移
   const rowGapH = hasVisibleHistory ? 4 : 6;
-  const effectiveRateSize = !hasVisibleExtreme
+  const effectiveRateSize = (!hasVisibleExtreme || useLargeRangeLines)
     ? metrics.rateSize
     : family === 'systemMedium' && metrics.columns === 1
       ? Math.min(metrics.rateSize, 11)
@@ -2096,6 +2240,7 @@ function renderStandardWidget(result, config, rows, family) {
 
   const maxRateWidth = Math.max(1, ...visibleRows.map((r) => r.formattedRate.length));
   const maxAvgWidth = computeMaxAvgWidth(visibleRows);
+  const rangeWidths = computeMaxRangeWidths(visibleRows);
   const nameWidth = computeNameColumnWidth(
     visibleRows,
     metrics.nameSize,
@@ -2212,6 +2357,63 @@ function renderStandardWidget(result, config, rows, family) {
       backgroundColor: PALETTE.cardBg,
       children: gridRows,
     };
+  } else if (useLargeRangeLines) {
+    const rowBlocks = visibleRows.map((row) => {
+      const extBadge = makeExtremeOnlyBadge(row.extreme);
+      const topLine = {
+        type: 'stack',
+        direction: 'row',
+        alignItems: 'center',
+        gap: 6,
+        children: [
+          makeFixedNameCell(row.name, metrics.nameSize, nameWidth),
+          makeText(row.code, { size: metrics.codeSize, weight: 'medium', family: 'Menlo' }, PALETTE.secondary, { minScale: 1 }),
+          ...(extBadge ? [extBadge] : []),
+          { type: 'spacer' },
+          makeText(
+            buildAlignedRatioText(row, config, maxRateWidth),
+            { size: effectiveRateSize, weight: 'semibold', family: 'Menlo' },
+            PALETTE.accent,
+            { textAlign: 'right', minScale: 0.88 },
+          ),
+        ],
+      };
+      const rangeLine = makeLargeRangeLine(row, metrics, config.alertLookbackDays, rangeWidths);
+      if (metrics.separateCards) {
+        return {
+          type: 'stack',
+          direction: 'column',
+          gap: metrics.innerGap ?? 2,
+          padding: [metrics.cardPadV, metrics.cardPadH, metrics.cardPadV, metrics.cardPadH],
+          borderRadius: 10,
+          backgroundColor: PALETTE.cardBg,
+          children: [topLine, rangeLine],
+        };
+      }
+      return {
+        type: 'stack',
+        direction: 'column',
+        gap: metrics.innerGap ?? 2,
+        children: [topLine, rangeLine],
+      };
+    });
+
+    body = metrics.separateCards
+      ? {
+        type: 'stack',
+        direction: 'column',
+        gap: metrics.rowGap,
+        children: rowBlocks,
+      }
+      : {
+        type: 'stack',
+        direction: 'column',
+        gap: metrics.rowGap,
+        padding: [metrics.cardPadV, metrics.cardPadH, metrics.cardPadV, metrics.cardPadH],
+        borderRadius: 10,
+        backgroundColor: PALETTE.cardBg,
+        children: rowBlocks,
+      };
   } else if (metrics.separateCards) {
     const rowNodes = visibleRows.map((row) => {
       const badgeGroup = makeHistoryBadgeGroup(row.extreme, 'full', maxAvgWidth);
@@ -2286,7 +2488,9 @@ function renderStandardWidget(result, config, rows, family) {
     ? ''
     : allUnknownHistory
       ? `近${config.alertLookbackDays}日历史不足 · `
-      : `近${config.alertLookbackDays}日极值/均值 · `;
+      : (useLargeRangeLines
+        ? `近${config.alertLookbackDays}日区间 · `
+        : `近${config.alertLookbackDays}日极值/均值 · `);
 
   const footerText = result.isStale
     ? `离线缓存 · 原更新 ${footerTime} · 网络异常已回退`
@@ -2294,7 +2498,9 @@ function renderStandardWidget(result, config, rows, family) {
       ? `将于 ${FALLBACK_RETRY_MINUTES} 分钟后自动重试`
       : isSmall
         ? `${config.baseCurrency} · ${footerTime}${truncationSuffix}`
-        : `${extremePrefix}数据源: ${result.sourceShortName || '未知'} · 更新: ${footerTime} · 每${config.refreshMinutes}分钟${truncationSuffix}`;
+        : (result.syncConfigured && useLargeRangeLines
+          ? `${extremePrefix}${result.sourceShortName || '未知'} · ${footerTime}${truncationSuffix}`
+          : `${extremePrefix}数据源: ${result.sourceShortName || '未知'} · 更新: ${footerTime} · 每${config.refreshMinutes}分钟${truncationSuffix}`);
 
   const syncLabel = result.syncConfigured
     ? (result.syncStatus === 'synced'

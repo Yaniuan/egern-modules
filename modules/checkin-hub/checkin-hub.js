@@ -57,6 +57,7 @@ const DEFAULT_MODULES = [
   'pdddk',
   'weigang',
   'txbbs-checkin',
+  'workbuddy-checkin',
 ];
 
 const DEFAULT_UTILITY_MODULES = [
@@ -1087,6 +1088,32 @@ const MODULE_REGISTRY = {
       }
       if (stats?.faceValueYuan) return `领${stats.faceValueYuan}元`;
       if (stats?.balanceYuan) return `额${stats.balanceYuan}元`;
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'workbuddy-checkin': {
+    id: 'workbuddy-checkin',
+    name: 'WorkBuddy',
+    statusUrl: 'http://workbuddy-checkin.egern/status',
+    checkinUrl: 'http://workbuddy-checkin.egern/checkin',
+    keys: {
+      lastSuccess: 'workbuddy.last_success',
+      lastResult: 'workbuddy.last_result',
+      lastStats: 'workbuddy.last_stats',
+      dailyPlan: 'workbuddy.daily_plan',
+      authUpdatedAt: 'workbuddy.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      const access = await storageGet(ctx, 'workbuddy.access_token', '');
+      const refresh = await storageGet(ctx, 'workbuddy.refresh_token', '');
+      return Boolean(access || refresh);
+    },
+    formatSummary(stats, lastSuccess) {
+      const totalLeft = toFiniteNumber(stats?.totalLeft);
+      const streakDays = toFiniteNumber(stats?.streakDays);
+      if (totalLeft !== null || streakDays !== null) {
+        return [totalLeft !== null ? `余${totalLeft}` : '', streakDays !== null ? `连${streakDays}天` : ''].filter(Boolean).join(' · ');
+      }
       return shortenMessage(lastSuccess?.message);
     },
   },

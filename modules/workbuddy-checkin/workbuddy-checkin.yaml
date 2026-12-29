@@ -1,0 +1,103 @@
+name: "WorkBuddy 每日签到"
+description: "免 MITM 调用 WorkBuddy 官方接口自动完成每日签到、refresh_token 自动续期与剩余积分查询，支持随机时间窗口、Davflare 脱敏同步、状态页与 7 尺寸小组件"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/workbuddy-checkin/README.md"
+icon: "sparkles"
+compat_arguments:
+  CHECKIN_CRON: "*/5 8-10 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–10:55 每 5 分钟轻检一次，配合随机时间窗口每天随机选点执行一次（已签或未到点毫秒级跳过）。"
+env_schema:
+  WORKBUDDY_CHECKIN_ENABLED:
+    name: "每日自动签到"
+    description: "控制每日计划任务。关闭后不会自动执行签到请求，仍可在网页或手动脚本触发。"
+    default_value: "true"
+    options: ["true", "false"]
+  WORKBUDDY_CHECKIN_NOTIFY:
+    name: "签到结果通知"
+    description: "控制每日签到成功、已签或失败时的系统通知，不影响签到请求本身。"
+    default_value: "true"
+    options: ["true", "false"]
+  WORKBUDDY_RANDOM_SCHEDULE:
+    name: "随机时间签到"
+    description: "开启后每天在时间窗口内随机挑选一个时间点执行一次（附带 0–14 秒抖动），已签或未到点毫秒级跳过；关闭后按 Cron 每次直接执行。"
+    default_value: "true"
+    options: ["true", "false"]
+  WORKBUDDY_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    description: "格式为 开始小时-结束小时（UTC+8，如 08-11 表示 08:00–10:59 内随机；需与 CHECKIN_CRON 覆盖时段一致）。"
+    default_value: "08-11"
+  WORKBUDDY_TOKEN:
+    name: "WorkBuddy access_token（必填）"
+    description: "仅在本机 Env 填写。支持裸 JWT access_token、带 Bearer 前缀，或直接粘贴单账号 JSON 对象。"
+  WORKBUDDY_REFRESH_TOKEN:
+    name: "WorkBuddy refresh_token（强烈建议）"
+    description: "仅在本机 Env 填写。access_token 为短期凭据且会被上游轮换，填写后将在到期前 5 分钟或遇 401 时自动续期并持久化。"
+  WORKBUDDY_UID:
+    name: "用户 UID（可选）"
+    description: "填写后发送 X-User-Id 请求头，积分配额查询通常需要此字段。"
+  WORKBUDDY_ENTERPRISE_ID:
+    name: "企业 / 租户 ID（可选）"
+    description: "填写后同时发送 X-Enterprise-Id 与 X-Tenant-Id 请求头。"
+  WORKBUDDY_DOMAIN:
+    name: "上游 Domain（可选）"
+    description: "填写后发送 X-Domain 请求头（refresh_token 续期时也会携带）。"
+  WORKBUDDY_POLICY:
+    name: "请求策略组（可选）"
+    description: "填写 Egern 中已有的策略组名称用于访问 copilot.tencent.com；留空使用默认策略。"
+  WORKBUDDY_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+    description: "填写 Davflare「Egern 同步」授权码以跨设备同步脱敏状态与统计（绝不上传 token/refresh_token）；留空仅本地使用。"
+  WORKBUDDY_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    description: "Davflare 同步服务基础地址，默认 https://davflare.anixuan.org；仅在填写授权码后生效。"
+    default_value: "https://davflare.anixuan.org"
+scriptings:
+  - http_request:
+      name: "WorkBuddy · 网页触发立即签到"
+      match: "^http://workbuddy-checkin\\.egern/checkin(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/workbuddy-checkin/workbuddy-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 30
+  - http_request:
+      name: "WorkBuddy · 网页查看状态"
+      match: "^http://workbuddy-checkin\\.egern/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/workbuddy-checkin/workbuddy-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - schedule:
+      name: "WorkBuddy · 每日签到"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/workbuddy-checkin/workbuddy-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "checkin"
+      timeout: 30
+  - generic:
+      name: "WorkBuddy · 签到状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/workbuddy-checkin/workbuddy-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "WorkBuddy · 立即签到"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/workbuddy-checkin/workbuddy-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "checkin-manual"
+      timeout: 30
+  - generic:
+      name: "WorkBuddy · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/workbuddy-checkin/workbuddy-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "WorkBuddy 签到状态"
+    script_name: "WorkBuddy · 签到状态"

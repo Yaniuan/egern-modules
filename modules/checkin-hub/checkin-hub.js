@@ -56,6 +56,7 @@ const DEFAULT_MODULES = [
   'mlnb',
   'pdddk',
   'weigang',
+  'txbbs-checkin',
 ];
 
 const DEFAULT_UTILITY_MODULES = [
@@ -1061,6 +1062,29 @@ const MODULE_REGISTRY = {
       return (await storageGet(ctx, 'weigang.auth_captured', '')) === 'true';
     },
     formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'txbbs-checkin': {
+    id: 'txbbs-checkin',
+    name: '提现笔笔省',
+    statusUrl: 'https://discount.wxpapp.wechatpay.cn/__egern/status',
+    checkinUrl: 'https://discount.wxpapp.wechatpay.cn/__egern/checkin',
+    keys: {
+      lastSuccess: 'txbbs.last_success',
+      lastResult: 'txbbs.last_result',
+      lastStats: 'txbbs.last_stats',
+      dailyPlan: 'txbbs.daily_plan',
+      authUpdatedAt: 'txbbs.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      const token = await storageGet(ctx, 'txbbs.session_token', '');
+      return Boolean(token);
+    },
+    formatSummary(stats, lastSuccess) {
+      if (stats?.balanceYuan) {
+        return `额度${stats.balanceYuan}元`;
+      }
       return shortenMessage(lastSuccess?.message);
     },
   },

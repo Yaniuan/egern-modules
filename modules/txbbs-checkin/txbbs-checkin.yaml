@@ -1,0 +1,112 @@
+name: "提现笔笔省每日领券"
+description: "捕获微信支付「提现笔笔省」小程序 session-token，每日自动查询并领取平台提现免费券（如 60 提现免费券），支持随机时间窗口、Davflare 脱敏同步、状态页与 7 尺寸小组件"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/txbbs-checkin/README.md"
+icon: "ticket"
+compat_arguments:
+  CHECKIN_CRON: "*/5 8-10 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–10:55 每 5 分钟轻检一次，配合随机时间窗口每天随机选点执行一次（已领或未到点毫秒级跳过）。"
+env_schema:
+  TXBBS_CAPTURE:
+    name: "自动抓取登录信息"
+    description: "访问「提现笔笔省」小程序时自动捕获 session-token 与必要请求头。关闭后保留已保存凭据，但不再更新。"
+    default_value: "true"
+    options: ["true", "false"]
+  TXBBS_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    description: "首次抓取或 session-token 实质变化时弹出通知；内容相同静默处理。"
+    default_value: "true"
+    options: ["true", "false"]
+  TXBBS_CHECKIN_ENABLED:
+    name: "每日自动领券"
+    description: "控制每日计划任务。关闭后不会自动发起领券请求，仍可在网页或手动脚本触发。"
+    default_value: "true"
+    options: ["true", "false"]
+  TXBBS_CHECKIN_NOTIFY:
+    name: "领券结果通知"
+    description: "控制每日领券成功、已领或失败时的通知提示，不影响领券请求本身。"
+    default_value: "true"
+    options: ["true", "false"]
+  TXBBS_RANDOM_SCHEDULE:
+    name: "随机时间领券"
+    description: "开启后每天在时间窗口内随机挑选一个时间点执行一次（附带 0–14 秒抖动），已领或未到点毫秒级跳过；关闭后按 Cron 每次直接执行。"
+    default_value: "true"
+    options: ["true", "false"]
+  TXBBS_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    description: "格式为 开始小时-结束小时（UTC+8，如 08-11 表示 08:00–10:59 内随机；需与 CHECKIN_CRON 覆盖时段一致）。"
+    default_value: "08-11"
+  TXBBS_SESSION_TOKEN:
+    name: "备用 session-token（可选）"
+    description: "仅在本机 Env 填写。未经过 MITM 捕获时可手动填入 session-token 作为兜底。"
+  TXBBS_POLICY:
+    name: "请求策略组（可选）"
+    description: "填写 Egern 中已有的策略组名称用于访问 discount.wxpapp.wechatpay.cn；留空时使用默认策略。"
+  TXBBS_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+    description: "填写 Davflare「Egern 同步」授权码以跨设备同步脱敏状态与结果（绝不上传 session-token）；留空仅本地使用。"
+  TXBBS_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    description: "Davflare 同步服务基础地址，默认 https://davflare.anixuan.org；仅在填写授权码后生效。"
+    default_value: "https://davflare.anixuan.org"
+mitm:
+  hostnames:
+    - "discount.wxpapp.wechatpay.cn"
+scriptings:
+  - http_request:
+      name: "提现笔笔省 · 网页触发立即领券"
+      match: "^https://discount\\.wxpapp\\.wechatpay\\.cn/__egern/checkin(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 30
+  - http_request:
+      name: "提现笔笔省 · 网页查看状态"
+      match: "^https://discount\\.wxpapp\\.wechatpay\\.cn/__egern/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "提现笔笔省 · 捕获登录令牌"
+      match: "^https://discount\\.wxpapp\\.wechatpay\\.cn/(?!__egern/)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      timeout: 10
+  - schedule:
+      name: "提现笔笔省 · 每日领券"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "checkin"
+      timeout: 30
+  - generic:
+      name: "提现笔笔省 · 领券状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "提现笔笔省 · 立即领券"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "checkin-manual"
+      timeout: 30
+  - generic:
+      name: "提现笔笔省 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "提现笔笔省领券状态"
+    script_name: "提现笔笔省 · 领券状态"

@@ -95,7 +95,7 @@
 
 ### 4.2 每日签到（38 个）
 
-> **通用说明**：全部 **38 个签到模块**均已统一支持 `<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_RANDOM_SCHEDULE`、`<PREFIX>_RANDOM_WINDOW`（默认 `08-11`）、`<PREFIX>_POLICY`、`<PREFIX>_SYNC_CODE`、`<PREFIX>_SYNC_URL` 与模块参数 `CHECKIN_CRON`。其中 `qqmusic` 因周期领取金币默认 `QQMUSIC_RANDOM_SCHEDULE=false` 且保留每 5 分钟 Cron，其余 37 个签到模块默认 `RANDOM_SCHEDULE=true` + `CHECKIN_CRON="*/5 8-10 * * *"`。26 个 Qx/Surge 适配模块的 Davflare 同步**仅上传脱敏状态与结果（绝不上传 Cookie/Token/Secret）**。除 `mlnb`（`/__egern/mlnb/{status,checkin}`）、`pdddk`（`/__egern/pdddk/{status,checkin}`）和 `weigang`（`/__egern/weigang/{status,checkin}`）使用独立虚拟路径避免同域名冲突外，其余模块均提供 `/__egern/status` 与 `/__egern/checkin` 入口。
+> **通用说明**：全部 **39 个签到模块**均已统一支持 `<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_RANDOM_SCHEDULE`、`<PREFIX>_RANDOM_WINDOW`（默认 `08-11`）、`<PREFIX>_POLICY`、`<PREFIX>_SYNC_CODE`、`<PREFIX>_SYNC_URL` 与模块参数 `CHECKIN_CRON`。其中 `qqmusic` 因周期领取金币默认 `QQMUSIC_RANDOM_SCHEDULE=false` 且保留每 5 分钟 Cron，其余 38 个签到模块默认 `RANDOM_SCHEDULE=true` + `CHECKIN_CRON="*/5 8-10 * * *"`。26 个 Qx/Surge 适配模块与 `txbbs-checkin` 的 Davflare 同步**仅上传脱敏状态与结果（绝不上传 Cookie/Token/Secret）**。除 `mlnb`（`/__egern/mlnb/{status,checkin}`）、`pdddk`（`/__egern/pdddk/{status,checkin}`）和 `weigang`（`/__egern/weigang/{status,checkin}`）使用独立虚拟路径避免同域名冲突外，其余模块均提供 `/__egern/status` 与 `/__egern/checkin` 入口。
 
 #### 1. `hetune-checkin`（河图每日签到）
 - **MITM**：`hetune.top` · **验证入口**：`https://hetune.top/__egern/status`、`/checkin`
@@ -249,6 +249,7 @@
 | `pdddk`（拼多多打卡） | `*/5 8-10 * * *` | `true` | `m.pinduoduo.net`、`api.pinduoduo.com`、`mobile.yangkeduo.com` | `PDDDK` | `https://api.pinduoduo.com/__egern/pdddk/status`、`/checkin` |
 | `weigang`（卫岗牛奶） | `*/5 8-10 * * *` | `true` | `uic.youzan.com`、`h5.youzan.com` | `WEIGANG` | `https://h5.youzan.com/__egern/weigang/status`、`/checkin` |
 | `unicom`（中国联通净化与签到） | `*/5 8-10 * * *` | `true` | `m.client.10010.com`、`img.client.10010.com`、`activity.10010.com`、`act.10010.com`、`loginxx.10010.com` | `UNICOM`（另有 `UNICOM_AD_CLEAN_ENABLED`、`UNICOM_HIDE_*` 净化开关） | `https://act.10010.com/__egern/status`、`/checkin` |
+| `txbbs-checkin`（提现笔笔省每日领券） | `*/5 8-10 * * *` | `true` | `discount.wxpapp.wechatpay.cn` | `TXBBS`（另支持可选 `TXBBS_SESSION_TOKEN`，Davflare 仅同步脱敏状态） | `https://discount.wxpapp.wechatpay.cn/__egern/status`、`/checkin` |
 
 ---
 

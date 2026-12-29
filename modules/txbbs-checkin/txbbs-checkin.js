@@ -438,12 +438,17 @@ async function pushRemoteCache(ctx, nowMs = Date.now()) {
     return { uploaded: false, reason: 'empty_payload' };
   }
   // Never upload session-token or any credentials; only sanitized summary metadata.
+  const metaSummary = lastStats?.faceValueYuan && lastStats?.balanceYuan
+    ? `领${lastStats.faceValueYuan}元 · 额${lastStats.balanceYuan}元`
+    : lastStats?.faceValueYuan
+      ? `领${lastStats.faceValueYuan}元`
+      : lastStats?.balanceYuan
+        ? `额${lastStats.balanceYuan}元`
+        : (lastSuccess?.message || lastResult?.message || (hasAuth ? '已捕获登录态' : null));
   const payload = {
     meta: {
       date: lastSuccess?.date || lastResult?.date || null,
-      summary: lastStats?.balanceYuan
-        ? `额度${lastStats.balanceYuan}元`
-        : (lastSuccess?.message || lastResult?.message || (hasAuth ? '已捕获登录态' : null)),
+      summary: metaSummary,
       checkedIn: Boolean(lastSuccess && inspectDailyCacheValidity(lastSuccess, null, nowMs).isValid),
       hasAuth,
     },
@@ -988,6 +993,9 @@ export async function getStatusSnapshot(ctx = {}, nowMs = Date.now()) {
   const authShortStatus = authExpired ? '已失效' : hasAuth ? '已捕获' : '未捕获';
   const authTone = authExpired ? 'error' : hasAuth ? 'ok' : 'error';
   const balanceText = lastStats?.balanceYuan ? `${lastStats.balanceYuan} 元` : '--';
+  const todayCouponText = lastStats?.couponName
+    ? (lastStats.faceValueYuan ? `${lastStats.couponName}（${lastStats.faceValueYuan} 元）` : lastStats.couponName)
+    : (lastStats?.faceValueYuan ? `${lastStats.faceValueYuan} 元` : '--');
   const syncConfigured = Boolean(getSyncConfig(ctx));
   const syncStatus = syncConfigured ? (await storageGet(ctx, KEYS.syncStatus) || 'ready') : 'disabled';
 
@@ -1007,6 +1015,7 @@ export async function getStatusSnapshot(ctx = {}, nowMs = Date.now()) {
     authShortStatus,
     authTone,
     balanceText,
+    todayCouponText,
     lastStats,
     todayStatusText,
     lastSuccess: validity.lastSuccess,
@@ -1042,6 +1051,7 @@ function renderHtmlPage(title, s) {
 <body><div class="wrap"><div class="card"><h1>${escapeHtml(title)}</h1>${banner}
 <div class="row"><span class="k">数据状态</span><span class="v ${escapeHtml(s.badgeTone)}">${escapeHtml(s.validityLabel)}</span></div>
 <div class="row"><span class="k">数据日期</span><span class="v">${escapeHtml(dataDate)}</span></div>
+<div class="row"><span class="k">今日券额</span><span class="v">${escapeHtml(s.todayCouponText)}</span></div>
 <div class="row"><span class="k">免费额度</span><span class="v">${escapeHtml(s.balanceText)}</span></div>
 <div class="row"><span class="k">登录态</span><span class="v ${escapeHtml(s.authTone)}">${escapeHtml(s.authStatus)}</span></div>
 <div class="row"><span class="k">随机调度</span><span class="v">${s.randomScheduleEnabled ? escapeHtml(`开启（${s.randomWindow}${s.plannedTime ? ' · 今日 ' + s.plannedTime : ''}）`) : '关闭'}</span></div>

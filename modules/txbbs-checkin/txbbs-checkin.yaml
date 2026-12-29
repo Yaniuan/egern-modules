@@ -57,7 +57,7 @@ scriptings:
   - http_request:
       name: "提现笔笔省 · 网页触发立即领券"
       match: "^https://discount\\.wxpapp\\.wechatpay\\.cn/__egern/checkin(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-2"
       update_interval: 300
       env:
         MODE: "http-checkin"
@@ -65,7 +65,7 @@ scriptings:
   - http_request:
       name: "提现笔笔省 · 网页查看状态"
       match: "^https://discount\\.wxpapp\\.wechatpay\\.cn/__egern/status(?:[/?#]|$)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-2"
       update_interval: 300
       env:
         MODE: "http-status"
@@ -73,7 +73,7 @@ scriptings:
   - http_request:
       name: "提现笔笔省 · 捕获登录令牌"
       match: "^https://discount\\.wxpapp\\.wechatpay\\.cn/(?!__egern/)"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-2"
       update_interval: 300
       env:
         MODE: "capture-request"
@@ -81,28 +81,28 @@ scriptings:
   - schedule:
       name: "提现笔笔省 · 每日领券"
       cron: "{{{CHECKIN_CRON}}}"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-2"
       update_interval: 300
       env:
         MODE: "checkin"
       timeout: 30
   - generic:
       name: "提现笔笔省 · 领券状态"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-2"
       update_interval: 300
       env:
         MODE: "status"
       timeout: 10
   - generic:
       name: "提现笔笔省 · 立即领券"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-2"
       update_interval: 300
       env:
         MODE: "checkin-manual"
       timeout: 30
   - generic:
       name: "提现笔笔省 · 通知测试"
-      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-1"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/txbbs-checkin/txbbs-checkin.js?v=20261229-2"
       update_interval: 300
       env:
         MODE: "notification-test"

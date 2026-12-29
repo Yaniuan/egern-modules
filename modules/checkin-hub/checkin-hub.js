@@ -1082,9 +1082,11 @@ const MODULE_REGISTRY = {
       return Boolean(token);
     },
     formatSummary(stats, lastSuccess) {
-      if (stats?.balanceYuan) {
-        return `额度${stats.balanceYuan}元`;
+      if (stats?.faceValueYuan && stats?.balanceYuan) {
+        return `领${stats.faceValueYuan}元 · 额${stats.balanceYuan}元`;
       }
+      if (stats?.faceValueYuan) return `领${stats.faceValueYuan}元`;
+      if (stats?.balanceYuan) return `额${stats.balanceYuan}元`;
       return shortenMessage(lastSuccess?.message);
     },
   },

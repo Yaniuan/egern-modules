@@ -429,6 +429,7 @@ test('Davflare sync is strictly sanitized (no session-token or sync code) and ha
   assert.match(postedUrl, /\/api\/egern\/sync\?module=txbbs-checkin$/);
   assert.doesNotMatch(postedBody, new RegExp(SAMPLE_TOKEN));
   assert.doesNotMatch(postedBody, new RegExp(SAMPLE_SYNC_CODE));
+  assert.equal(JSON.parse(postedBody).meta.summary, '领60元 · 额60元');
   assert.equal(storage.get('txbbs.sync_status'), 'synced');
 
   // 401 sets unauthorized and does not fail claim
@@ -484,4 +485,14 @@ test('all 7 widget families obey zero-flex, egern-widget-kit rules, and adaptive
   }
   // Claimed today stops refreshing until next day UTC+8 00:05
   assert.equal(computeRefreshAfter(NOW_MS, snap), '2026-12-29T16:05:00.000Z');
+  // HTML status page explicitly renders coupon denomination row
+  const statusHtml = await txbbsMain({
+    env: { MODE: 'http-status' },
+    storage,
+    _nowMs: NOW_MS,
+    request: { url: 'https://discount.wxpapp.wechatpay.cn/__egern/status', headers: { accept: 'text/html' } },
+    respond: (p) => p,
+  });
+  assert.match(statusHtml.body, /今日券额/);
+  assert.match(statusHtml.body, /60提现免费券（60 元）/);
 });

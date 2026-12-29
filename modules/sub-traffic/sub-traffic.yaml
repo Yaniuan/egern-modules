@@ -1,0 +1,87 @@
+name: 订阅流量监控
+description: 在 Egern 小组件中监控最多 3 条代理订阅的已用流量、剩余流量、总流量、使用百分比、24 小时用量柱状图、今日已用、到期时间及重置倒计时。免 MITM、无需修改源码。
+author: Yaniuan
+homepage: https://github.com/Yaniuan/egern-modules
+manual: https://github.com/Yaniuan/egern-modules/blob/main/modules/sub-traffic/README.md
+icon: waveform.path.ecg
+
+env_schema:
+  SUB_URL_1:
+    name: 订阅 1 链接（必填）
+    description: 填写第 1 条订阅 URL（仅本机使用，请勿将真实链接提交至公开仓库或截图）。小组件会读取响应头 subscription-userinfo 解析流量。
+  SUB_NAME_1:
+    name: 订阅 1 名称
+    description: 小组件中显示的订阅 1 名称，默认「订阅 1」。
+    default_value: "订阅 1"
+  SUB_PROTOCOL_1:
+    name: 订阅 1 协议标签
+    description: 仅用于卡片底栏展示的协议/类型标识（如 Clash、VLESS、Mixed），默认「Mixed」。
+    default_value: "Mixed"
+  SUB_RESET_1:
+    name: 订阅 1 重置日（可选）
+    description: 每月流量重置日（1-31 整数，按北京时间计算剩余重置天数）；留空不显示。
+  SUB_ACCENT_1:
+    name: 订阅 1 强调色
+    description: 十六进制颜色（如 #46D66B），默认 #46D66B。
+    default_value: "#46D66B"
+  SUB_URL_2:
+    name: 订阅 2 链接（可选）
+    description: 填写第 2 条订阅 URL；留空不展示。中号小组件最多展示 2 条，大号/超大号最多展示 3 条。
+  SUB_NAME_2:
+    name: 订阅 2 名称
+    description: 小组件中显示的订阅 2 名称，默认「订阅 2」。
+    default_value: "订阅 2"
+  SUB_PROTOCOL_2:
+    name: 订阅 2 协议标签
+    description: 仅用于卡片底栏展示的协议/类型标识，默认「Mixed」。
+    default_value: "Mixed"
+  SUB_RESET_2:
+    name: 订阅 2 重置日（可选）
+    description: 每月流量重置日（1-31 整数）；留空不显示。
+  SUB_ACCENT_2:
+    name: 订阅 2 强调色
+    description: 十六进制颜色（如 #7A84E8），默认 #7A84E8。
+    default_value: "#7A84E8"
+  SUB_URL_3:
+    name: 订阅 3 链接（可选）
+    description: 填写第 3 条订阅 URL；留空不展示。
+  SUB_NAME_3:
+    name: 订阅 3 名称
+    description: 小组件中显示的订阅 3 名称，默认「订阅 3」。
+    default_value: "订阅 3"
+  SUB_PROTOCOL_3:
+    name: 订阅 3 协议标签
+    description: 仅用于卡片底栏展示的协议/类型标识，默认「Mixed」。
+    default_value: "Mixed"
+  SUB_RESET_3:
+    name: 订阅 3 重置日（可选）
+    description: 每月流量重置日（1-31 整数）；留空不显示。
+  SUB_ACCENT_3:
+    name: 订阅 3 强调色
+    description: 十六进制颜色（如 #58A6FF），默认 #58A6FF。
+    default_value: "#58A6FF"
+  SUB_SHOW:
+    name: 筛选展示订阅（可选）
+    description: 填写要展示的槽位序号（如「1,3」）或订阅名称（如「主力机场,备用」），英文逗号分隔；留空按槽位顺序展示。
+  SUB_REFRESH_MINUTES:
+    name: 建议刷新间隔（分钟）
+    description: 向 WidgetKit 建议的最小刷新间隔分钟数（5-1440），默认 15；实际调度受 iOS 系统预算控制。
+    default_value: "15"
+  SUB_WIDGET_TITLE:
+    name: 小组件标题
+    description: 小组件顶部标题，默认「流量监控」。
+    default_value: "流量监控"
+  SUB_POLICY:
+    name: 请求策略组（可选）
+    description: 填写 Egern 中已有的策略组名称；留空时使用默认直连/代理策略。
+
+scriptings:
+  - generic:
+      name: sub-traffic
+      script_url: https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/sub-traffic/sub-traffic.js?v=20261230-1
+      update_interval: 86400
+      timeout: 20
+
+widgets:
+  - name: 订阅流量监控
+    script_name: sub-traffic

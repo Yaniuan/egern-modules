@@ -254,7 +254,7 @@
 
 ---
 
-### 4.3 工具与自动化（3 个，Davflare 仅上传脱敏状态、绝不上传密钥/令牌）
+### 4.3 工具与自动化（4 个，Davflare 仅上传脱敏状态、绝不上传密钥/令牌）
 
 #### 1. `dnshe-renew`（DNSHE 域名自动续期 · 免 MITM）
 - **Web 入口**：`http://dnshe-renew.egern/status`、`http://dnshe-renew.egern/renew`
@@ -312,6 +312,22 @@
 | `EZVIZ_POLICY` | 否 | *(留空)* | Egern 策略组名 | 可选，留空使用默认策略。 |
 | `EZVIZ_SYNC_CODE` | 否 | *(留空)* | `egc_demo_code` | Davflare `#/egern` 授权码（**绝不上传 `AppKey`/`AppSecret`/`accessToken`**）。 |
 | `EZVIZ_SYNC_URL` | 否 | `https://davflare.anixuan.org` | HTTP(S) 基础地址 | 仅填 `EZVIZ_SYNC_CODE` 后生效。 |
+
+#### 4. `sub-traffic`（订阅流量监控 · 免 MITM、免 Cron）
+- **说明**：仅读取用户填写的订阅 URL 的 `subscription-userinfo` 响应头，支持最多 3 条订阅；**不接入 Davflare**，不将原始订阅链接写入存储或日志。
+
+| 变量名 | 必填 | 默认值 / 不配行为 | 格式与示例 | 用途与说明 |
+| :--- | :---: | :--- | :--- | :--- |
+| `SUB_URL_1` | **是** | *(留空)* → 提示待配置 | HTTP(S) URL；`https://example.com/sub?token=demo` | 第 1 条订阅链接（兼容 `url1`/`URL1`/`SUB1_URL`）。 |
+| `SUB_NAME_1` | 否 | `订阅 1` | 任意文本 | 第 1 条订阅显示名称（`SUB_NAME_2`/`3` 同理）。 |
+| `SUB_PROTOCOL_1` | 否 | `Mixed` | 任意文本；`Clash` / `VLESS` | 底栏协议标识（`SUB_PROTOCOL_2`/`3` 同理）。 |
+| `SUB_RESET_1` | 否 | *(留空)* | `1`–`31` 整数 | 每月重置日（UTC+8，`SUB_RESET_2`/`3` 同理）。 |
+| `SUB_ACCENT_1` | 否 | `#46D66B` | 十六进制颜色 `#RRGGBB` | 强调色（槽位 2/3 默认 `#7A84E8` / `#58A6FF`）。 |
+| `SUB_URL_2` / `SUB_URL_3` | 否 | *(留空)* | HTTP(S) URL | 第 2/3 条订阅链接（中号最多 2 条，大号/超大号最多 3 条）。 |
+| `SUB_SHOW` | 否 | *(留空)* → 按槽位顺序 | 逗号分隔序号或名称；`1,3` | 筛选需要展示的订阅。 |
+| `SUB_REFRESH_MINUTES` | 否 | `15` | `5`–`1440` 整数 | 建议 WidgetKit 刷新间隔（分钟）。 |
+| `SUB_WIDGET_TITLE` | 否 | `流量监控` | 任意文本 | 小组件顶部标题。 |
+| `SUB_POLICY` | 否 | *(留空)* | Egern 策略组名 | 请求订阅链接的策略组（留空默认路由）。 |
 
 ---
 

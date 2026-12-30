@@ -1,0 +1,119 @@
+name: "活力伊利签到"
+description: "微信「伊利之家」小程序每日自动签到，复查当天签到记录，分别显示日签和连签奖励，汇总本月签到天数、积分与成长值；登录态保存在本机，脚本不能独立续期"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/hlyl/README.md"
+icon: "bag.fill"
+compat_arguments:
+  CHECKIN_CRON: "*/5 8-10 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–10:55 每 5 分钟轻检一次，配合随机时间窗口每天随机选点执行一次。"
+env_schema:
+  HLYL_CAPTURE:
+    name: "自动抓取登录信息"
+    description: "匹配页面请求或响应时保存原脚本所需的登录态。关闭后保留已保存凭据，但不再更新。"
+    default_value: "true"
+    options: ["true", "false"]
+  HLYL_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    description: "控制登录态抓取提示，不影响凭据保存。"
+    default_value: "true"
+    options: ["true", "false"]
+  HLYL_CHECKIN_ENABLED:
+    name: "每日自动签到"
+    description: "控制计划任务；手动运行仍可执行。"
+    default_value: "true"
+    options: ["true", "false"]
+  HLYL_CHECKIN_NOTIFY:
+    name: "签到结果通知"
+    description: "控制签到结果通知，不影响签到请求。"
+    default_value: "true"
+    options: ["true", "false"]
+  HLYL_RANDOM_SCHEDULE:
+    name: "随机时间执行"
+    description: "是否在随机时间窗口内每天随机挑选时间点并附带 0–14 秒抖动执行一次；关闭后按 Cron 每次触发直接执行。"
+    default_value: "true"
+    options: ["true", "false"]
+  HLYL_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    description: "UTC+8 小时区间（格式 开始-结束，如 08-11），需与 CHECKIN_CRON 覆盖时段一致。"
+    default_value: "08-11"
+  HLYL_POLICY:
+    name: "请求策略组（可选）"
+    description: "填写 Egern 中已有的策略组名称；留空使用默认策略。"
+  HLYL_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+    description: "填写 Davflare「Egern 同步」授权码以跨设备同步脱敏状态与结果（不上传 Cookie/Token）；留空仅本地使用。"
+  HLYL_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    description: "Davflare 同步服务基础地址；仅在填写授权码后生效。"
+    default_value: "https://davflare.anixuan.org"
+mitm:
+  hostnames:
+    - "msmarket.msx.digitalyili.com"
+scriptings:
+  - http_request:
+      name: "活力伊利签到 · 网页查看状态"
+      match: "^https://msmarket\\.msx\\.digitalyili\\.com/__egern/hlyl/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hlyl/hlyl.js?v=20261230-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "活力伊利签到 · 网页立即签到"
+      match: "^https://msmarket\\.msx\\.digitalyili\\.com/__egern/hlyl/checkin(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hlyl/hlyl.js?v=20261230-1"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 180
+  - http_request:
+      name: "活力伊利签到 · request header"
+      match: "^https?:\\/\\/msmarket\\.msx\\.digitalyili\\.com\\/gateway\\/api\\/.*"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hlyl/hlyl.js?v=20261230-1"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      timeout: 30
+  - http_response:
+      name: "活力伊利签到 · auth response body"
+      match: "^https?:\\/\\/msmarket\\.msx\\.digitalyili\\.com\\/gateway\\/api\\/auth\\/.*"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hlyl/hlyl.js?v=20261230-1"
+      update_interval: 300
+      body_required: true
+      max_size: 262144
+      env:
+        MODE: "capture-response"
+      timeout: 30
+  - schedule:
+      name: "活力伊利签到 · 每日签到"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hlyl/hlyl.js?v=20261230-1"
+      update_interval: 300
+      env:
+        MODE: "schedule"
+      timeout: 180
+  - generic:
+      name: "活力伊利签到 · 状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hlyl/hlyl.js?v=20261230-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "活力伊利签到 · 立即执行"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hlyl/hlyl.js?v=20261230-1"
+      update_interval: 300
+      env:
+        MODE: "manual"
+      timeout: 180
+  - generic:
+      name: "活力伊利签到 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/hlyl/hlyl.js?v=20261230-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "活力伊利签到 状态"
+    script_name: "活力伊利签到 · 状态"

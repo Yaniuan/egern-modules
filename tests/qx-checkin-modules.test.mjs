@@ -31,6 +31,9 @@ const modules = [
   ['xxcd', '星星充电 签到与任务', 'gateway.starcharge.com'],
   ['ymxk', '悦马星空 签到', 'appapi.changan-mazda.com.cn'],
   ['weigang', '卫岗牛奶签到', 'h5.youzan.com'],
+  ['chenguang', '晨光牛奶签到', 'www.tianshangding.net'],
+  ['baidi', '白帝订奶签到', 'h5.youzan.com'],
+  ['hlyl', '活力伊利签到', 'msmarket.msx.digitalyili.com'],
 ];
 
 const moduleContext = () => {
@@ -140,7 +143,7 @@ test('all Qx adapted modules return status and notification-test results', async
 
 test('Qx request and response capture contexts finish without scheduled network calls', async () => {
   const responseCaptureModules = new Set([
-    'cmcc-sign', 'midea', 'mlnb', 'ncxs', 'pingme', 't3cx', 'wetalk', 'wxnwhchd', 'wytc', 'ymxk', 'weigang',
+    'cmcc-sign', 'midea', 'mlnb', 'ncxs', 'pingme', 't3cx', 'wetalk', 'wxnwhchd', 'wytc', 'ymxk', 'weigang', 'chenguang', 'hlyl',
   ]);
   for (const [slug, , host] of modules) {
     const module = await import(`../modules/${slug}/${slug}.js?capture=${slug}`);
@@ -172,7 +175,7 @@ const assertNoFlex = (node) => {
   if (Array.isArray(node.children)) node.children.forEach(assertNoFlex);
 };
 
-test('all 25 Qx YAMLs declare random schedule and Davflare sync env vars with expected defaults', () => {
+test('all 29 Qx YAMLs declare random schedule and Davflare sync env vars with expected defaults', () => {
   for (const [slug] of modules) {
     const yaml = fs.readFileSync(path.join(root, slug, `${slug}.yaml`), 'utf8');
     const prefix = slug === 't3cx' ? 'T3' : slug.replace(/-sign$/, '').toUpperCase();

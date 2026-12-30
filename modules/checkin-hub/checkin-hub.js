@@ -56,6 +56,9 @@ const DEFAULT_MODULES = [
   'mlnb',
   'pdddk',
   'weigang',
+  'chenguang',
+  'baidi',
+  'hlyl',
   'txbbs-checkin',
   'workbuddy-checkin',
 ];
@@ -1061,6 +1064,63 @@ const MODULE_REGISTRY = {
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'weigang.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'chenguang': {
+    id: 'chenguang',
+    name: '晨光牛奶',
+    statusUrl: 'https://www.tianshangding.net/__egern/chenguang/status',
+    checkinUrl: 'https://www.tianshangding.net/__egern/chenguang/checkin',
+    keys: {
+      lastSuccess: 'chenguang.last_success',
+      lastResult: 'chenguang.legacy.last_result',
+      lastStats: null,
+      dailyPlan: 'chenguang.daily_plan',
+      authUpdatedAt: 'chenguang.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'chenguang.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'baidi': {
+    id: 'baidi',
+    name: '白帝订奶',
+    statusUrl: 'https://h5.youzan.com/__egern/baidi/status',
+    checkinUrl: 'https://h5.youzan.com/__egern/baidi/checkin',
+    keys: {
+      lastSuccess: 'baidi.last_success',
+      lastResult: 'baidi.legacy.last_result',
+      lastStats: null,
+      dailyPlan: 'baidi.daily_plan',
+      authUpdatedAt: 'baidi.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'baidi.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'hlyl': {
+    id: 'hlyl',
+    name: '活力伊利',
+    statusUrl: 'https://msmarket.msx.digitalyili.com/__egern/hlyl/status',
+    checkinUrl: 'https://msmarket.msx.digitalyili.com/__egern/hlyl/checkin',
+    keys: {
+      lastSuccess: 'hlyl.last_success',
+      lastResult: 'hlyl.legacy.last_result',
+      lastStats: null,
+      dailyPlan: 'hlyl.daily_plan',
+      authUpdatedAt: 'hlyl.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'hlyl.auth_captured', '')) === 'true';
     },
     formatSummary(_stats, lastSuccess) {
       return shortenMessage(lastSuccess?.message);

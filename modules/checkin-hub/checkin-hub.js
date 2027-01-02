@@ -59,6 +59,7 @@ const DEFAULT_MODULES = [
   'chenguang',
   'baidi',
   'hlyl',
+  'wuyouxing',
   'txbbs-checkin',
   'workbuddy-checkin',
 ];
@@ -1121,6 +1122,25 @@ const MODULE_REGISTRY = {
     },
     async hasLocalAuth(ctx) {
       return (await storageGet(ctx, 'hlyl.auth_captured', '')) === 'true';
+    },
+    formatSummary(_stats, lastSuccess) {
+      return shortenMessage(lastSuccess?.message);
+    },
+  },
+  'wuyouxing': {
+    id: 'wuyouxing',
+    name: '无忧行',
+    statusUrl: 'https://app3.jegotrip.com.cn/__egern/wuyouxing/status',
+    checkinUrl: 'https://app3.jegotrip.com.cn/__egern/wuyouxing/checkin',
+    keys: {
+      lastSuccess: 'wuyouxing.last_success',
+      lastResult: 'wuyouxing.legacy.last_result',
+      lastStats: null,
+      dailyPlan: 'wuyouxing.daily_plan',
+      authUpdatedAt: 'wuyouxing.auth_updated_at',
+    },
+    async hasLocalAuth(ctx) {
+      return (await storageGet(ctx, 'wuyouxing.auth_captured', '')) === 'true';
     },
     formatSummary(_stats, lastSuccess) {
       return shortenMessage(lastSuccess?.message);

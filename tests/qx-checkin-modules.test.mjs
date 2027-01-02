@@ -34,6 +34,7 @@ const modules = [
   ['chenguang', '晨光牛奶签到', 'www.tianshangding.net'],
   ['baidi', '白帝订奶签到', 'h5.youzan.com'],
   ['hlyl', '活力伊利签到', 'msmarket.msx.digitalyili.com'],
+  ['wuyouxing', '无忧行签到与每日任务', 'app3.jegotrip.com.cn'],
 ];
 
 const moduleContext = () => {
@@ -175,7 +176,7 @@ const assertNoFlex = (node) => {
   if (Array.isArray(node.children)) node.children.forEach(assertNoFlex);
 };
 
-test('all 29 Qx YAMLs declare random schedule and Davflare sync env vars with expected defaults', () => {
+test('all 30 Qx YAMLs declare random schedule and Davflare sync env vars with expected defaults', () => {
   for (const [slug] of modules) {
     const yaml = fs.readFileSync(path.join(root, slug, `${slug}.yaml`), 'utf8');
     const prefix = slug === 't3cx' ? 'T3' : slug.replace(/-sign$/, '').toUpperCase();

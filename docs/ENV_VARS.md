@@ -60,7 +60,7 @@
 1. **本地持久化（`ctx.storage`）**：各模块仅在设备本地存储凭据与运行缓存；环境变量仅保存在本机 Egern 配置中，**绝不写入仓库 JS/YAML/README 或提交至 Git**。
 2. **Davflare 云端上传边界**：
    - **会同步登录态以供多设备复用的模块**：原生 12 个签到模块 + `yjb-fund`（仅在你主动填写对应 `*_SYNC_CODE` 且授权码通过验证后上传至你自建的 Davflare）。
-   - **仅上传脱敏状态/统计、绝不上传凭据的模块**：29 个 Qx/Surge 适配签到模块、`dnshe-renew`（不上传 API Key/Secret）、`leigod-pause`（不上传 `account_token`/Cookie）、`ezviz-capture`（不上传 `AppKey`/`AppSecret`/`accessToken`）、`exchange-rate`（无凭据）、`checkin-hub`（仅缓存脱敏汇总，不读取/缓存 `YJB_TOKEN` 或任何 Cookie）。
+   - **仅上传脱敏状态/统计、绝不上传凭据的模块**：30 个 Qx/Surge 适配签到模块、`dnshe-renew`（不上传 API Key/Secret）、`leigod-pause`（不上传 `account_token`/Cookie）、`ezviz-capture`（不上传 `AppKey`/`AppSecret`/`accessToken`）、`exchange-rate`（无凭据）、`checkin-hub`（仅缓存脱敏汇总，不读取/缓存 `YJB_TOKEN` 或任何 Cookie）。
 3. **日志、通知、小组件与 Web 页面脱敏**：脚本在报错消息、HTML/JSON 状态页、小组件与通知中均会对已配置密钥、Cookie、Token 与授权码执行 `***` 脱敏，并禁止在截图或反馈中附带完整 Cookie、Token、`.har` 抓包文件。
 4. **若怀疑凭据泄露的处理步骤**：
    - **Davflare 授权码**：打开 `#/egern` 点击 **「吊销」**（会自动清除该授权码关联的全部云端缓存），重新生成新授权码。
@@ -95,7 +95,7 @@
 
 ### 4.2 每日签到（38 个）
 
-> **通用说明**：全部 **43 个签到模块**均已统一支持 `<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_RANDOM_SCHEDULE`、`<PREFIX>_RANDOM_WINDOW`（默认 `08-11`）、`<PREFIX>_POLICY`、`<PREFIX>_SYNC_CODE`、`<PREFIX>_SYNC_URL` 与模块参数 `CHECKIN_CRON`（除免 MITM 的 `workbuddy-checkin` 外，其余 42 个亦支持 `<PREFIX>_CAPTURE` / `<PREFIX>_CAPTURE_NOTIFY`）。其中 `qqmusic` 因周期领取金币默认 `QQMUSIC_RANDOM_SCHEDULE=false` 且保留每 5 分钟 Cron，其余 42 个签到模块默认 `RANDOM_SCHEDULE=true` + `CHECKIN_CRON="*/5 8-10 * * *"`。29 个 Qx/Surge 适配模块、`txbbs-checkin` 与 `workbuddy-checkin` 的 Davflare 同步**仅上传脱敏状态与结果（绝不上传 Cookie/Token/Secret）**。除 `mlnb`（`/__egern/mlnb/{status,checkin}`）、`pdddk`（`/__egern/pdddk/{status,checkin}`）`weigang`（`/__egern/weigang/{status,checkin}`）、`chenguang`（`/__egern/chenguang/{status,checkin}`）、`baidi`（`/__egern/baidi/{status,checkin}`）和 `hlyl`（`/__egern/hlyl/{status,checkin}`）使用独立虚拟路径避免同域名冲突外，其余模块均提供 `/__egern/status` 与 `/__egern/checkin` 入口。
+> **通用说明**：全部 **44 个签到模块**均已统一支持 `<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_RANDOM_SCHEDULE`、`<PREFIX>_RANDOM_WINDOW`（默认 `08-11`）、`<PREFIX>_POLICY`、`<PREFIX>_SYNC_CODE`、`<PREFIX>_SYNC_URL` 与模块参数 `CHECKIN_CRON`（除免 MITM 的 `workbuddy-checkin` 外，其余 43 个亦支持 `<PREFIX>_CAPTURE` / `<PREFIX>_CAPTURE_NOTIFY`）。其中 `qqmusic` 因周期领取金币默认 `QQMUSIC_RANDOM_SCHEDULE=false` 且保留每 5 分钟 Cron，其余 43 个签到模块默认 `RANDOM_SCHEDULE=true` + `CHECKIN_CRON="*/5 8-10 * * *"`。30 个 Qx/Surge 适配模块、`txbbs-checkin` 与 `workbuddy-checkin` 的 Davflare 同步**仅上传脱敏状态与结果（绝不上传 Cookie/Token/Secret）**。除 `mlnb`（`/__egern/mlnb/{status,checkin}`）、`pdddk`（`/__egern/pdddk/{status,checkin}`）`weigang`（`/__egern/weigang/{status,checkin}`）、`chenguang`（`/__egern/chenguang/{status,checkin}`）、`baidi`（`/__egern/baidi/{status,checkin}`）`hlyl`（`/__egern/hlyl/{status,checkin}`）和 `wuyouxing`（`/__egern/wuyouxing/{status,checkin}`）使用独立虚拟路径避免同域名冲突外，其余模块均提供 `/__egern/status` 与 `/__egern/checkin` 入口。
 
 #### 1. `hetune-checkin`（河图每日签到）
 - **MITM**：`hetune.top` · **验证入口**：`https://hetune.top/__egern/status`、`/checkin`
@@ -217,9 +217,9 @@
 | `LNJ_STORE_ID` | 否 | `32090` | 数字字符串；`32090` | 默认门店 ID（请求头 `store-id`）；自动捕获到新值后优先使用抓取结果。 |
 | `LNJ_ACTIVITY_ID` | 否 | `1211599998900015105` | 数字字符串 | 签到活动 ID；如活动升级变动可在此覆写。 |
 
-#### Qx/Surge 适配模块（29 个，均已统一支持随机调度 + Davflare 脱敏同步 + 7 尺寸小组件）
+#### Qx/Surge 适配模块（30 个，均已统一支持随机调度 + Davflare 脱敏同步 + 7 尺寸小组件）
 
-以下 29 个模块均统一包含 `<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_RANDOM_SCHEDULE`、`<PREFIX>_RANDOM_WINDOW`（默认 `08-11`）、`<PREFIX>_POLICY`、`<PREFIX>_SYNC_CODE`、`<PREFIX>_SYNC_URL`（默认 `https://davflare.anixuan.org`）与 `CHECKIN_CRON`。除 `qqmusic` 默认 `RANDOM_SCHEDULE=false` 外，其余 28 个默认 `true` 且 `CHECKIN_CRON="*/5 8-10 * * *"`。
+以下 30 个模块均统一包含 `<PREFIX>_CAPTURE`、`<PREFIX>_CAPTURE_NOTIFY`、`<PREFIX>_CHECKIN_ENABLED`、`<PREFIX>_CHECKIN_NOTIFY`、`<PREFIX>_RANDOM_SCHEDULE`、`<PREFIX>_RANDOM_WINDOW`（默认 `08-11`）、`<PREFIX>_POLICY`、`<PREFIX>_SYNC_CODE`、`<PREFIX>_SYNC_URL`（默认 `https://davflare.anixuan.org`）与 `CHECKIN_CRON`。除 `qqmusic` 默认 `RANDOM_SCHEDULE=false` 外，其余 29 个默认 `true` 且 `CHECKIN_CRON="*/5 8-10 * * *"`。
 
 | 模块 | 默认 `CHECKIN_CRON` | 默认随机 | MITM 域名 | 配置前缀 | 状态页 / 立即签到入口 |
 | :--- | :--- | :---: | :--- | :--- | :--- |
@@ -251,6 +251,7 @@
 | `chenguang`（晨光牛奶） | `*/5 8-10 * * *` | `true` | `www.tianshangding.net`、`vip.tianshangding.net` | `CHENGUANG`（另支持可选 `CHENGUANG_TARGET` 目标兑换商品） | `https://www.tianshangding.net/__egern/chenguang/status`、`/checkin` |
 | `baidi`（白帝订奶） | `*/5 8-10 * * *` | `true` | `h5.youzan.com`、`h5.m.youzan.com`、`shop19400645.m.youzan.com`、`shop19400645.youzan.com` | `BAIDI` | `https://h5.youzan.com/__egern/baidi/status`、`/checkin` |
 | `hlyl`（活力伊利） | `*/5 8-10 * * *` | `true` | `msmarket.msx.digitalyili.com` | `HLYL` | `https://msmarket.msx.digitalyili.com/__egern/hlyl/status`、`/checkin` |
+| `wuyouxing`（无忧行） | `*/5 8-10 * * *` | `true` | `app.jegotrip.com.cn`、`app3.jegotrip.com.cn` | `WUYOUXING`（另支持可选 `WUYOUXING_COMMENT`/`WUYOUXING_SCOPE`/`WUYOUXING_MAX_PRAISE`） | `https://app3.jegotrip.com.cn/__egern/wuyouxing/status`、`/checkin` |
 | `unicom`（中国联通净化与签到） | `*/5 8-10 * * *` | `true` | `m.client.10010.com`、`img.client.10010.com`、`activity.10010.com`、`act.10010.com`、`loginxx.10010.com` | `UNICOM`（另有 `UNICOM_AD_CLEAN_ENABLED`、`UNICOM_HIDE_*` 净化开关） | `https://act.10010.com/__egern/status`、`/checkin` |
 | `txbbs-checkin`（提现笔笔省每日领券） | `*/5 8-10 * * *` | `true` | `discount.wxpapp.wechatpay.cn` | `TXBBS`（另支持可选 `TXBBS_SESSION_TOKEN`，Davflare 仅同步脱敏状态） | `https://discount.wxpapp.wechatpay.cn/__egern/status`、`/checkin` |
 | `workbuddy-checkin`（WorkBuddy 每日签到） | `*/5 8-10 * * *` | `true` | *(免 MITM)* | `WORKBUDDY`（必填 `WORKBUDDY_TOKEN`，强烈建议 `WORKBUDDY_REFRESH_TOKEN`，可选 `WORKBUDDY_UID`/`WORKBUDDY_ENTERPRISE_ID`/`WORKBUDDY_DOMAIN`） | `http://workbuddy-checkin.egern/status`、`/checkin` |

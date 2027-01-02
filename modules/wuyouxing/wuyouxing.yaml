@@ -1,0 +1,133 @@
+name: "无忧行签到与每日任务"
+description: "无忧行 App 每日签到、浏览/点赞/评论任务与待领气泡奖励领取，自动获取 CK，支持密码登录凭据自动重登与 autoLogin 保活；登录态与密码 MD5 仅保存在本机"
+author: "Yaniuan"
+homepage: "https://github.com/Yaniuan/egern-modules"
+manual: "https://github.com/Yaniuan/egern-modules/blob/main/modules/wuyouxing/README.md"
+icon: "airplane.departure"
+compat_arguments:
+  CHECKIN_CRON: "*/5 8-10 * * *"
+compat_arguments_desc: "标准 5 字段 Cron，默认每天 08:00–10:55 每 5 分钟轻检一次，配合随机时间窗口每天随机选点执行一次。"
+env_schema:
+  WUYOUXING_CAPTURE:
+    name: "自动抓取登录信息"
+    description: "匹配 App 请求时保存原脚本所需的登录态（token 与密码登录的 MD5 凭据）。关闭后保留已保存凭据，但不再更新。"
+    default_value: "true"
+    options: ["true", "false"]
+  WUYOUXING_CAPTURE_NOTIFY:
+    name: "抓取状态通知"
+    description: "控制登录态抓取提示，不影响凭据保存。"
+    default_value: "true"
+    options: ["true", "false"]
+  WUYOUXING_CHECKIN_ENABLED:
+    name: "每日自动签到"
+    description: "控制计划任务；手动运行仍可执行。"
+    default_value: "true"
+    options: ["true", "false"]
+  WUYOUXING_CHECKIN_NOTIFY:
+    name: "签到结果通知"
+    description: "控制签到结果通知，不影响签到请求。"
+    default_value: "true"
+    options: ["true", "false"]
+  WUYOUXING_RANDOM_SCHEDULE:
+    name: "随机时间执行"
+    description: "是否在随机时间窗口内每天随机挑选时间点并附带 0–14 秒抖动执行一次；关闭后按 Cron 每次触发直接执行。"
+    default_value: "true"
+    options: ["true", "false"]
+  WUYOUXING_RANDOM_WINDOW:
+    name: "随机时间窗口（小时）"
+    description: "UTC+8 小时区间（格式 开始-结束，如 08-11），需与 CHECKIN_CRON 覆盖时段一致。"
+    default_value: "08-11"
+  WUYOUXING_COMMENT:
+    name: "自动评论任务"
+    description: "是否自动完成评论类每日任务（原脚本 comment 参数）；关闭后仍做签到、浏览与点赞任务。"
+    default_value: "true"
+    options: ["true", "false"]
+  WUYOUXING_SCOPE:
+    name: "任务范围"
+    description: "原脚本 scope 参数：daily 为每日任务，可扩展为 daily,weal,special（福利/推荐任务）。"
+    default_value: "daily"
+  WUYOUXING_MAX_PRAISE:
+    name: "单日点赞上限"
+    description: "原脚本 maxPraise 参数，限制单日自动点赞次数（1–10）。"
+    default_value: "3"
+  WUYOUXING_POLICY:
+    name: "请求策略组（可选）"
+    description: "填写 Egern 中已有的策略组名称；留空使用默认策略。"
+  WUYOUXING_SYNC_CODE:
+    name: "跨设备同步授权码（可选）"
+    description: "填写 Davflare「Egern 同步」授权码以跨设备同步脱敏状态与结果（不上传 Cookie/Token/密码凭据）；留空仅本地使用。"
+  WUYOUXING_SYNC_URL:
+    name: "跨设备同步地址（Davflare，可选）"
+    description: "Davflare 同步服务基础地址；仅在填写授权码后生效。"
+    default_value: "https://davflare.anixuan.org"
+mitm:
+  hostnames:
+    - "app.jegotrip.com.cn"
+    - "app3.jegotrip.com.cn"
+scriptings:
+  - http_request:
+      name: "无忧行签到与每日任务 · 网页查看状态"
+      match: "^https://app3\\.jegotrip\\.com\\.cn/__egern/wuyouxing/status(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/wuyouxing/wuyouxing.js?v=20270102-1"
+      update_interval: 300
+      env:
+        MODE: "http-status"
+      timeout: 10
+  - http_request:
+      name: "无忧行签到与每日任务 · 网页立即签到"
+      match: "^https://app3\\.jegotrip\\.com\\.cn/__egern/wuyouxing/checkin(?:[/?#]|$)"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/wuyouxing/wuyouxing.js?v=20270102-1"
+      update_interval: 300
+      env:
+        MODE: "http-checkin"
+      timeout: 300
+  - http_request:
+      name: "无忧行签到与每日任务 · request body"
+      match: "^https:\\/\\/app3\\.jegotrip\\.com\\.cn\\/api\\/userCenter\\/v3\\/signIn(\\?.*)?$"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/wuyouxing/wuyouxing.js?v=20270102-1"
+      update_interval: 300
+      body_required: true
+      max_size: 262144
+      env:
+        MODE: "capture-request-body"
+      timeout: 30
+  - http_request:
+      name: "无忧行签到与每日任务 · request header"
+      match: "^https:\\/\\/app3?\\.jegotrip\\.com\\.cn\\/(?!__egern\\/).*"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/wuyouxing/wuyouxing.js?v=20270102-1"
+      update_interval: 300
+      env:
+        MODE: "capture-request"
+      timeout: 30
+  - schedule:
+      name: "无忧行签到与每日任务 · 每日签到"
+      cron: "{{{CHECKIN_CRON}}}"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/wuyouxing/wuyouxing.js?v=20270102-1"
+      update_interval: 300
+      env:
+        MODE: "schedule"
+      timeout: 300
+  - generic:
+      name: "无忧行签到与每日任务 · 状态"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/wuyouxing/wuyouxing.js?v=20270102-1"
+      update_interval: 300
+      env:
+        MODE: "status"
+      timeout: 10
+  - generic:
+      name: "无忧行签到与每日任务 · 立即执行"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/wuyouxing/wuyouxing.js?v=20270102-1"
+      update_interval: 300
+      env:
+        MODE: "manual"
+      timeout: 300
+  - generic:
+      name: "无忧行签到与每日任务 · 通知测试"
+      script_url: "https://raw.githubusercontent.com/Yaniuan/egern-modules/main/modules/wuyouxing/wuyouxing.js?v=20270102-1"
+      update_interval: 300
+      env:
+        MODE: "notification-test"
+      timeout: 10
+widgets:
+  - name: "无忧行签到与每日任务 状态"
+    script_name: "无忧行签到与每日任务 · 状态"
